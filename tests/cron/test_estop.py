@@ -39,6 +39,28 @@ def test_engage_creates_sentinel_and_is_engaged(hermes_home):
     assert estop.is_engaged() is True
 
 
+@pytest.mark.parametrize("check_error", [False, True])
+def test_queued_one_shot_releases_unstarted_claim_when_paused(hermes_home, monkeypatch, check_error):
+    from unittest.mock import Mock
+    from cron import scheduler
+
+    if check_error:
+        def unavailable(*_args):
+            raise OSError("synthetic pause check failure")
+        monkeypatch.setattr(estop, "check_paused", unavailable)
+    else:
+        estop.engage("test")
+    claim, clear, settle = Mock(), Mock(), Mock()
+    monkeypatch.setattr(scheduler, "claim_job_for_fire", claim)
+    monkeypatch.setattr(scheduler, "clear_run_claim", clear)
+    monkeypatch.setattr(scheduler, "settle_unstarted_execution", settle)
+    job = {"id": "job", "execution_id": "execution", "schedule": {"kind": "once"}}
+    assert scheduler._process_due_job(job, None, None, False) is False
+    claim.assert_not_called()
+    clear.assert_called_once_with("job")
+    settle.assert_called_once()
+
+
 def test_failed_sentinel_creation_is_not_reported_as_paused(hermes_home, monkeypatch, capsys):
     from hermes_cli.subcommands.pause import cmd_pause
 

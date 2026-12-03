@@ -81,6 +81,31 @@ def slot_env(tmp_path, monkeypatch):
 
 
 class TestMissedWindowCatchUp:
+    def test_pause_after_tick_scan_holds_unstarted_slot_until_resume(self, slot_env, monkeypatch):
+        from agent import estop
+
+        S, J, E = slot_env["S"], slot_env["J"], slot_env["E"]
+        job_id = slot_env["job_id"]
+        original = S._process_due_job
+
+        def pause_before_worker_claim(*args, **kwargs):
+            estop.engage("test pause between scan and worker")
+            monkeypatch.setattr(S, "_process_due_job", original)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(S, "_process_due_job", pause_before_worker_claim)
+        assert S.tick(verbose=False, sync=True) == 0
+        assert slot_env["fires"]() == 0
+        assert J.get_job(job_id).get("pending_slot")
+        assert E.latest_execution(job_id)["status"] == "failed"
+
+        estop.disengage()
+        assert S.tick(verbose=False, sync=True) == 1
+        assert slot_env["fires"]() == 1
+        assert not J.get_job(job_id).get("pending_slot")
+        assert S.tick(verbose=False, sync=True) == 0
+        assert slot_env["fires"]() == 1
+
     def test_slot_lost_before_dispatch_fires_once_after_restart(self, slot_env):
         S, J, E = slot_env["S"], slot_env["J"], slot_env["E"]
         job_id, slot = slot_env["job_id"], slot_env["slot"]

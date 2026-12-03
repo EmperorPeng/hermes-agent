@@ -4092,6 +4092,20 @@ def _sweep_mcp_orphans() -> None:
 
 def _process_due_job(job: dict, adapters, loop, verbose: bool) -> bool:
     """Run one due job via the shared ``run_one_job`` body."""
+    try:
+        from agent.estop import check_paused
+        paused = check_paused("cron-worker", logger)
+    except Exception:
+        logger.warning("Cron worker: unable to check pause state; holding dispatch")
+        paused = True
+    if paused:
+        settle_unstarted_execution(job["execution_id"], job["id"], "Paused before fire claim; execution did not start.")
+        if isinstance(job.get("schedule"), dict) and job["schedule"].get("kind") == "once":
+            try:
+                clear_run_claim(job["id"])
+            except Exception:
+                logger.warning("Cron worker: could not release an unstarted one-shot claim")
+        return False
     # Claim only when the worker actually starts, so a queued lease can't expire first.
     try:
         claimed = claim_job_for_fire(job["id"], return_job=True)
