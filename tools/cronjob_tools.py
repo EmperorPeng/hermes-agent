@@ -245,6 +245,13 @@ def _claim_for_manual_run(job_id: str, log_label: str):
     ``(None, error_dict)`` in the ``_execute_job_now`` shape. A lost claim is labelled precisely —
     claim_job_for_fire also returns False for paused/disabled/missing jobs, not just in-flight ones."""
     try:
+        from agent.estop import check_paused
+        paused = check_paused("cron-manual", logger)
+    except Exception:
+        return None, {"claimed": False, "success": False, "error": "Unable to check pause state; job not started."}
+    if paused:
+        return None, {"claimed": False, "success": False, "error": "Hermes is paused; job not started."}
+    try:
         claimed_job = claim_job_for_fire(job_id, manual=True, return_job=True)
         if isinstance(claimed_job, dict):
             return claimed_job, None

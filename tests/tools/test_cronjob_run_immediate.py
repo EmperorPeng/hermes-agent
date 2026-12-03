@@ -23,6 +23,24 @@ from terminal_backends.environment import set_activity_callback
 _JOB = {"id": "job-run-1", "name": "manual run", "prompt": "hi",
         "schedule": {"kind": "cron", "expr": "0 9 * * *"}}
 
+
+def test_manual_run_does_not_claim_while_paused_or_when_check_fails(tmp_path, monkeypatch):
+    from agent import estop
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    with patch("tools.cronjob_tools.claim_job_for_fire") as claim:
+        estop.engage("test")
+        result = _execute_job_now(dict(_JOB))
+        assert result["claimed"] is False and "paused" in result["error"].lower()
+        claim.assert_not_called()
+
+        estop.disengage()
+        with patch("agent.estop.check_paused", side_effect=OSError("unavailable")):
+            result = _execute_job_now(dict(_JOB))
+        assert result["claimed"] is False and "check" in result["error"].lower()
+        claim.assert_not_called()
+
+
 class TestCronjobRunExecutesImmediately:
     def test_run_action_claims_and_fires_via_run_one_job(self):
         """action='run' must claim the job then fire it through run_one_job."""
