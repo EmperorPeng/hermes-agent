@@ -358,6 +358,51 @@ def test_codex_app_server_does_not_start_turn_if_usage_unknown():
     assert methods == ["account/read", "account/rateLimits/read"]
 
 
+@pytest.mark.parametrize("account,usage,expected", [
+    ({"account": {"type": "apiKey"}, "requiresOpenaiAuth": True}, {}, ["account/read"]),
+    ({"account": {"type": "chatgpt", "planType": "pro"}, "requiresOpenaiAuth": True}, {},
+     ["account/read", "account/rateLimits/read"]),
+])
+def test_codex_compaction_refuses_unverified_account_or_usage(account, usage, expected):
+    from agent.transports.codex_app_server_session import CodexAppServerSession
+
+    methods = []
+
+    def request(method, params, timeout):
+        methods.append(method)
+        return account if method == "account/read" else usage
+
+    session = CodexAppServerSession()
+    session._thread_id = "existing"
+    session._resolved_model_provider = "openai"
+    session._client = SimpleNamespace(request=request)
+    result = session.compact_thread()
+    assert result.error
+    assert methods == expected
+
+
+def test_codex_compaction_honors_interrupt_during_usage_check():
+    from agent.transports.codex_app_server_session import CodexAppServerSession
+
+    methods = []
+    session = CodexAppServerSession()
+
+    def request(method, params, timeout):
+        methods.append(method)
+        if method == "account/read":
+            return {"account": {"type": "chatgpt", "planType": "pro"}, "requiresOpenaiAuth": True}
+        session._interrupt_event.set()
+        return {"ordinaryUsageAllowed": True, "rateLimits": {
+            "primary": {"usedPercent": 10}, "credits": {"hasCredits": False, "unlimited": False}}}
+
+    session._thread_id = "existing"
+    session._resolved_model_provider = "openai"
+    session._client = SimpleNamespace(request=request)
+    result = session.compact_thread()
+    assert result.interrupted
+    assert methods == ["account/read", "account/rateLimits/read"]
+
+
 def test_codex_app_server_honors_stop_during_usage_check():
     from agent.transports.codex_app_server_session import CodexAppServerSession
 

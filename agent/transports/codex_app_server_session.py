@@ -679,7 +679,17 @@ class CodexAppServerSession:
         result = TurnResult()
         if not self._start_for(result):
             return result
-        self._interrupt_event.clear()
+        if self._interrupt_event.is_set():
+            result.interrupted = True
+            self._interrupt_event.clear()
+            return result
+        if not (self._subscription_account_for(result) and self._included_usage_for(result)):
+            self._interrupt_event.clear()
+            return result
+        if self._interrupt_event.is_set():
+            result.interrupted = True
+            self._interrupt_event.clear()
+            return result
         projector = CodexEventProjector()
 
         if self._request_for(result, "thread/compact/start", {"threadId": self._thread_id}, "thread/compact/start") is None:
@@ -729,6 +739,7 @@ class CodexAppServerSession:
             timeout_label="compact turn", on_server_request=on_server_request, on_note=on_note,
             pre_scope_filter=pre_scope_filter,
         )
+        self._interrupt_event.clear()
         return result
 
     def _issue_interrupt(self, turn_id: Optional[str]) -> None:
