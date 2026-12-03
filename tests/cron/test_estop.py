@@ -227,6 +227,46 @@ async def test_gateway_new_turn_gets_paused_reply(hermes_home):
     assert "maintenance" in reply
 
 
+def test_gateway_holds_new_turn_when_pause_check_unavailable(hermes_home, monkeypatch):
+    import builtins
+
+    from agent.i18n import t
+    from gateway.run import GatewayRunner
+
+    runner = object.__new__(GatewayRunner)
+    runner._mute_drops = lambda event: False
+    event = _FakeEvent()
+    real_import = builtins.__import__
+
+    def unavailable(name, *args, **kwargs):
+        if name == "agent.estop":
+            raise ImportError("pause module unavailable")
+        return real_import(name, *args, **kwargs)
+
+    with monkeypatch.context() as outage:
+        outage.setattr(builtins, "__import__", unavailable)
+        assert runner._hm_estop_gate(event, event.source, False) == t("gateway.pause.check_unavailable")
+        command = _FakePauseEvent("off")
+        assert runner._hm_estop_gate(command, command.source, False) is None
+
+    assert runner._hm_estop_gate(event, event.source, False) is None
+
+
+def test_gateway_holds_new_turn_when_pause_check_raises(hermes_home, monkeypatch):
+    from agent.i18n import t
+    from gateway.run import GatewayRunner
+
+    runner = object.__new__(GatewayRunner)
+    runner._mute_drops = lambda event: False
+    event = _FakeEvent()
+
+    def fail():
+        raise OSError("synthetic check failure")
+
+    monkeypatch.setattr(estop, "paused_reply", fail)
+    assert runner._hm_estop_gate(event, event.source, False) == t("gateway.pause.check_unavailable")
+
+
 @pytest.mark.asyncio
 async def test_gateway_internal_events_bypass_estop(hermes_home):
     """Internal events (in-flight work completions) must NOT be paused."""

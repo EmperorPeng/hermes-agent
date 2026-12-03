@@ -294,9 +294,10 @@ class GatewayInboundMixin(
             return None
         try:
             from agent.estop import paused_reply as _estop_paused_reply
-        except ImportError:
-            return None
-        _paused_notice = _estop_paused_reply()
+            _paused_notice = _estop_paused_reply()
+        except Exception:
+            logger.warning("Gateway could not check pause state; holding new turns")
+            _paused_notice = t("gateway.pause.check_unavailable")
         if _paused_notice is None or self._hm_estop_turn_allowed(event, source):
             return None
         if self._mute_drops(event):

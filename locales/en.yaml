@@ -797,6 +797,7 @@ gateway:
     save_failed: "Busy input mode could not be saved to config. Mode unchanged."
     set: "Busy input mode set to **`{mode}`** (saved).\n_{behavior}_"
   pause:
+    check_unavailable: "Unable to check the pause state. New work is on hold; please check the system before retrying."
     resumed: "▶️ Resumed — new work is accepted again."
     not_paused: "Hermes wasn't paused."
     reason_suffix: " (reason: {reason})"

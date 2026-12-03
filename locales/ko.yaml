@@ -788,6 +788,7 @@ gateway:
     save_failed: "바쁠 때 입력 모드를 설정에 저장하지 못했어요. 모드는 변경되지 않았어요."
     set: "바쁠 때 입력 모드를 **`{mode}`**(으)로 설정했어요 (저장됨).\n_{behavior}_"
   pause:
+    check_unavailable: "일시 중지 상태를 확인할 수 없어 새 작업을 보류했어요. 시스템을 확인한 뒤 다시 시도해 주세요."
     resumed: "▶️ 재개됨 — 새 작업을 다시 받아요."
     not_paused: "Hermes는 일시 중지 상태가 아니었어요."
     reason_suffix: " (이유: {reason})"
