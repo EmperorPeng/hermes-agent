@@ -4170,6 +4170,10 @@ def _try_configured_fallback_chain(
     for i, entry in enumerate(chain):
         if not isinstance(entry, dict):
             continue
+        from agent.adele_model_policy import fallback_candidate_allowed
+        if not fallback_candidate_allowed(entry):
+            logger.warning("Adèle skipped an unsupported auxiliary fallback provider: %s", entry.get("provider", ""))
+            continue
         fb_provider = str(entry.get("provider", "")).strip()
         if not fb_provider:
             continue
@@ -4259,6 +4263,10 @@ def _try_main_fallback_chain(
     min_ctx = _task_minimum_context_length(task)
     for i, entry in enumerate(chain):
         if not isinstance(entry, dict):
+            continue
+        from agent.adele_model_policy import fallback_candidate_allowed
+        if not fallback_candidate_allowed(entry):
+            logger.warning("Adèle skipped an unsupported auxiliary fallback provider: %s", entry.get("provider", ""))
             continue
         fb_provider = str(entry.get("provider") or "").strip()
         fb_model = str(entry.get("model") or "").strip()

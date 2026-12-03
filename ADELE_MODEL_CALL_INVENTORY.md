@@ -1,0 +1,20 @@
+# 아델 모델 호출 경로 조사
+
+기준: Hermes `0bd9b61b723ef3a6c4f9e170a5319814b8425e3c`, 아델 요구 Q.065–070, Q.071–073. 이 목록은 정적 조사이며 완전한 호출 차단이나 실제 과금 방지의 증거가 아니다.
+
+| 경로 | 확인된 진입점 | 대체·우회와 다음 검증 |
+|---|---|---|
+| CLI·Gateway 시작 시 공급자 선택 | `hermes_cli/runtime_provider.py:resolve_runtime_with_fallback` | 기본 인증 실패 시 `get_fallback_chain` 순회; 해석 후 실제 endpoint·인증 상태 검사 필요 |
+| 에이전트 초기화 | `agent/agent_init_fallback.py:walk_init_fallback_chain` | 기본 클라이언트 실패 시 별도 대체 순회; 생성된 클라이언트의 실제 경로 확인 필요 |
+| 주 모델 일반·스트리밍 | `agent/turn_api_call.py:perform_api_call`, `agent/chat_completion_helpers.py` | 개별 전송·스트리밍·복구·재시도 시점의 실제 공급자와 endpoint 검사 필요 |
+| 주 모델 실행 중 대체 | `agent/chat_completion_helpers.py:try_activate_fallback` | 에이전트의 `_fallback_chain`을 순회; 초기화 외 변경·경쟁 경로 검증 필요 |
+| 보조 호출 | `agent/auxiliary_client.py:call_llm`, `_relay_sync_completion`, `_relay_async_completion`, `_relay_sync_stream` | 제목·압축·판단·기억 등, 별도 task fallback 및 주 fallback; route 없는 직접 callback도 있음 |
+| 보조 작업 개별 대체 | `agent/auxiliary_client.py:_try_configured_fallback_chain`, `_try_main_fallback_chain` | 작업별 fallback과 공통 fallback 각각 검사; 생성된 클라이언트의 경로와 후속 재시도 검증 필요 |
+| 하위 에이전트·백그라운드 작업 | `agent/subagents/spawn.py`, `agent/background_review.py`, `agent/curator.py` | 부모 설정·예산이 자동으로 전역 상한을 보장하지 않음. 별도 실행·경쟁 시험 필요 |
+| 다른 모델 경로 | `agent/codex_runtime.py`, `agent/prompt_cache_lifecycle/warmer.py`, 도구·플러그인 | 독립 SDK 호출·process provider·MCP·외부 도구의 실행 경계를 조사해야 함 |
+
+## 이번 구현과 한계
+
+설정된 대체 후보를 고르는 주 실행·보조 호출·cron 경로에서 명시된 외부 유료 provider, 외부 custom endpoint, 확인 불가능한 custom 경로를 제외한다. 원본 설정을 읽거나 변경하는 함수는 설정된 후보를 보존한다. loopback으로 명시된 로컬 서버와 표준 Codex 후보는 다음 단계에서 확인하도록 남긴다. 이 검사는 후보 설정만 대상으로 하며 주소의 실제 연결 대상, 프록시·DNS·서버 내부 동작, 활성 자격증명, 구독 잔량, 주 호출 및 도구 내부 호출을 검증하지 않는다. 따라서 이 변경만으로 유료 호출 차단을 주장하지 않는다.
+
+다음 단계: 실제 해석된 endpoint·인증 방식을 주 호출과 보조 호출의 물리적 전송 직전에 검증하고, 다른 전송·외부 실행 경로를 추적한다. 사용량을 알 수 없거나 소진된 경우의 정책과 하위 작업 간 원자적 예산 제어는 별도 구현·통합 시험이 필요하다.

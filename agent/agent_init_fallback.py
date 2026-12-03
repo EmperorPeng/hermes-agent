@@ -11,12 +11,15 @@ logger = logging.getLogger("run_agent")
 
 def _fallback_entries(fallback_model) -> list[dict[str, Any]]:
     """Normalize legacy single-dict ``fallback_model`` / list ``fallback_providers``."""
+    from agent.adele_model_policy import fallback_candidate_allowed
+
     if isinstance(fallback_model, dict):
         fallback_model = [fallback_model]
     if not isinstance(fallback_model, list):
         return []
     return [
-        f for f in fallback_model if isinstance(f, dict) and f.get("provider") and f.get("model")
+        f for f in fallback_model
+        if isinstance(f, dict) and f.get("provider") and f.get("model") and fallback_candidate_allowed(f)
     ]
 
 

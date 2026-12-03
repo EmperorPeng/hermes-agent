@@ -1718,6 +1718,10 @@ def _resolve_job_runtime(job: dict, job_id: str, jc: _CronJobConfig) -> tuple[di
         for entry in chain:
             if not isinstance(entry, dict):
                 continue
+            from agent.adele_model_policy import fallback_candidate_allowed
+            if not fallback_candidate_allowed(entry):
+                logger.warning("Adèle skipped an unsupported cron fallback provider: %s", entry.get("provider", ""))
+                continue
             fb_provider = str(entry.get("provider") or "").strip()
             fb_model = str(entry.get("model") or "").strip()
             if not fb_provider or not fb_model:
