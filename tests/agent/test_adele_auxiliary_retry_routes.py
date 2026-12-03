@@ -1,7 +1,7 @@
 """Each auxiliary retry rechecks the client used for its actual request."""
 
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -44,3 +44,29 @@ def test_checked_auxiliary_create_sends_on_loopback():
                              chat=SimpleNamespace(completions=SimpleNamespace(create=send)))
     assert aux._checked_auxiliary_create(client, {"model": "local"}) == "ok"
     send.assert_called_once_with(model="local")
+
+
+@pytest.mark.parametrize("mode", ["sync", "async", "stream"])
+@pytest.mark.asyncio
+async def test_relay_rechecks_route_after_preparing_request(monkeypatch, mode):
+    from agent import auxiliary_wire
+
+    send = AsyncMock() if mode == "async" else Mock()
+    client = SimpleNamespace(base_url="http://127.0.0.1:11434/v1",
+                             chat=SimpleNamespace(completions=SimpleNamespace(create=send)))
+
+    def change_route(_client, kwargs):
+        client.base_url = "https://api.example.com/v1"
+        return kwargs
+
+    monkeypatch.setattr(auxiliary_wire, "prepare_chat_messages", change_route)
+    monkeypatch.setattr(aux, "_relay_auxiliary_metadata", lambda **_kwargs: None)
+    with pytest.raises(ModelRouteDenied):
+        if mode == "async":
+            await aux._relay_async_completion(client, {}, create=send)
+        elif mode == "sync":
+            monkeypatch.setattr(aux, "_run_protected_sync_provider_call", lambda callback, kwargs: callback(kwargs))
+            aux._relay_sync_completion(client, {}, create=send)
+        else:
+            aux._relay_sync_stream(client, {})
+    send.assert_not_called()

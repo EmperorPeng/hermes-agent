@@ -2600,8 +2600,13 @@ def _relay_sync_completion(
     task = relay_context.get("task")
     relay_context["stream_provider"] = provider or relay_context.get("provider")
     judged: list[_ClassifiedAttempt] = []
-    callback = _provider_callback(
-        create or (lambda request: _create_with_progress(client, request, task, provider=provider or "")), judged)
+    send = create or (lambda request: _create_with_progress(client, request, task, provider=provider or ""))
+
+    def checked_send(request):
+        require_auxiliary_client(client, codex_client=isinstance(client, (CodexAuxiliaryClient, AsyncCodexAuxiliaryClient)))
+        return send(request)
+
+    callback = _provider_callback(checked_send, judged)
     route = _relay_auxiliary_metadata(provider=provider, api_mode=api_mode)
     # Isolate only the provider callback so the owning thread can unwind its lease/DB
     # transaction on hard cancel without touching the shared client.
@@ -2637,8 +2642,13 @@ async def _relay_async_completion(
     require_auxiliary_client(client, codex_client=isinstance(client, (CodexAuxiliaryClient, AsyncCodexAuxiliaryClient)))
     kwargs = prepare_chat_messages(client, kwargs)
     judged: list[_ClassifiedAttempt] = []
-    callback = _provider_callback_async(
-        create or (lambda request: _acreate_with_progress(client, request, provider=provider or "")), judged)
+    send = create or (lambda request: _acreate_with_progress(client, request, provider=provider or ""))
+
+    async def checked_send(request):
+        require_auxiliary_client(client, codex_client=isinstance(client, (CodexAuxiliaryClient, AsyncCodexAuxiliaryClient)))
+        return await send(request)
+
+    callback = _provider_callback_async(checked_send, judged)
     route = _relay_auxiliary_metadata(provider=provider, api_mode=api_mode)
     if route is None:
         return await callback(kwargs)
@@ -2670,7 +2680,7 @@ def _relay_sync_stream(
     require_auxiliary_client(client, codex_client=isinstance(client, (CodexAuxiliaryClient, AsyncCodexAuxiliaryClient)))
     kwargs = prepare_chat_messages(client, kwargs)
     # Apply the SDK bypass inside the callback so Relay sees the real conversation.
-    create = lambda request: client.chat.completions.create(**bypass_chat_sdk_request_transform(request, client))
+    create = lambda request: _checked_auxiliary_create(client, bypass_chat_sdk_request_transform(request, client))
     route = _relay_auxiliary_metadata(provider=provider, api_mode=api_mode)
     if route is None:
         return create(kwargs)
