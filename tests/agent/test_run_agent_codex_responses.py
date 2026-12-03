@@ -24,6 +24,13 @@ def _no_codex_backoff(monkeypatch):
     monkeypatch.setattr(_time, "sleep", lambda *_a, **_k: None)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_stream_protocol_from_adele_client_policy(monkeypatch):
+    """Protocol fixtures use synthetic clients; route policy has dedicated tests."""
+    monkeypatch.setattr("agent.adele_model_policy.require_primary_client", lambda *_args: None)
+    monkeypatch.setattr("agent.adele_model_policy.require_primary_route", lambda *_args: None)
+
+
 def _patch_agent_bootstrap(monkeypatch):
     monkeypatch.setattr(
         "tools.schemas.get_tool_definitions",

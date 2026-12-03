@@ -141,6 +141,7 @@ class TestRunCodexStreamRoutesPayloadViaExtraBody:
             )
         ]
         mock_client = MagicMock()
+        mock_client.base_url = agent.base_url
         mock_client.responses.create.return_value = iter(events)
 
         run_codex_stream(agent, _wire_kwargs(), client=mock_client)

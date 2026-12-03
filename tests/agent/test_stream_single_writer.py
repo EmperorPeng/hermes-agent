@@ -165,6 +165,8 @@ class TestCodexSingleWriter:
 
         agent = _make_agent()
         agent.api_mode = "codex_responses"
+        agent.provider = "openai-codex"
+        agent.base_url = "https://chatgpt.com/backend-api/codex"
         delivered = []
         agent.stream_delta_callback = lambda t: delivered.append(t)
         agent._stream_callback = None
@@ -186,6 +188,7 @@ class TestCodexSingleWriter:
             )
 
         mock_client = MagicMock()
+        mock_client.base_url = agent.base_url
         mock_client.responses.create.return_value = event_gen()
 
         run_codex_stream(agent, {"model": "gpt-5.3-codex"}, client=mock_client)
@@ -199,6 +202,8 @@ class TestCodexSingleWriter:
 
         agent = _make_agent()
         agent.api_mode = "codex_responses"
+        agent.provider = "openai-codex"
+        agent.base_url = "https://chatgpt.com/backend-api/codex"
         produced = []
         stream_closed = threading.Event()
 
@@ -236,6 +241,7 @@ class TestCodexSingleWriter:
                 stream_closed.set()
 
         mock_client = MagicMock()
+        mock_client.base_url = agent.base_url
         mock_client.responses.create.return_value = event_gen()
 
         run_codex_stream(agent, {"model": "gpt-5.3-codex"}, client=mock_client)

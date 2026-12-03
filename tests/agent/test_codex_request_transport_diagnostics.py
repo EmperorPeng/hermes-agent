@@ -42,7 +42,7 @@ def test_transport_failure_logs_exact_request_bytes_and_class_chain(caplog):
         def create(self, **_kwargs):
             raise connection_error
 
-    client = SimpleNamespace(responses=FailingResponses())
+    client = SimpleNamespace(base_url="https://chatgpt.com/backend-api/codex", responses=FailingResponses())
     agent = SimpleNamespace(
         _interrupt_requested=False,
         _current_api_request_id="request-id",
@@ -50,6 +50,8 @@ def test_transport_failure_logs_exact_request_bytes_and_class_chain(caplog):
         is_subagent=False,
         model="gpt-5.6-sol",
         provider="openai-codex",
+        base_url="https://chatgpt.com/backend-api/codex",
+        api_mode="codex_responses",
         session_id="",
         _client_log_context=lambda: "",
         _buffer_diagnostic_status=lambda message: None,
@@ -87,7 +89,7 @@ def _zero_event_then_completed_client(seen_inputs: list):
             raise httpx.ConnectError("no first byte")
         return _FakeCreateStream(events)
 
-    return SimpleNamespace(responses=SimpleNamespace(create=_create))
+    return SimpleNamespace(base_url="https://chatgpt.com/backend-api/codex", responses=SimpleNamespace(create=_create))
 
 
 def _oversized_codex_kwargs(size: int) -> dict:

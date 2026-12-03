@@ -36,6 +36,12 @@ from unittest.mock import MagicMock
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _isolate_xai_protocol_from_adele_route_policy(monkeypatch):
+    """These xAI wire tests use a disallowed synthetic route; Adèle policy is tested separately."""
+    monkeypatch.setattr("agent.adele_model_policy.require_primary_client", lambda *_args: None)
+
+
 # ---------------------------------------------------------------------------
 # Fix A: prelude error surfacing via wire `error` events
 #

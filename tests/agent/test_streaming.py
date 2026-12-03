@@ -970,6 +970,8 @@ class TestCodexStreamCallbacks:
             stream_delta_callback=lambda t: deltas.append(t),
         )
         agent.api_mode = "codex_responses"
+        agent.provider = "openai-codex"
+        agent.base_url = "https://chatgpt.com/backend-api/codex"
         agent._interrupt_requested = False
 
         events = [
@@ -991,6 +993,7 @@ class TestCodexStreamCallbacks:
                 return None
 
         mock_client = MagicMock()
+        mock_client.base_url = agent.base_url
         mock_client.responses.create.return_value = _FakeCreateStream()
 
         agent._run_codex_stream({}, client=mock_client)
@@ -1018,6 +1021,8 @@ class TestCodexStreamCallbacks:
             skip_memory=True,
         )
         agent.api_mode = "codex_responses"
+        agent.provider = "openai-codex"
+        agent.base_url = "https://chatgpt.com/backend-api/codex"
         agent._interrupt_requested = False
 
         call_count = {"n": 0}
@@ -1029,6 +1034,7 @@ class TestCodexStreamCallbacks:
             )
 
         mock_client = MagicMock()
+        mock_client.base_url = agent.base_url
         mock_client.responses.create.side_effect = _create_side_effect
 
         with pytest.raises(httpx.RemoteProtocolError):
@@ -1049,6 +1055,8 @@ class TestCodexStreamCallbacks:
             skip_memory=True,
         )
         agent.api_mode = "codex_responses"
+        agent.provider = "openai-codex"
+        agent.base_url = "https://chatgpt.com/backend-api/codex"
 
         touch_calls = []
         agent._touch_activity = lambda desc: touch_calls.append(desc)
@@ -1077,6 +1085,7 @@ class TestCodexStreamCallbacks:
         mock_stream = _FakeCreateStream()
 
         mock_client = MagicMock()
+        mock_client.base_url = agent.base_url
         mock_client.responses.create.return_value = mock_stream
 
         agent._run_codex_stream(

@@ -10,6 +10,8 @@ def _agent() -> SimpleNamespace:
     return SimpleNamespace(
         session_id="",
         provider="openai-codex",
+        api_mode="codex_responses",
+        base_url="https://chatgpt.com/backend-api/codex",
         model="timing-fixture",
         _interrupt_requested=False,
         _last_api_first_chunk_at=None,
@@ -45,7 +47,7 @@ def test_codex_stream_records_first_lifecycle_event_before_text(monkeypatch):
             raise httpx.ConnectError("transient connect failure")
         return _completed_events()
 
-    client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    client = SimpleNamespace(base_url=agent.base_url, responses=SimpleNamespace(create=create))
 
     result = run_codex_stream(
         agent, {"model": "timing-fixture", "input": "Say Yes."}, client=client
@@ -70,7 +72,7 @@ def test_codex_stream_without_accepted_event_keeps_timing_unset(retire_before_ev
         return
         yield
 
-    client = SimpleNamespace(responses=SimpleNamespace(create=lambda **_: events()))
+    client = SimpleNamespace(base_url=agent.base_url, responses=SimpleNamespace(create=lambda **_: events()))
 
     with pytest.raises((RuntimeError, TimeoutError)):
         run_codex_stream(agent, {"model": "timing-fixture"}, client=client)

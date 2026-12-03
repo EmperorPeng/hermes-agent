@@ -14,6 +14,7 @@ from agent.codex_runtime import run_codex_stream
 
 class _FakeCodexClient:
     def __init__(self, events):
+        self.base_url = "https://chatgpt.com/backend-api/codex"
         self.responses = SimpleNamespace(create=lambda **kwargs: iter(events))
 
 
@@ -37,6 +38,7 @@ def _agent(supersede_after_checks: int):
         return live["checks"] <= supersede_after_checks
 
     agent = SimpleNamespace(
+        provider="openai-codex", api_mode="codex_responses", base_url="https://chatgpt.com/backend-api/codex",
         _interrupt_requested=False, show_commentary=True,
         _claim_stream_writer=lambda: 1, _stream_writer_is_current=is_current,
         _fire_stream_delta=live["deltas"].append, _fire_reasoning_delta=live["reasoning"].append,

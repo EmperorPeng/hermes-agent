@@ -369,11 +369,15 @@ def test_codex_stream_close_failure_poisons_slot():
     from agent.codex_runtime import run_codex_stream
 
     agent = _make_agent()
+    agent.provider = "openai-codex"
+    agent.api_mode = "codex_responses"
+    agent.base_url = "https://chatgpt.com/backend-api/codex"
     stream = _FakeCodexEventStream(
         [_codex_delta_event("partial "), _codex_completed_event()],
         close_raises=True,
     )
     client = MagicMock()
+    client.base_url = agent.base_url
     client.responses.create.return_value = stream
     abort_reasons = []
 
@@ -395,11 +399,15 @@ def test_codex_stream_close_failure_on_primary_client_does_not_abort():
     from agent.codex_runtime import run_codex_stream
 
     agent = _make_agent()
+    agent.provider = "openai-codex"
+    agent.api_mode = "codex_responses"
+    agent.base_url = "https://chatgpt.com/backend-api/codex"
     stream = _FakeCodexEventStream(
         [_codex_delta_event("hello"), _codex_completed_event()],
         close_raises=True,
     )
     primary = MagicMock()
+    primary.base_url = agent.base_url
     primary.responses.create.return_value = stream
 
     with patch.object(
