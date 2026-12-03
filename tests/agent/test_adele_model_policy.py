@@ -1,5 +1,6 @@
 """Adèle's configured fallback candidate boundary."""
 
+import asyncio
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -111,3 +112,50 @@ def test_primary_turn_dispatches_allowed_local_stream(monkeypatch):
     )
     assert calls == [{"model": "local"}]
     assert result.response == "response"
+
+
+@pytest.mark.parametrize("kind", ["sync", "async", "stream"])
+def test_auxiliary_dispatch_rejects_paid_endpoint_before_callback(monkeypatch, kind):
+    from agent import auxiliary_client
+
+    calls = []
+    completions = SimpleNamespace(create=lambda **kwargs: calls.append("sent"))
+    client = SimpleNamespace(base_url="https://api.openai.com/v1", chat=SimpleNamespace(completions=completions))
+    monkeypatch.setattr(auxiliary_client, "_relay_auxiliary_metadata", lambda **kwargs: None)
+
+    async def async_send(request):
+        calls.append("sent")
+
+    with pytest.raises(ModelRouteDenied):
+        if kind == "sync":
+            auxiliary_client._relay_sync_completion(client, {}, create=lambda request: calls.append("sent"))
+        elif kind == "async":
+            asyncio.run(auxiliary_client._relay_async_completion(client, {}, create=async_send))
+        else:
+            auxiliary_client._relay_sync_stream(client, {})
+    assert calls == []
+
+
+def test_auxiliary_local_dispatch_succeeds(monkeypatch):
+    from agent import auxiliary_client
+
+    client = SimpleNamespace(base_url="http://127.0.0.1:11434/v1")
+    monkeypatch.setattr(auxiliary_client, "_relay_auxiliary_metadata", lambda **kwargs: None)
+    monkeypatch.setattr(auxiliary_client, "_run_protected_sync_provider_call", lambda callback, kwargs: callback(kwargs))
+    response = auxiliary_client._relay_sync_completion(client, {"model": "local"}, create=lambda request: request)
+    assert response == {"model": "local"}
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_codex_auxiliary_requires_matching_wrapped_endpoint(asynchronous):
+    from agent.adele_model_policy import require_auxiliary_client
+    from agent.auxiliary_client import AsyncCodexAuxiliaryClient, CodexAuxiliaryClient
+
+    real = SimpleNamespace(base_url="https://chatgpt.com/backend-api/codex", api_key="synthetic")
+    client = CodexAuxiliaryClient(real, "test")
+    if asynchronous:
+        client = AsyncCodexAuxiliaryClient(client)
+    require_auxiliary_client(client, codex_client=True)
+    real.base_url = "https://api.openai.com/v1"
+    with pytest.raises(ModelRouteDenied):
+        require_auxiliary_client(client, codex_client=True)

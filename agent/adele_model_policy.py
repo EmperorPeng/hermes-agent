@@ -74,3 +74,22 @@ def require_primary_route(provider: Any, base_url: Any, api_mode: Any) -> None:
         if isinstance(base_url, str) and base_url.strip().rstrip("/") == "https://chatgpt.com/backend-api/codex":
             return
     raise ModelRouteDenied("Adèle blocked an unapproved primary model route; check provider and endpoint")
+
+
+def require_auxiliary_client(client: Any, *, codex_client: bool) -> None:
+    """Check the resolved auxiliary client, including a wrapped client's URL.
+
+    A loopback service can itself forward requests; socket, proxy, credentials,
+    quota, and calls that bypass the auxiliary dispatcher still need controls.
+    """
+    base_url = str(getattr(client, "base_url", "") or "").strip().rstrip("/")
+    wrapped = getattr(client, "_real_client", None)
+    if wrapped is not None:
+        inner_url = str(getattr(wrapped, "base_url", "") or "").strip().rstrip("/")
+        if inner_url != base_url:
+            raise ModelRouteDenied("Adèle blocked an auxiliary client with inconsistent endpoints")
+    if _is_loopback_endpoint(base_url):
+        return
+    if codex_client and base_url == "https://chatgpt.com/backend-api/codex":
+        return
+    raise ModelRouteDenied("Adèle blocked an unapproved auxiliary model route")

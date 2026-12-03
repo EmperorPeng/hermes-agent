@@ -128,6 +128,7 @@ def aux_probe_mode():
         _aux_probe_state.active = prev
 
 
+from agent.adele_model_policy import require_auxiliary_client
 from agent.credential_pool import load_pool
 from agent.credential_pool_model_cooldowns import pool_failure_reason
 from agent.credential_pool_plugin import external_process_client_credentials, main_pool_row
@@ -2592,11 +2593,9 @@ def _relay_sync_completion(
 ) -> Any:
     from agent.auxiliary_wire import prepare_chat_messages, relay_chat_metadata
 
+    require_auxiliary_client(client, codex_client=isinstance(client, (CodexAuxiliaryClient, AsyncCodexAuxiliaryClient)))
     kwargs = prepare_chat_messages(client, kwargs)
-    # The progress hook is installed per TASK, so every attempt (retries, recovery rungs, fallbacks)
-    # must stream through _create_with_progress or the compression watchdog sees silence (#98466).
-    # Recovery rungs / credential retries keep the task's ``no_progress_timeout`` window; the
-    # first-token window uses this attempt's provider (fallbacks name theirs) for its stale timeout.
+    # Every attempt must report progress so compression's watchdog does not time out (#98466).
     relay_context = _RELAY_AUX_CALL_CONTEXT.get() or {}
     task = relay_context.get("task")
     relay_context["stream_provider"] = provider or relay_context.get("provider")
@@ -2635,8 +2634,8 @@ async def _relay_async_completion(
 ) -> Any:
     from agent.auxiliary_wire import prepare_chat_messages, relay_chat_metadata
 
+    require_auxiliary_client(client, codex_client=isinstance(client, (CodexAuxiliaryClient, AsyncCodexAuxiliaryClient)))
     kwargs = prepare_chat_messages(client, kwargs)
-    # Async twin of the seam default above (#98466).
     judged: list[_ClassifiedAttempt] = []
     callback = _provider_callback_async(
         create or (lambda request: _acreate_with_progress(client, request, provider=provider or "")), judged)
@@ -2668,9 +2667,9 @@ def _relay_sync_stream(
 ) -> Any:
     from agent.auxiliary_wire import prepare_chat_messages, relay_chat_metadata
 
+    require_auxiliary_client(client, codex_client=isinstance(client, (CodexAuxiliaryClient, AsyncCodexAuxiliaryClient)))
     kwargs = prepare_chat_messages(client, kwargs)
-    # The bypass runs inside the provider callback, AFTER Relay has seen (and possibly
-    # rewritten) the real conversation; applying it to `kwargs` would hand Relay an empty one.
+    # Apply the SDK bypass inside the callback so Relay sees the real conversation.
     create = lambda request: client.chat.completions.create(**bypass_chat_sdk_request_transform(request, client))
     route = _relay_auxiliary_metadata(provider=provider, api_mode=api_mode)
     if route is None:
