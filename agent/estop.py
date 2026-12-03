@@ -18,8 +18,6 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Optional
 
-# Same profile-aware / fleet-root resolvers the file-safety guards use (fail-open to ~/.hermes).
-from agent.file_safety import _hermes_home_path as _hermes_home, _hermes_root_path as _canonical_root
 from agent.i18n import t
 
 SENTINEL_NAME = "ESTOP"
@@ -27,6 +25,16 @@ SENTINEL_NAME = "ESTOP"
 # Per-component "logged already for this engagement" flags: log once per engagement, not per tick.
 _log_lock = threading.Lock()
 _logged_components: set[str] = set()
+
+
+def _hermes_home() -> Path:
+    from hermes_constants import get_hermes_home
+    return get_hermes_home()
+
+
+def _canonical_root() -> Path:
+    from hermes_constants import get_default_hermes_root
+    return get_default_hermes_root()
 
 
 def sentinel_path() -> Path:

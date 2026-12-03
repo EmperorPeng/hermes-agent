@@ -106,6 +106,19 @@ def test_unknown_fleet_root_holds_work_and_does_not_partially_resume(hermes_home
     assert local.exists()
 
 
+@pytest.mark.parametrize("getter", ["get_hermes_home", "get_default_hermes_root"])
+def test_real_home_resolver_errors_do_not_use_an_unrelated_default(hermes_home, monkeypatch, getter):
+    import hermes_constants
+
+    def unavailable():
+        raise OSError("synthetic resolver failure")
+
+    monkeypatch.setattr(hermes_constants, getter, unavailable)
+    assert estop.is_engaged() is True
+    assert estop.get_state() == {"reason": None, "engaged_at": None}
+    assert estop.disengage() is False
+
+
 def test_disengage_removes_sentinel(hermes_home):
     estop.engage()
     assert estop.disengage() is True
