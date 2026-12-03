@@ -19,7 +19,9 @@ def _make_agent_stub(agent_cls):
     agent = object.__new__(agent_cls)
     agent.model = "test-model"
     agent.platform = "test"
-    agent.provider = "openai"
+    agent.provider = "local"
+    agent.base_url = "http://127.0.0.1:11434/v1"
+    agent.api_mode = "chat_completions"
     agent.session_id = "sess-123"
     agent.quiet_mode = True
     agent._memory_store = None

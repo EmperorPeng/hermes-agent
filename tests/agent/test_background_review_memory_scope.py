@@ -95,7 +95,7 @@ class TestExplicitRefineOrigin:
         must NOT change the origin; attendedness rides on the fork as its own flag."""
         forks = []
 
-        def fake_build(agent, task_cfg=None, *, max_iterations, write_origin="background_review"):
+        def fake_build(agent, task_cfg=None, *, max_iterations, write_origin="background_review", resolved_runtime=None):
             fork = SimpleNamespace(
                 _memory_enabled=True, _user_profile_enabled=False, _memory_write_origin=write_origin,
                 run_conversation=lambda **kw: None, _session_messages=[])
@@ -103,7 +103,8 @@ class TestExplicitRefineOrigin:
             return fork, {}, False
 
         noop = lambda *a, **k: None
-        with patch.object(bg, "build_cache_parity_fork", fake_build), \
+        with patch.object(bg, "_resolve_review_runtime", return_value={"base_url": "http://127.0.0.1:11434/v1"}), \
+                patch.object(bg, "build_cache_parity_fork", fake_build), \
                 patch.object(bg, "_track_review_fork", noop), \
                 patch.object(bg, "_snapshot_review_usage", lambda a: {}), \
                 patch.object(bg, "_record_review_usage_to_parent", noop), \

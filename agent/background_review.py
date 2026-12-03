@@ -1067,6 +1067,7 @@ def _inherit_parent_tool_surface(review_agent: Any, agent: Any) -> None:
 def build_cache_parity_fork(
     agent: Any, task_cfg: Optional[dict[str, Any]] = None, *, max_iterations: int,
     write_origin: str = "background_review",
+    resolved_runtime: Optional[dict[str, Any]] = None,
 ) -> tuple[Any, dict[str, Any], bool]:
     """Construct a detached AIAgent fork with warm prompt-cache parity (shared with ``/btw``): same
     runtime/credentials as the parent, byte-identical system prompt / tools[] / reasoning config on
@@ -1078,7 +1079,7 @@ def build_cache_parity_fork(
     from run_agent import AIAgent  # local: avoids a circular import at load
     # Inherit the parent's live runtime: AIAgent.__init__'s env auto-resolution fails for
     # OAuth-only providers, session-scoped creds and credential pools.
-    _rt = _resolve_review_runtime(agent, task_cfg)
+    _rt = resolved_runtime if resolved_runtime is not None else _resolve_review_runtime(agent, task_cfg)
     _routed = bool(_rt.get("routed"))
     # A configured effort is dropped on the same-model path (cache parity) — say so once, visible,
     # instead of leaving the set-but-ignored key invisible (#104116). Routed forks honor it
@@ -1293,8 +1294,15 @@ def _run_review_fork(
     so the caller's error path still sees usage and the fork to clean up. ``explicit`` (/refine)
     keeps the ``background_review`` origin (curator/skill guards still apply) but marks the fork
     attended, so the unattended-only memory delete gate leaves the full operation set available."""
+    _rt = _resolve_review_runtime(agent, task_cfg)
+    if not explicit:
+        from agent.adele_model_policy import _is_loopback_endpoint
+        if not _is_loopback_endpoint(_rt.get("base_url")):
+            logger.info("Adèle skipped automatic background review: no local model route")
+            finish_background_review_run(agent, review_run)
+            return
     st.review_agent, _rt, _routed = build_cache_parity_fork(
-        agent, task_cfg, max_iterations=_REVIEW_MAX_ITERATIONS)
+        agent, task_cfg, max_iterations=_REVIEW_MAX_ITERATIONS, resolved_runtime=_rt)
     st.review_agent._review_attended = explicit
     _track_review_fork(agent, st.review_agent, register=True)
     from hermes_cli.plugins import set_thread_tool_whitelist, clear_thread_tool_whitelist
@@ -1471,6 +1479,7 @@ def spawn_background_review_thread(
     memory operation set."""
     if task_cfg is None:
         task_cfg = _background_review_task_config()
+    explicit = explicit or bool((focus or "").strip())
     # Per-agent overrides (agent._MEMORY_REVIEW_PROMPT etc.) keep working.
     name = _PROMPT_NAME_BY_SCOPE[(review_memory, review_skills)]
     prompt = getattr(agent, name, globals()[name])

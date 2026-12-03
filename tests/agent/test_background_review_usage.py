@@ -134,12 +134,13 @@ def test_the_fork_records_its_usage_after_the_stop_closed_the_parents_handle(tmp
     seed_session(handle, "sess-parent", "cli")
     parent = SimpleNamespace(_session_db=handle, persistence=handle, session_id="sess-parent")
 
-    def fork(agent, task_cfg=None, *, max_iterations, write_origin="background_review"):
+    def fork(agent, task_cfg=None, *, max_iterations, write_origin="background_review", resolved_runtime=None):
         def run_conversation(**kwargs):
             handle.close()  # the gateway's stop closes the parent's handle while the review is answering
         return SimpleNamespace(model="test-model", provider="test-provider", base_url=None, session_api_calls=1,
                                session_input_tokens=3, run_conversation=run_conversation, _session_messages=[]), {}, False
     monkeypatch.setattr(background_review, "_parent_can_emit_tool_calls", lambda agent: True)
+    monkeypatch.setattr(background_review, "_resolve_review_runtime", lambda *_args: {"base_url": "http://127.0.0.1:11434/v1"})
     monkeypatch.setattr(background_review, "build_cache_parity_fork", fork)
     monkeypatch.setattr(background_review, "_review_tool_whitelist", lambda *args: (set(), set()))
     monkeypatch.setattr(background_review, "_track_review_fork", lambda *args, **kwargs: None)

@@ -63,10 +63,10 @@ def _bare_agent() -> AIAgent:
     agent = object.__new__(AIAgent)
     agent.model = "fake-model"
     agent.platform = "telegram"
-    agent.provider = "openai"
-    agent.base_url = ""
+    agent.provider = "local"
+    agent.base_url = "http://127.0.0.1:11434/v1"
     agent.api_key = ""
-    agent.api_mode = ""
+    agent.api_mode = "chat_completions"
     agent.session_id = "test-session"
     agent._parent_session_id = ""
     agent._credential_pool = None
