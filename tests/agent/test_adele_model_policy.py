@@ -1,9 +1,12 @@
 """Adèle's configured fallback candidate boundary."""
 
+import sys
+from types import ModuleType, SimpleNamespace
+
 import pytest
 
 from agent.adele_model_policy import fallback_candidate_allowed
-from agent.agent_init_fallback import _fallback_entries
+from agent.agent_init_fallback import _fallback_entries, walk_init_fallback_chain
 from hermes_cli.fallback_config import get_fallback_chain
 
 
@@ -31,3 +34,18 @@ def test_configured_fallback_walk_preserves_configuration_and_filters_at_initial
     codex = {"provider": "openai-codex", "model": "subscription"}
     assert _fallback_entries([paid, local, codex]) == [local, codex]
     assert get_fallback_chain({"fallback_providers": [paid, local, codex]}) == [paid, local, codex]
+
+
+def test_init_never_resolves_rejected_provider(monkeypatch):
+    attempted = []
+    auxiliary = ModuleType("agent.auxiliary_client")
+    auxiliary.resolve_provider_client = lambda provider, **kwargs: attempted.append(provider)
+    monkeypatch.setitem(sys.modules, "agent.auxiliary_client", auxiliary)
+
+    result = walk_init_fallback_chain(
+        SimpleNamespace(), [{"provider": "openai", "model": "paid"}]
+    )
+
+    assert attempted == []
+    assert result.client is None
+    assert result.bound is False
