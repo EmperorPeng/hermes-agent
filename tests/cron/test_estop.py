@@ -128,6 +128,22 @@ def test_unknown_fleet_root_holds_work_and_does_not_partially_resume(hermes_home
     assert local.exists()
 
 
+def test_transient_stat_failure_cannot_report_unpaused(hermes_home, monkeypatch):
+    class TransientPath:
+        calls = 0
+
+        def stat(self):
+            self.calls += 1
+            if self.calls % 2:
+                raise PermissionError("synthetic transient error")
+            raise FileNotFoundError
+
+    path = TransientPath()
+    monkeypatch.setattr(estop, "_candidate_sentinel_paths", lambda: [path])
+    assert estop.get_state() == {"reason": None, "engaged_at": None}
+    assert estop.paused_reply() is not None
+
+
 @pytest.mark.parametrize("getter", ["get_hermes_home", "get_default_hermes_root"])
 def test_real_home_resolver_errors_do_not_use_an_unrelated_default(hermes_home, monkeypatch, getter):
     import hermes_constants

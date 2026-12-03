@@ -113,7 +113,6 @@ def get_state() -> Optional[dict]:
     if not is_engaged():
         return None
     state = {"reason": None, "engaged_at": None}
-    found = False
     try:
         paths = _candidate_sentinel_paths()
     except Exception:
@@ -127,13 +126,15 @@ def get_state() -> Optional[dict]:
             return state
         except AttributeError:
             continue
-        found = True
         with suppress(OSError, ValueError, AttributeError):
             raw = json.loads(path.read_text(encoding="utf-8-sig"))
             if isinstance(raw, dict):
                 state = {"reason": raw.get("reason") or None, "engaged_at": raw.get("engaged_at") or None}
                 break
-    return state if found else None
+    # The first check already observed a sentinel or an error. If the second
+    # lookup sees no file, it cannot tell a concurrent removal from an earlier
+    # stat failure; conservatively report paused for this observation.
+    return state
 
 
 def paused_reply() -> Optional[str]:
