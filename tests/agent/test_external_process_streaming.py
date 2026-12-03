@@ -76,6 +76,10 @@ def test_discovered_process_provider_delivers_progress_before_completion(tmp_pat
     from run_agent import AIAgent
     from agent.turn_api_call import perform_api_call
 
+    # Exercise Hermes's streaming transport in isolation; Adèle's route admission
+    # deliberately rejects unverified process providers and is tested separately.
+    monkeypatch.setattr("agent.adele_model_policy.require_primary_route", lambda *_: None)
+
     plugin = get_hermes_home() / "plugins" / "streaming-fixture"
     plugin.mkdir(parents=True)
     (plugin / "plugin.yaml").write_text(

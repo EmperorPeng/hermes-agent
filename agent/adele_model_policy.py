@@ -1,7 +1,7 @@
-"""Conservative admission for configured fallback candidates in Adèle.
+"""Conservative route admission for Adèle model requests.
 
-This is a candidate filter, not a network or billing boundary. Resolved routes,
-primary calls, and tool/plugin calls need their own enforcement before use.
+Endpoint checks are not a complete network or billing boundary: local proxies,
+credentials, quota, and tool/plugin calls need independent enforcement.
 """
 
 from __future__ import annotations
@@ -9,6 +9,14 @@ from __future__ import annotations
 import ipaddress
 from typing import Any
 from urllib.parse import urlsplit
+
+_LOCAL_PROVIDERS = frozenset({
+    "custom", "local", "ollama", "vllm", "llamacpp", "llama.cpp", "llama-cpp", "lmstudio",
+})
+
+
+class ModelRouteDenied(RuntimeError):
+    """A model request cannot be sent on its currently resolved route."""
 
 
 def _is_loopback_endpoint(value: Any) -> bool:
@@ -38,7 +46,7 @@ def fallback_candidate_allowed(entry: Any) -> bool:
         return False
     provider = str(entry.get("provider") or "").strip().lower()
     base_url = entry.get("base_url")
-    if provider in {"custom", "local", "ollama", "vllm", "llamacpp", "llama.cpp", "llama-cpp", "lmstudio"}:
+    if provider in _LOCAL_PROVIDERS:
         return _is_loopback_endpoint(base_url)
     if provider != "openai-codex":
         return False
@@ -49,3 +57,20 @@ def fallback_candidate_allowed(entry: Any) -> bool:
     if not isinstance(base_url, str):
         return False
     return base_url.strip().rstrip("/") == "https://chatgpt.com/backend-api/codex"
+
+
+def require_primary_route(provider: Any, base_url: Any, api_mode: Any) -> None:
+    """Admit only a resolved loopback route or the official Codex endpoint.
+
+    This checks routing metadata, not the actual socket, authentication or quota.
+    Unknown and process-based transports fail closed at this particular boundary.
+    """
+    name = str(provider or "").strip().lower()
+    mode = str(api_mode or "").strip().lower()
+    if name in _LOCAL_PROVIDERS and mode in {"chat_completions", "codex_responses"}:
+        if _is_loopback_endpoint(base_url):
+            return
+    elif name == "openai-codex" and mode == "codex_responses":
+        if isinstance(base_url, str) and base_url.strip().rstrip("/") == "https://chatgpt.com/backend-api/codex":
+            return
+    raise ModelRouteDenied("Adèle blocked an unapproved primary model route; check provider and endpoint")
