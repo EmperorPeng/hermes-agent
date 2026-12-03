@@ -66,10 +66,11 @@ _CONFIG = (
     "  default: gpt-5.6-sol\n"
     "  provider: openai-codex\n"
     "fallback_providers:\n"
-    "  - provider: openrouter\n"
-    "    model: z-ai/glm-5.2\n"
+    "  - provider: ollama\n"
+    "    model: local-model\n"
+    "    base_url: http://127.0.0.1:11434/v1\n"
 )
-_CHAIN = [{"provider": "openrouter", "model": "z-ai/glm-5.2"}]
+_CHAIN = [{"provider": "ollama", "model": "local-model", "base_url": "http://127.0.0.1:11434/v1"}]
 
 
 def _runtime(provider):
@@ -85,8 +86,8 @@ def _run(tmp_path, job, *, primary_error=None):
 
     def resolve(**kwargs):
         requested.append(kwargs.get("requested"))
-        if kwargs.get("requested") == "openrouter":
-            return _runtime("openrouter")
+        if kwargs.get("requested") == "ollama":
+            return _runtime("ollama")
         if primary_error is not None:
             raise primary_error
         return _runtime(kwargs.get("requested") or "openai-codex")
@@ -125,7 +126,7 @@ def test_pinned_job_primary_auth_failure_does_not_land_on_the_global_chain(tmp_p
         tmp_path, _job(**pin), primary_error=AuthError("No credentials stored"))
     assert success is False
     assert "No credentials stored" in (error or "")
-    assert "openrouter" not in requested
+    assert "ollama" not in requested
     assert agent_kwargs == {}  # the job failed; nothing ran on a substituted route
 
 
@@ -157,13 +158,23 @@ def test_resolve_job_runtime_walks_the_chain_for_an_unpinned_job():
                         model_cfg={}, cron_default_provider="")
 
     def resolve(**kwargs):
-        if kwargs.get("requested") == "openrouter":
-            return _runtime("openrouter")
+        if kwargs.get("requested") == "ollama":
+            return _runtime("ollama")
         raise AuthError("No credentials stored")
 
     with patch("hermes_cli.runtime_provider.resolve_runtime_provider", side_effect=resolve):
         runtime, model = _resolve_job_runtime(_job(), "free-job", jc)
-    assert (runtime["provider"], model) == ("openrouter", "z-ai/glm-5.2")
+    assert (runtime["provider"], model) == ("ollama", "local-model")
+
+
+def test_unpinned_job_does_not_resolve_paid_fallback():
+    jc = _CronJobConfig(cfg={"fallback_providers": [{"provider": "openrouter", "model": "paid"}]},
+                        model="gpt-5.6-sol", model_cfg={}, cron_default_provider="")
+    resolve = MagicMock(side_effect=AuthError("No credentials stored"))
+    with patch("hermes_cli.runtime_provider.resolve_runtime_provider", resolve):
+        with pytest.raises(RuntimeError, match="No credentials stored"):
+            _resolve_job_runtime(_job(), "free-job", jc)
+    assert resolve.call_count == 1
 
 
 @pytest.mark.parametrize("pin", PINS)
@@ -177,8 +188,8 @@ def test_unpinned_job_still_walks_the_global_chain_at_resolve_time(tmp_path):
     success, error, requested, agent_kwargs = _run(
         tmp_path, _job(), primary_error=AuthError("No Codex credentials stored"))
     assert (success, error) == (True, None)
-    assert requested == [None, "openrouter"]
-    assert (agent_kwargs["provider"], agent_kwargs["model"]) == ("openrouter", "z-ai/glm-5.2")
+    assert requested == [None, "ollama"]
+    assert (agent_kwargs["provider"], agent_kwargs["model"]) == ("ollama", "local-model")
 
 
 def test_unpinned_job_agent_inherits_the_global_chain_mid_run(tmp_path):
