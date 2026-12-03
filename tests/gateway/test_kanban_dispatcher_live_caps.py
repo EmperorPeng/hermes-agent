@@ -146,6 +146,59 @@ def test_the_gateway_loop_applies_a_cap_edit_and_stays_quiet_otherwise(tmp_path,
     ]
 
 
+def test_gateway_dispatch_waits_for_pause_check_to_recover(tmp_path, monkeypatch):
+    import builtins
+
+    from agent import estop
+
+    _home(tmp_path, monkeypatch, "kanban: {}\n")
+    seen = []
+    checks = iter([True, False])
+    real_import = builtins.__import__
+    unavailable = [True]
+
+    def import_with_outage(name, *args, **kwargs):
+        if name == "agent.estop" and unavailable[0]:
+            unavailable[0] = False
+            raise ImportError("pause module unavailable")
+        return real_import(name, *args, **kwargs)
+
+    def check_pause(*_args):
+        return next(checks)
+
+    class RecordingDispatcher(kwd._KanbanDispatcher):
+        def tick_once(self):
+            seen.append("dispatch")
+            return []
+
+        def ready_nonempty(self):
+            return False
+
+    monkeypatch.setattr(estop, "check_paused", check_pause)
+    monkeypatch.setattr(builtins, "__import__", import_with_outage)
+    monkeypatch.setattr(kw, "_KanbanDispatcher", RecordingDispatcher)
+    monkeypatch.setattr(kw, "_resolve_auto_decompose_settings", lambda _load: (False, 3))
+    monkeypatch.setattr(kw, "_log_spawn_results", lambda _results: True)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(kw.asyncio, "sleep", lambda _seconds: real_sleep(0))
+
+    runner = GatewayRunner.__new__(GatewayRunner)
+    runner._running = True
+    runner._kanban_dispatcher_boot = lambda: (load_config, kb, {})
+    runner._release_kanban_dispatcher_lock = lambda: None
+    ticks = []
+
+    async def next_tick(_interval):
+        ticks.append(list(seen))
+        if len(ticks) == 3:
+            runner._running = False
+
+    runner._sleep_between_ticks = next_tick
+    asyncio.run(runner._kanban_dispatcher_watcher())
+
+    assert ticks == [[], [], ["dispatch"]]
+
+
 def test_a_managed_null_override_does_not_block_a_later_pause(tmp_path, monkeypatch):
     """A managed ``max_in_progress: null`` legitimately replaces the file's value; reading that as
     a half-saved load would reject every later refresh, so a new ``max_spawn: 0`` pause never lands."""

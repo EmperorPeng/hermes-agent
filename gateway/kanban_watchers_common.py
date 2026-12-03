@@ -110,13 +110,14 @@ def _kanban_dispatch_allowed() -> bool:
     """False while the global emergency stop (`hermes pause`) is engaged.
 
     Checked every tick before spawning, so a pause applies on the next tick;
-    in-flight workers are never touched. Fails open if estop is unimportable.
+    in-flight workers are never touched. An unavailable pause check holds dispatch.
     """
     try:
         from agent.estop import check_paused
-    except ImportError:
-        return True
-    return not check_paused("kanban", logger)
+        return not check_paused("kanban", logger)
+    except Exception:
+        logger.warning("kanban dispatcher: unable to check pause state; holding dispatch")
+        return False
 
 
 def _acquire_singleton_lock(lock_path) -> tuple[Optional[object], str]:
