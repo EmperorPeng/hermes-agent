@@ -88,6 +88,24 @@ def test_partial_resume_does_not_report_success(hermes_home, monkeypatch, capsys
     assert estop.is_engaged()
 
 
+def test_unknown_fleet_root_holds_work_and_does_not_partially_resume(hermes_home, monkeypatch, capsys):
+    from hermes_cli.subcommands.pause import cmd_resume
+
+    local = hermes_home / "ESTOP"
+
+    def unavailable():
+        raise OSError("synthetic root lookup failure")
+
+    monkeypatch.setattr(estop, "_canonical_root", unavailable)
+    assert estop.is_engaged() is True
+    assert estop.get_state() == {"reason": None, "engaged_at": None}
+    assert estop.paused_reply() is not None
+    local.touch()
+    assert cmd_resume(argparse.Namespace()) == 1
+    assert "unable to confirm resume" in capsys.readouterr().out.lower()
+    assert local.exists()
+
+
 def test_disengage_removes_sentinel(hermes_home):
     estop.engage()
     assert estop.disengage() is True

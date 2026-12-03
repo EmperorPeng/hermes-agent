@@ -38,10 +38,7 @@ def _candidate_sentinel_paths() -> list:
     """Profile home first, then the fleet root if it is a different directory: a profile
     gateway (HERMES_HOME=~/.hermes/profiles/<n>) must still honor an operator's ~/.hermes/ESTOP."""
     primary = sentinel_path()
-    try:
-        root = _canonical_root() / SENTINEL_NAME
-    except Exception:
-        return [primary]
+    root = _canonical_root() / SENTINEL_NAME
     try:
         distinct = root.resolve() != primary.resolve()
     except Exception:
@@ -53,7 +50,11 @@ def _candidate_sentinel_paths() -> list:
 def is_engaged() -> bool:
     """True if ANY candidate sentinel exists; fail SAFE (True) on stat errors."""
     saw_stat_error = False
-    for path in _candidate_sentinel_paths():
+    try:
+        paths = _candidate_sentinel_paths()
+    except Exception:
+        return True  # An unknown fleet root cannot establish that the global stop is absent.
+    for path in paths:
         try:
             path.stat()
             return True
@@ -85,7 +86,11 @@ def engage(reason: Optional[str] = None) -> Path:
 def disengage() -> bool:
     """Remove every visible sentinel (process-local and fleet-root)."""
     lifted = False
-    for path in _candidate_sentinel_paths():
+    try:
+        paths = _candidate_sentinel_paths()
+    except Exception:
+        return False  # Never partially resume when the fleet-wide state is unknown.
+    for path in paths:
         try:
             path.unlink()
             lifted = True
@@ -101,7 +106,11 @@ def get_state() -> Optional[dict]:
         return None
     state = {"reason": None, "engaged_at": None}
     found = False
-    for path in _candidate_sentinel_paths():
+    try:
+        paths = _candidate_sentinel_paths()
+    except Exception:
+        return state
+    for path in paths:
         try:
             path.stat()
         except FileNotFoundError:
