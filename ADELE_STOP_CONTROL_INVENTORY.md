@@ -1,0 +1,33 @@
+# Adele 중지 제어 경로와 구현 차이
+
+기준: Adele 설계 v0.2 `07_Security_Design.md` §7, `24_Control_and_Device_Continuity.md` §1–2, `28_Execution_Protocol.md` §7–10 및 RTM `ADE-056-01`, `ADE-056-02`, `ADE-106-08`. 아래는 Hermes 포크 `adele/core`의 소스 조사이며, 제품 수락이나 실제 기기 통합 결과가 아니다.
+
+## 요구되는 제어 의미
+
+- 개별 업무 취소는 해당 업무와 후손의 신규 실행을 막고 중단을 요청한다. 요청 접수, 중단 확인과 확인 불가, 이미 완료됐거나 결과를 모르는 외부 효과를 구분한다. 취소한 업무는 일반 재개로 부활하지 않는다.
+- 전역 긴급 중지는 인증된 허용 주체의 요청을 영속 통제부가 처리해 전역 latch와 세대를 갱신하고 신규 admission을 막으며 활성 실행기에 취소를 전달한다. 중복 요청은 세대를 중복 증가시키지 않는다. 오래된 관측 세대만으로 유효한 긴급 중지를 거부하지 않는다.
+- 전역 rearm은 현재 authority/stop 세대와 신뢰된 복구 검토가 일치해야 한다. 재가동은 신규 업무 수락만 복구하며 취소된 업무, 과거 승인과 실행 lease를 되살리지 않는다. 요청 주체를 실행기나 모델의 자체 주장으로 판단하지 않는다.
+- 실행기는 시작·재연결·복원 후 현재 권위 상태와 유효한 소유권을 확인해야 한다. 이미 외부에 도달한 효과는 되돌려졌다고 가정하지 않는다.
+
+## 현재 코드의 경로와 한계
+
+| 대상 | 현재 진입점·소유권 | 현재 동작과 부족한 점 |
+|---|---|---|
+| 기존 일시정지 | `agent/estop.py`의 `engage`, `is_engaged`, `disengage`; `hermes_cli/subcommands/pause.py`; `gateway/run_busy.py::_handle_pause_command` | 프로필 또는 공통 루트의 ESTOP 파일로 새 작업을 보류한다. `disengage`는 보이는 표식을 제거한다. 영속 전역 세대, 중복 요청 기록, 복구 검토와 rearm 권한 경계가 없고 진행 중 작업을 취소하지 않는다. |
+| 신규 대화·예약 | `gateway/run_inbound.py::_hm_estop_gate`, `cron/scheduler_tick.py`, `cron/scheduler.py::_process_due_job`, `gateway/cron_fire.py`, `tools/cronjob_tools.py`, `gateway/kanban_watchers_common.py`, `gateway/run_goals.py` | 각각 기존 표식을 확인한다. 확인과 실행 사이의 원자적 admission/fencing은 없다. 내부·제어 트래픽에는 별도 예외가 있어 전역 통제 설계 시 호출별 범위 확인이 필요하다. |
+| 채팅 중지 | `gateway/run_busy.py::_busy_stop_command`, `gateway/stop_processes.py` | 해당 채팅의 세션을 중단 요청하고 스냅샷에 포함된 프로세스의 확인·미확인을 구분한다. 다른 채팅·프로필 또는 별도 실행기를 중지하는 전역 명령이 아니다. |
+| cron 작업 | `cron/cancellation.py::cancel_run`, `CancelRequest`; `cron/scheduler.py::_FireOwnership`, `_run_agent_with_watchdog`; `cron/scheduler_script.py` | 실행 ID별 취소 표식을 소유 실행기가 확인한다. 스크립트와 에이전트는 각각 기존 중단 경로를 사용한다. 취소 요청과 완료 확인은 다르며 전역 stop 세대와 연결되지 않았다. |
+| 하위 에이전트 | `agent/interrupt_control.py::interrupt`, `agent/subagents/child_run.py::_attach_child` | 부모가 보유한 자식에게 중단을 전달하고 중단 후 늦게 연결된 자식에도 신호를 전달한다. 독립 백그라운드 실행과 원격 실행기 전체의 중단 확인을 증명하지 않는다. |
+| 로컬 제어 통로 | `gateway/control_socket.py`와 `gateway/control_dispatch.py` | 로컬 소켓은 피어 확인과 전용 디스패처를 제공하지만 이 자체가 Adele 전역 중지·재가동 권한이나 복구 record를 구현하지 않는다. 각 명령은 별도 인증·권한 검사가 필요하다. |
+| 브라우저·Windows·외부 서비스 | 각 실행기와 외부 서비스 | 공통 stop 세대와 실행기별 확인 경로가 아직 연결되지 않았다. 전달되지 않은 요청, 응답 지연, 이미 확정된 효과는 미확인 또는 외부 완료로 남겨야 한다. |
+
+## 다음 구현과 검증 순서
+
+1. 신뢰 통제부의 저장소와 인증된 호출 경계를 정한다. latch·authority epoch·generation·revision, 주체별 request ID 및 의미 충돌, 재가동 검토 record를 원자적으로 보관한다. 파일 삭제나 모델이 제시한 ID만으로 rearm을 허용하지 않는다.
+2. 기존 `/pause off`와 `hermes resume`을 포함한 모든 전역 해제 경로가 같은 권위 검증을 통과하도록 연결한다. 독립 프로필·공통 루트·로컬 및 메시징 주체의 실제 권한을 검증한다.
+3. 각 실행기의 admission과 실제 부작용 경계에 현재 세대와 소유권 검사를 연결하고 활성 실행의 취소를 전달한다. 채팅 중단, cron 실행 ID, 하위 실행, 로컬 프로세스 및 외부 실행기 각각의 확인 상태를 유지한다.
+4. 실제 저장소의 동시 stop/rearm, 중복 요청·내용 충돌, 프로세스 재시작·구버전 복원, 오래된 실행 결과와 늦은 외부 응답을 시험한다. 취소 확인 실패와 외부 결과 불명을 성공으로 표시하지 않는다.
+
+## 아직 충족하지 못한 조건
+
+현재 코드는 위 통제부, 전역 취소 전달, 권한 있는 rearm, 실행기별 확인 및 외부 효과 대조를 제공한다고 볼 수 없다. 기존 일시정지 기능만으로 Adele의 전역 긴급 중지가 완료된 것은 아니다.

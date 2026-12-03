@@ -741,8 +741,11 @@ class TestScriptTimeoutTreeKill:
         monkeypatch.setattr(sched_script, "_terminate_cron_script_tree", _record_and_kill)
 
         class _Cancelled:
+            checks = 0
+
             def is_set(self):
-                return True
+                self.checks += 1
+                return self.checks > 2  # cancellation after the two pre-spawn checks
 
             def set(self):
                 pass

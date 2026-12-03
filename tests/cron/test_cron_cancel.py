@@ -204,6 +204,33 @@ def test_cancelling_a_script_job_kills_it_and_names_the_reason(tmp_path, monkeyp
         thread.join(timeout=20)
 
 
+@pytest.mark.parametrize("when", ["before_prepare", "during_prepare"])
+def test_cancelled_cron_script_is_not_started(tmp_path, monkeypatch, when):
+    from unittest.mock import Mock
+    from cron import scheduler_script
+    from cron.cancellation import CancelRequest, request_cancel
+
+    request = CancelRequest("exec-script-before-start")
+    monkeypatch.setattr("tools.context.host_feature_refusal", lambda *_: None)
+    monkeypatch.setattr(scheduler_script, "_resolve_script_path", lambda _: (tmp_path / "test.py", None))
+    monkeypatch.setattr(scheduler_script, "_get_script_timeout", lambda: 30)
+    monkeypatch.setattr("terminal_backends.local.build_subprocess_env", lambda **_: {})
+    popen = Mock(side_effect=AssertionError("cancelled script was started"))
+    monkeypatch.setattr(scheduler_script.subprocess, "Popen", popen)
+
+    def argv(*_):
+        if when == "during_prepare":
+            request_cancel("exec-script-before-start", reason="operator asked")
+        return ["python", "test.py"], {}, None
+
+    monkeypatch.setattr(scheduler_script, "_script_argv", argv)
+    if when == "before_prepare":
+        request_cancel("exec-script-before-start", reason="operator asked")
+    success, message = scheduler_script._run_job_script("test.py", cancel_event=request)
+    assert not success and "operator asked" in message
+    popen.assert_not_called()
+
+
 def test_a_second_request_keeps_the_reason_the_run_already_reported():
     from cron.cancellation import CancelRequest, request_cancel
 
