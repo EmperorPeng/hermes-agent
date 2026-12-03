@@ -352,6 +352,8 @@ class CodexAppServerSession:
         if not cleaned:
             return False
         with self._active_turn_lock:
+            if self._interrupt_event.is_set():
+                return False
             turn_id, thread_id, client = self._active_turn_id, self._thread_id, self._client
         if not turn_id or not thread_id or client is None:
             return False

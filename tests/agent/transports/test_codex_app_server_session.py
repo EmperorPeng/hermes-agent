@@ -576,6 +576,16 @@ class TestRunTurn:
             "expectedTurnId": "turn-live-123",
         }
 
+    def test_stop_prevents_new_steering_request(self):
+        client = FakeClient()
+        s = make_session(client)
+        s.ensure_started()
+        with s._active_turn_lock:
+            s._active_turn_id = "turn-live-123"
+        s.request_interrupt()
+        assert s.request_steer("continue") is False
+        assert all(method != "turn/steer" for method, _params in client.requests)
+
 
 
 
