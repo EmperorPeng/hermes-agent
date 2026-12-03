@@ -17,7 +17,11 @@ def cmd_pause(args: argparse.Namespace) -> int:
 
     reason = getattr(args, "reason", None)
     already = is_engaged()
-    path = engage(reason=reason)
+    try:
+        path = engage(reason=reason)
+    except OSError:
+        print("Unable to confirm pause: the emergency-stop sentinel could not be created.")
+        return 1
     state = get_state() or {}
     verb = "Still paused" if already else "Hermes paused"
     detail = f" — reason: {state['reason']}" if state.get("reason") else ""
@@ -32,9 +36,13 @@ def cmd_pause(args: argparse.Namespace) -> int:
 
 def cmd_resume(args: argparse.Namespace) -> int:
     """Disengage the global emergency stop."""
-    from agent.estop import disengage, sentinel_path
+    from agent.estop import disengage, is_engaged, sentinel_path
 
-    if disengage():
+    lifted = disengage()
+    if is_engaged():
+        print("Unable to confirm resume: an emergency-stop sentinel remains or cannot be checked.")
+        return 1
+    if lifted:
         print("▶️  Hermes resumed — dispatch picks up on the next tick.")
     else:
         print(f"Hermes is not paused (no sentinel at {sentinel_path()}).")

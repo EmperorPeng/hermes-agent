@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 
 import pytest
 
@@ -36,6 +37,55 @@ def test_engage_creates_sentinel_and_is_engaged(hermes_home):
     estop.engage()
     assert (hermes_home / "ESTOP").exists()
     assert estop.is_engaged() is True
+
+
+def test_failed_sentinel_creation_is_not_reported_as_paused(hermes_home, monkeypatch, capsys):
+    from hermes_cli.subcommands.pause import cmd_pause
+
+    def denied(*args, **kwargs):
+        raise PermissionError("synthetic failure")
+
+    monkeypatch.setattr(Path, "write_text", denied)
+    monkeypatch.setattr(Path, "touch", denied)
+    assert cmd_pause(argparse.Namespace(reason=None)) == 1
+    assert "unable to confirm pause" in capsys.readouterr().out.lower()
+    assert "unable to confirm pause" in estop.pause_command("").lower()
+    assert not (hermes_home / "ESTOP").exists()
+
+
+def test_touch_fallback_still_engages_when_payload_write_fails(hermes_home, monkeypatch):
+    def denied(*args, **kwargs):
+        raise PermissionError("synthetic failure")
+
+    monkeypatch.setattr(Path, "write_text", denied)
+    estop.engage("reason")
+    assert estop.is_engaged()
+    assert estop.get_state() == {"reason": None, "engaged_at": None}
+
+
+def test_partial_resume_does_not_report_success(hermes_home, monkeypatch, capsys):
+    from hermes_cli.subcommands.pause import cmd_resume
+
+    local = hermes_home / "ESTOP"
+    root = hermes_home / "root" / "ESTOP"
+    root.parent.mkdir()
+    local.touch()
+    root.touch()
+    original_unlink = Path.unlink
+
+    def unlink(path, *args, **kwargs):
+        if path == root:
+            raise PermissionError("synthetic failure")
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(estop, "_candidate_sentinel_paths", lambda: [local, root])
+    monkeypatch.setattr(Path, "unlink", unlink)
+    assert cmd_resume(argparse.Namespace()) == 1
+    assert "unable to confirm resume" in capsys.readouterr().out.lower()
+    assert not local.exists()
+    assert root.exists()
+    assert "unable to confirm resume" in estop.pause_command("off").lower()
+    assert estop.is_engaged()
 
 
 def test_disengage_removes_sentinel(hermes_home):
@@ -250,16 +300,19 @@ def test_status_line_when_paused(hermes_home):
 # ── post-merge audit fixes (#81148 follow-up) ───────────────────────────────
 
 
-def test_is_engaged_fails_safe_on_stat_error(hermes_home, monkeypatch):
+@pytest.mark.parametrize("error", [PermissionError, NotADirectoryError])
+def test_is_engaged_fails_safe_on_stat_error(hermes_home, monkeypatch, error):
     """A stat failure must report ENGAGED (fail safe) — the pause has to
     hold even when HERMES_HOME is misbehaving, matching the module's
     corrupt-sentinel doctrine."""
     class _BoomPath:
-        def exists(self):
-            raise OSError("permission denied")
+        def stat(self):
+            raise error("synthetic stat failure")
 
     monkeypatch.setattr(estop, "sentinel_path", lambda: _BoomPath())
     assert estop.is_engaged() is True
+    assert estop.get_state() is not None
+    assert estop.paused_reply() is not None
 
 
 class _FakeCmdEvent(_FakeEvent):

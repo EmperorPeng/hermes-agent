@@ -55,8 +55,10 @@ def is_engaged() -> bool:
     saw_stat_error = False
     for path in _candidate_sentinel_paths():
         try:
-            if path.exists():
-                return True
+            path.stat()
+            return True
+        except FileNotFoundError:
+            continue
         except OSError:
             saw_stat_error = True
     return saw_stat_error
@@ -70,8 +72,13 @@ def engage(reason: Optional[str] = None) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     except OSError:
-        with suppress(OSError):  # Best effort: an empty/partial sentinel still pauses (fail safe).
+        try:  # An empty/partial sentinel still pauses, if it can actually be created.
             path.touch(exist_ok=True)
+        except OSError as exc:
+            try:
+                path.stat()
+            except OSError:
+                raise OSError("Could not create or verify the emergency-stop sentinel") from exc
     return path
 
 
@@ -96,8 +103,9 @@ def get_state() -> Optional[dict]:
     found = False
     for path in _candidate_sentinel_paths():
         try:
-            if not path.exists():
-                continue
+            path.stat()
+        except FileNotFoundError:
+            continue
         except OSError:
             return state
         except AttributeError:
@@ -125,12 +133,18 @@ def pause_command(args: str) -> str:
     sentinel is global, so the effect is the same wherever it is typed."""
     args = args.strip()
     if args.lower() in {"off", "resume", "stop", "disengage"}:
-        return t("gateway.pause.resumed") if disengage() else t("gateway.pause.not_paused")
+        lifted = disengage()
+        if is_engaged():
+            return "Unable to confirm resume: an emergency-stop sentinel remains or cannot be checked."
+        return t("gateway.pause.resumed") if lifted else t("gateway.pause.not_paused")
     state = get_state()
     if state is not None and not args:
         suffix = t("gateway.pause.reason_suffix", reason=state.get("reason")) if state.get("reason") else ""
         return t("gateway.pause.already_paused", suffix=suffix)
-    engage(reason=args or None)
+    try:
+        engage(reason=args or None)
+    except OSError:
+        return "Unable to confirm pause: the emergency-stop sentinel could not be created."
     suffix = t("gateway.pause.reason_suffix", reason=args) if args else ""
     return t("gateway.pause.paused", suffix=suffix)
 
