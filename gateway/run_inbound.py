@@ -864,7 +864,8 @@ class GatewayInboundMixin(
                 logger.info("HARD STOP (pending) for session %s — sentinel cleared", _quick_key)
                 from gateway.stop_processes import chat_process_ids, stop_chat_processes, stopped_reply
                 processes = chat_process_ids({_quick_key})  # no yield since the release: no later turn's
-                return stopped_reply("gateway.stop.force_stopped_pending", await stop_chat_processes(processes))
+                return stopped_reply("gateway.stop.force_stopped_pending", await stop_chat_processes(processes),
+                                     attempted=len(processes))
             self._hm_merge_pending_for_source(source, _quick_key, event, merge_text=True)  # picked up after start
             return pending_setup_busy_notice(self, _quick_key, source)
         if self._draining:

@@ -474,10 +474,10 @@ class GatewaySlashCommandsMixin(
         if agent is _AGENT_PENDING_SENTINEL:  # force-clean the sentinel so the session is unlocked
             await _stop(run_key, "stop_command_pending")
             logger.info("STOP (pending) for session %s — sentinel cleared", run_key)
-            return stopped_reply("gateway.stop.stopped_pending", await stop_chat_processes(processes))
+            return stopped_reply("gateway.stop.stopped_pending", await stop_chat_processes(processes), attempted=len(processes))
         if agent:  # force-clean the session lock so a truly hung agent doesn't keep it forever
             await _stop(run_key, "stop_command_handler")
-            return stopped_reply("gateway.stop.stopped", await stop_chat_processes(processes))
+            return stopped_reply("gateway.stop.stopped", await stop_chat_processes(processes), attempted=len(processes))
 
         # No run under the caller's own key: a live turn in THIS chat may still carry a differently
         # shaped key. One scan feeds both tiers; the chat tier is a superset of the thread-sibling
@@ -501,15 +501,16 @@ class GatewaySlashCommandsMixin(
                 await _stop(fallback_key, reason)
             logger.info("STOP (%s) by %s — interrupted %d run(s): %s",
                         reason, session_key, len(fallback_keys), ", ".join(fallback_keys))
-            return stopped_reply("gateway.stop.stopped", await stop_chat_processes(processes))
+            return stopped_reply("gateway.stop.stopped", await stop_chat_processes(processes), attempted=len(processes))
 
         # No running agent anywhere for this scope. Background delegations the session dispatched in an
         # earlier turn still count as "active": stop them; each returns as an interrupted completion.
         from agent.subagents.background import interrupt_for_session
         interrupted = interrupt_for_session(session_key=session_key, reason="stop_command",
                                             parent_session_id=str(getattr(session_entry, "session_id", "") or ""))
-        if (killed := await stop_chat_processes(processes)) or interrupted:
-            return stopped_reply("gateway.stop.stopped", killed)
+        killed = await stop_chat_processes(processes)
+        if processes or interrupted:
+            return stopped_reply("gateway.stop.stopped", killed, attempted=len(processes))
         # A platform status indicator can still be stuck —
         # e.g. Slack's persistent assistant.threads.setStatus survives a gateway restart or a turn
         # that died without a final send.

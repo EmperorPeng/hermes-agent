@@ -71,6 +71,23 @@ async def _stop(source, running_keys, authorized=True):
 
 
 @pytest.mark.asyncio
+async def test_stop_reports_unconfirmed_background_process_even_without_running_agent(monkeypatch):
+    from agent.subagents import background
+    from gateway import stop_processes
+
+    async def failed_process_stop(ids):
+        assert ids == frozenset({"synthetic-process"})
+        return 0
+
+    monkeypatch.setattr(stop_processes, "chat_process_ids", lambda *args: frozenset({"synthetic-process"}))
+    monkeypatch.setattr(stop_processes, "stop_chat_processes", failed_process_stop)
+    monkeypatch.setattr(background, "interrupt_for_session", lambda **kwargs: 0)
+    _, result = await _stop(_slack_source("dm", "D1"), [])
+    assert t("gateway.stop.requested") in result
+    assert t("gateway.stop.processes_unconfirmed", count=1) in result
+
+
+@pytest.mark.asyncio
 async def test_stop_from_thread_reaches_top_level_channel_run():
     # Running turn: triggered by a top-level channel message (the relay stamps the
     # message's own ts as thread_id; the chat_type slot stays "channel").
@@ -82,7 +99,7 @@ async def test_stop_from_thread_reaches_top_level_channel_run():
     interrupted, result = await _stop(stop_source, running_key)
 
     assert interrupted == [(running_key, "stop_command_chat_scope")]
-    assert result == t("gateway.stop.stopped")
+    assert result == t("gateway.stop.requested")
 
 
 @pytest.mark.asyncio
@@ -96,7 +113,7 @@ async def test_stop_with_thread_reaches_rolling_dm_run():
     interrupted, result = await _stop(stop_source, running_key)
 
     assert interrupted == [(running_key, "stop_command_chat_scope")]
-    assert result == t("gateway.stop.stopped")
+    assert result == t("gateway.stop.requested")
 
 
 @pytest.mark.asyncio
@@ -111,7 +128,7 @@ async def test_stop_reaches_peer_run_in_per_sender_group():
     interrupted, result = await _stop(stop_source, running_key)
 
     assert interrupted == [(running_key, "stop_command_chat_scope")]
-    assert result == t("gateway.stop.stopped")
+    assert result == t("gateway.stop.requested")
 
 
 @pytest.mark.asyncio
@@ -125,7 +142,7 @@ async def test_stop_does_not_reach_a_different_thread_of_the_same_channel():
     interrupted, result = await _stop(stop_source, [same_thread, other_thread])
 
     assert interrupted == [(same_thread, "stop_command_chat_scope")]
-    assert result == t("gateway.stop.stopped")
+    assert result == t("gateway.stop.requested")
 
 
 @pytest.mark.asyncio
@@ -140,7 +157,7 @@ async def test_stop_does_not_reach_another_reply_thread_of_a_channel_keyed_run()
     interrupted, result = await _stop(stop_source, [same_reply_thread, other_reply_thread])
 
     assert interrupted == [(same_reply_thread, "stop_command_chat_scope")]
-    assert result == t("gateway.stop.stopped")
+    assert result == t("gateway.stop.requested")
 
 
 @pytest.mark.asyncio
@@ -157,7 +174,7 @@ async def test_stop_interrupts_every_run_of_the_callers_thread():
     interrupted, result = await _stop(stop_source, [sibling, same_thread_channel_run])
 
     assert sorted(key for key, _ in interrupted) == sorted([sibling, same_thread_channel_run])
-    assert result == t("gateway.stop.stopped")
+    assert result == t("gateway.stop.requested")
 
 
 @pytest.mark.asyncio
@@ -173,7 +190,7 @@ async def test_a_lone_thread_sibling_keeps_its_own_invalidation_reason():
     interrupted, result = await _stop(stop_source, sibling)
 
     assert interrupted == [(sibling, "stop_command_thread_sibling")]
-    assert result == t("gateway.stop.stopped")
+    assert result == t("gateway.stop.requested")
 
 
 @pytest.mark.asyncio
@@ -192,7 +209,7 @@ async def test_stop_matches_a_canonicalised_whatsapp_dm_chat_id():
     interrupted, result = await _stop(stop_source, running_key)
 
     assert interrupted == [(running_key, "stop_command_chat_scope")]
-    assert result == t("gateway.stop.stopped")
+    assert result == t("gateway.stop.requested")
 
 
 @pytest.mark.asyncio
@@ -214,7 +231,7 @@ async def test_stop_in_a_dm_does_not_reach_a_group_run_that_ends_in_the_same_use
     interrupted, result = await _stop(dm_stop, [same_chat, group_run])
 
     assert interrupted == [(same_chat, "stop_command_chat_scope")]
-    assert result == t("gateway.stop.stopped")
+    assert result == t("gateway.stop.requested")
 
 
 @pytest.mark.asyncio
@@ -255,7 +272,7 @@ async def test_stop_reaches_a_chat_whose_id_contains_a_colon():
     interrupted, result = await _stop(stop_source, running_key)
 
     assert interrupted == [(running_key, "stop_command_chat_scope")]
-    assert result == t("gateway.stop.stopped")
+    assert result == t("gateway.stop.requested")
 
 
 @pytest.mark.asyncio
@@ -270,7 +287,7 @@ async def test_chat_scope_fallback_interrupts_only_the_callers_chat(other_chat_i
     interrupted, result = await _stop(stop_source, [same_chat, foreign])
 
     assert interrupted == [(same_chat, "stop_command_chat_scope")]
-    assert result == t("gateway.stop.stopped")
+    assert result == t("gateway.stop.requested")
 
 
 @pytest.mark.asyncio
@@ -303,4 +320,4 @@ async def test_chat_scope_fallback_does_not_cross_workspace_scope_or_profile():
     interrupted, result = await _stop(stop_source, running_keys)
 
     assert interrupted == [(same_chat, "stop_command_chat_scope")]
-    assert result == t("gateway.stop.stopped")
+    assert result == t("gateway.stop.requested")

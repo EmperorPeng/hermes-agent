@@ -10,10 +10,13 @@ stop, so a ``persist_on_release`` job of this chat is still reached (#41225).
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Iterable
 
 from agent.i18n import t
 from gateway.platforms.base import EphemeralReply
+
+logger = logging.getLogger(__name__)
 
 
 def chat_process_ids(session_keys: Iterable[str], conversation_ids: Iterable[object] = ()) -> frozenset[str]:
@@ -33,8 +36,16 @@ def chat_process_ids(session_keys: Iterable[str], conversation_ids: Iterable[obj
 
 def _kill(ids: frozenset[str]) -> int:
     from terminal_backends.process_registry import process_registry
-    results = [process_registry.kill_process(pid, source="gateway.stop", consume_output=False) for pid in ids]
-    return sum(r.get("status") in {"killed", "already_exited"} and "scope_stop_failed" not in r for r in results)
+    stopped = 0
+    for pid in ids:
+        try:
+            result = process_registry.kill_process(pid, source="gateway.stop", consume_output=False)
+            stopped += (isinstance(result, dict) and result.get("status") in {"killed", "already_exited"}
+                        and "scope_stop_failed" not in result)
+        except Exception:
+            logger.warning("A chat background process stop failed")
+            continue
+    return stopped
 
 
 async def stop_chat_processes(ids: frozenset[str]) -> int:
@@ -43,9 +54,11 @@ async def stop_chat_processes(ids: frozenset[str]) -> int:
     return await asyncio.to_thread(_kill, ids) if ids else 0
 
 
-def stopped_reply(key: str, killed: int) -> EphemeralReply:
-    """The ``/stop`` reply ``key``, plus how many of the chat's background processes it ended."""
-    text = t(key)
+def stopped_reply(key: str, killed: int, *, attempted: int = 0) -> EphemeralReply:
+    """Report requested interruption and separately report confirmed process stops."""
+    text = t("gateway.stop.requested") if key == "gateway.stop.stopped" else t(key)
     if killed:
         text += "\n" + t("gateway.stop.processes_stopped", count=killed)
+    if attempted > killed:
+        text += "\n" + t("gateway.stop.processes_unconfirmed", count=attempted - killed)
     return EphemeralReply(text)
