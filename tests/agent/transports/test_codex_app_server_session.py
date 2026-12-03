@@ -57,10 +57,13 @@ class FakeClient:
             return {"ordinaryUsageAllowed": True, "rateLimits": {
                 "primary": {"usedPercent": 10}, "credits": {"hasCredits": False, "unlimited": False}}}
         if self._request_handler is not None:
-            return self._request_handler(method, params or {})
+            result = self._request_handler(method, params or {})
+            if method in {"thread/start", "thread/resume"} and isinstance(result, dict):
+                result.setdefault("modelProvider", "openai")
+            return result
         # Sensible defaults for protocol methods used by the session
         if method == "thread/start":
-            return {"thread": {"id": "thread-fake-001"},
+            return {"thread": {"id": "thread-fake-001"}, "modelProvider": "openai",
                     "activePermissionProfile": {"id": "workspace-write"}}
         if method == "turn/start":
             return {"turn": {"id": "turn-fake-001"}}

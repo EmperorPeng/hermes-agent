@@ -248,6 +248,7 @@ def test_codex_app_server_denies_unverified_account_before_turn(account):
 
     session = CodexAppServerSession()
     session._thread_id = "existing"
+    session._resolved_model_provider = "openai"
     session._client = SimpleNamespace(request=request)
     result = session.run_turn("synthetic")
     assert result.error
@@ -269,6 +270,7 @@ def test_codex_app_server_checks_subscription_for_each_turn(monkeypatch):
 
     session = CodexAppServerSession()
     session._thread_id = "existing"
+    session._resolved_model_provider = "openai"
     session._client = SimpleNamespace(request=request)
     monkeypatch.setattr(session, "_run_started_turn", lambda *args: None)
     assert session.run_turn("first").error is None
@@ -292,6 +294,7 @@ def test_codex_app_server_blocks_account_changed_between_turns(monkeypatch):
 
     session = CodexAppServerSession()
     session._thread_id = "existing"
+    session._resolved_model_provider = "openai"
     session._client = SimpleNamespace(request=request)
     monkeypatch.setattr(session, "_run_started_turn", lambda *args: None)
     assert session.run_turn("first").error is None
@@ -307,6 +310,7 @@ def test_codex_app_server_rejects_named_custom_provider():
     methods = []
     session = CodexAppServerSession(model_provider="custom-provider")
     session._thread_id = "existing"
+    session._resolved_model_provider = "openai"
     session._client = SimpleNamespace(request=lambda method, params, timeout: methods.append(method))
     result = session.run_turn("synthetic")
     assert result.error
@@ -347,6 +351,7 @@ def test_codex_app_server_does_not_start_turn_if_usage_unknown():
 
     session = CodexAppServerSession()
     session._thread_id = "existing"
+    session._resolved_model_provider = "openai"
     session._client = SimpleNamespace(request=request)
     result = session.run_turn("synthetic")
     assert result.error
@@ -367,7 +372,40 @@ def test_codex_app_server_honors_stop_during_usage_check():
             "primary": {"usedPercent": 10}, "credits": {"hasCredits": False, "unlimited": False}}}
 
     session._thread_id = "existing"
+    session._resolved_model_provider = "openai"
     session._client = SimpleNamespace(request=request)
     result = session.run_turn("synthetic")
     assert result.interrupted
     assert methods == ["account/read", "account/rateLimits/read"]
+
+
+@pytest.mark.parametrize("resume", [False, True])
+@pytest.mark.parametrize("provider_data", [
+    {},
+    {"modelProvider": "third-party"},
+    {"modelProvider": "openai", "thread_provider": "third-party"},
+])
+def test_codex_app_server_blocks_unknown_or_conflicting_resolved_provider(resume, provider_data):
+    from agent.transports.codex_app_server_session import CodexAppServerSession
+
+    methods = []
+    class Client:
+        def initialize(self, **kwargs):
+            return {}
+
+        def request(self, method, params, timeout):
+            methods.append(method)
+            thread = {"id": "thread-1"}
+            if "thread_provider" in provider_data:
+                thread["modelProvider"] = provider_data["thread_provider"]
+            result = {"thread": thread}
+            if "modelProvider" in provider_data:
+                result["modelProvider"] = provider_data["modelProvider"]
+            return result
+
+    session = CodexAppServerSession(
+        resume_thread_id="thread-1" if resume else None, client_factory=lambda **kwargs: Client()
+    )
+    result = session.run_turn("synthetic")
+    assert result.error
+    assert methods == ["thread/resume" if resume else "thread/start"]

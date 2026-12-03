@@ -205,6 +205,20 @@ def _extract_thread_id(result: dict) -> Optional[str]:
     return thread_obj.get("id") or thread_obj.get("sessionId") or result.get("sessionId") or result.get("threadId")
 
 
+def _extract_thread_provider(result: Any) -> Optional[str]:
+    """Accept only consistent provider identities returned by the app server."""
+    if not isinstance(result, dict):
+        return None
+    thread = result.get("thread")
+    values = [result.get("modelProvider")]
+    if isinstance(thread, dict):
+        values.append(thread.get("modelProvider"))
+    present = [value for value in values if value is not None]
+    if not present or any(not isinstance(value, str) or value != "openai" for value in present):
+        return None
+    return "openai"
+
+
 class CodexAppServerSession:
     """One Codex thread per Hermes session, lifetime owned by AIAgent. Not thread-safe: one caller at a time."""
 
@@ -250,6 +264,7 @@ class CodexAppServerSession:
 
         self._client: Optional[CodexAppServerClient] = None
         self._thread_id: Optional[str] = None
+        self._resolved_model_provider: Optional[str] = None
         self._interrupt_event = threading.Event()
         self._active_turn_id: Optional[str] = None
         self._active_turn_lock = threading.Lock()
@@ -295,6 +310,7 @@ class CodexAppServerSession:
                 raise CodexAppServerError(
                     code=-32603, message=f"codex thread/start returned no thread id (payload keys: {sorted(result.keys())})",
                 )
+            self._resolved_model_provider = _extract_thread_provider(result)
             self._service_tier_sent = None  # a new thread runs codex's own configured tier
             logger.info("codex app-server thread started: id=%s profile=%s cwd=%s", thread_id[:8], self._permission_profile, self._cwd)
         self._thread_id = thread_id
@@ -311,6 +327,7 @@ class CodexAppServerSession:
         thread_id = _extract_thread_id(result)
         if thread_id != wanted:
             raise CodexThreadResumeError(wanted, f"app-server answered with thread {str(thread_id)[:8]!r}")
+        self._resolved_model_provider = _extract_thread_provider(result)
         return wanted
 
     def close(self) -> None:
@@ -406,7 +423,7 @@ class CodexAppServerSession:
 
     def _subscription_account_for(self, result: TurnResult) -> bool:
         """Refuse API-key or unidentified accounts before each model turn."""
-        if self._model_provider not in (None, "openai"):
+        if self._model_provider not in (None, "openai") or self._resolved_model_provider != "openai":
             result.error = "Adèle blocked an unverified Codex model provider"
             return False
         response = self._request_for(result, "account/read", {"refreshToken": False}, "account/read")
