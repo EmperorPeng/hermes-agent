@@ -11,14 +11,16 @@
 | 보조 호출 | `agent/auxiliary_client.py:call_llm`, `_relay_sync_completion`, `_relay_async_completion`, `_relay_sync_stream` | 동기·비동기·스트리밍 dispatcher에서 실제 client URL을 확인한다. wrapper와 내부 client URL이 다르면 거절; 다른 직접 호출·인증·소켓은 미검증 |
 | 보조 작업 개별 대체 | `agent/auxiliary_client.py:_try_configured_fallback_chain`, `_try_main_fallback_chain` | 작업별 fallback과 공통 fallback 각각 검사; 생성된 클라이언트의 경로와 후속 재시도 검증 필요 |
 | 하위 에이전트·백그라운드 작업 | `agent/subagents/spawn.py`, `agent/background_review.py`, `agent/curator.py` | 부모 설정·예산이 자동으로 전역 상한을 보장하지 않음. 별도 실행·경쟁 시험 필요 |
-| Codex App Server | `agent/transports/codex_app_server_session.py:run_turn` | 매 턴 `account/read`로 개인 ChatGPT 구독 계정과 기본 공급자를 확인한다. 설정의 실제 endpoint, 추가 사용량 과금 및 잔여 한도는 별도 검증 필요 |
+| Codex App Server | `agent/transports/codex_app_server_session.py:run_turn` | 매 턴 계정과 사용량을 조회하고 누락·소진·크레딧 보유 시 시작을 막는다. 실제 endpoint, 추가 과금 설정 및 동시 호출의 원자적 예약은 별도 검증 필요 |
 | 다른 모델 경로 | `agent/codex_runtime.py`, `agent/prompt_cache_lifecycle/warmer.py`, 도구·플러그인 | 독립 SDK 호출·process provider·MCP·외부 도구의 실행 경계를 조사해야 함 |
 
 ## 이번 구현과 한계
 
 설정된 대체 후보를 고르는 주 실행·보조 호출·cron 경로에서 명시된 외부 유료 provider, 외부 custom endpoint, 확인 불가능한 custom 경로를 제외한다. 원본 설정을 읽거나 변경하는 함수는 설정된 후보를 보존한다. loopback으로 명시된 로컬 서버와 표준 Codex 후보는 다음 단계에서 확인하도록 남긴다. 이 검사는 후보 설정만 대상으로 하며 주소의 실제 연결 대상, 프록시·DNS·서버 내부 동작, 활성 자격증명, 구독 잔량, 주 호출 및 도구 내부 호출을 검증하지 않는다. 따라서 이 변경만으로 유료 호출 차단을 주장하지 않는다.
 
-주 에이전트 턴 콜백은 해석된 경로가 명시된 loopback 모델 서버 또는 표준 Codex endpoint일 때만 통과시킨다. 이 경계는 공급자·URL·전송 모드의 메타데이터 검사이며 요청별 실제 클라이언트, 프록시, 인증과 사용량을 검증하지 않는다. 아직 검증하지 않은 process 기반 전송은 이 콜백에서 허용하지 않는다. 별도 경로인 Codex App Server는 각 턴마다 `account/read`가 개인 ChatGPT 구독과 OpenAI 인증을 확인하지 못하면 실행을 중지하고 명시된 사용자 지정 공급자를 거절한다. 계정 응답만으로 실제 모델 endpoint, 추가 사용량 과금 설정, 한도 또는 확인 직후 계정 변경을 보장하지는 못한다.
+주 에이전트 턴 콜백은 해석된 경로가 명시된 loopback 모델 서버 또는 표준 Codex endpoint일 때만 통과시킨다. 이 경계는 공급자·URL·전송 모드의 메타데이터 검사이며 요청별 실제 클라이언트, 프록시, 인증과 사용량을 검증하지 않는다. 아직 검증하지 않은 process 기반 전송은 이 콜백에서 허용하지 않는다. 별도 경로인 Codex App Server는 각 턴마다 개인 ChatGPT 구독과 기본 공급자를 확인하고 `account/rateLimits/read`에서 포함 사용 허용·한도와 크레딧 부재를 확인하지 못하면 시작하지 않는다. 한도 정보나 크레딧 상태가 제공되지 않는 서버에서는 보수적으로 실행이 차단될 수 있다.
+
+이 사전 조회는 예약이 아니며 진행 중 턴의 후속 호출, 동시 요청, 확인 직후 계정 변경이나 추가 과금 설정을 통제하지 못한다. `hasCredits=false`만으로 추가 과금이 꺼져 있다고 단정하지 않는다. 실제 사용자 계정과 모델 호출에 대한 허용·과금 여부는 여전히 미검증이다.
 
 보조 호출의 세 dispatcher는 클라이언트 주소와 Codex 래퍼 여부를 확인하며, 래퍼와 내부 클라이언트 주소가 다르면 거절한다. 이 역시 실제 소켓·HTTP 리다이렉트·로컬 프록시의 외부 전달, 구독 인증·사용량, dispatcher를 우회하는 도구·플러그인을 차단한다는 증거가 아니다.
 
@@ -37,3 +39,5 @@
 주 요청 클라이언트 생성·재사용 검사 및 기존 재사용 회귀 시험은 같은 격리 환경에서 36개 사례가 통과했다. 시험은 합성 클라이언트를 사용했으며 Python 3.14 정식 환경과 실제 구독·소켓 검증은 남아 있다.
 
 Codex App Server 계정 검사와 기존 세션 회귀 시험은 같은 환경에서 94개 사례가 통과했다. API 키·불명 계정과 사용자 지정 공급자를 거절하고, 매 턴 계정을 다시 읽어 중간 변경을 감지하는지 합성 응답으로 확인했다. `account/read` 응답 형식은 로컬 Codex가 생성한 프로토콜 스키마와 대조했으며, 실제 사용자 계정 조회나 모델 호출은 실행하지 않았다.
+
+App Server 사용량 사전 검사와 기존 세션 회귀 시험은 같은 격리 환경에서 105개 사례가 통과했다. 합성 응답의 누락·소진·크레딧 보유 및 검사 도중 중단을 확인했다. 실제 응답의 제공 여부와 최신성, 다른 모델 호출 경로, 추가 과금 설정 및 턴 안팎의 동시성은 이 시험 범위 밖이다.

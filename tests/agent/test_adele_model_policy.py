@@ -262,6 +262,9 @@ def test_codex_app_server_checks_subscription_for_each_turn(monkeypatch):
         methods.append(method)
         if method == "account/read":
             return {"account": {"type": "chatgpt", "planType": "pro"}, "requiresOpenaiAuth": True}
+        if method == "account/rateLimits/read":
+            return {"ordinaryUsageAllowed": True, "rateLimits": {
+                "primary": {"usedPercent": 10}, "credits": {"hasCredits": False, "unlimited": False}}}
         return {"turn": {"id": "synthetic"}}
 
     session = CodexAppServerSession()
@@ -270,7 +273,7 @@ def test_codex_app_server_checks_subscription_for_each_turn(monkeypatch):
     monkeypatch.setattr(session, "_run_started_turn", lambda *args: None)
     assert session.run_turn("first").error is None
     assert session.run_turn("second").error is None
-    assert methods == ["account/read", "turn/start", "account/read", "turn/start"]
+    assert methods == ["account/read", "account/rateLimits/read", "turn/start"] * 2
 
 
 def test_codex_app_server_blocks_account_changed_between_turns(monkeypatch):
@@ -282,6 +285,9 @@ def test_codex_app_server_blocks_account_changed_between_turns(monkeypatch):
         methods.append(method)
         if method == "account/read":
             return {"account": account.copy(), "requiresOpenaiAuth": True}
+        if method == "account/rateLimits/read":
+            return {"ordinaryUsageAllowed": True, "rateLimits": {
+                "primary": {"usedPercent": 10}, "credits": {"hasCredits": False, "unlimited": False}}}
         return {"turn": {"id": "synthetic"}}
 
     session = CodexAppServerSession()
@@ -292,7 +298,7 @@ def test_codex_app_server_blocks_account_changed_between_turns(monkeypatch):
     account.clear()
     account["type"] = "apiKey"
     assert session.run_turn("second").error
-    assert methods == ["account/read", "turn/start", "account/read"]
+    assert methods == ["account/read", "account/rateLimits/read", "turn/start", "account/read"]
 
 
 def test_codex_app_server_rejects_named_custom_provider():
@@ -305,3 +311,63 @@ def test_codex_app_server_rejects_named_custom_provider():
     result = session.run_turn("synthetic")
     assert result.error
     assert methods == []
+
+
+@pytest.mark.parametrize("usage", [
+    {},
+    {"ordinaryUsageAllowed": False},
+    {"ordinaryUsageAllowed": None},
+    {"ordinaryUsageAllowed": True, "rateLimits": {}},
+    {"ordinaryUsageAllowed": True, "rateLimits": {"primary": {"usedPercent": 0}}},
+    {"ordinaryUsageAllowed": True, "rateLimits": {"primary": {"usedPercent": 100},
+        "credits": {"hasCredits": False, "unlimited": False}}},
+    {"ordinaryUsageAllowed": True, "rateLimits": {"primary": {"usedPercent": True},
+        "credits": {"hasCredits": False, "unlimited": False}}},
+    {"ordinaryUsageAllowed": True, "rateLimits": {"primary": {"usedPercent": 0},
+        "credits": {"hasCredits": True, "unlimited": False}}},
+    {"ordinaryUsageAllowed": True, "rateLimits": {"primary": {"usedPercent": 0},
+        "credits": {"hasCredits": False, "unlimited": False}},
+        "rateLimitsByLimitId": {"other": {"primary": {"usedPercent": 100}}}},
+])
+def test_codex_usage_preflight_refuses_missing_exhausted_or_credit_routes(usage):
+    from agent.adele_model_policy import included_codex_usage_available
+
+    assert not included_codex_usage_available(usage)
+
+
+def test_codex_app_server_does_not_start_turn_if_usage_unknown():
+    from agent.transports.codex_app_server_session import CodexAppServerSession
+
+    methods = []
+    def request(method, params, timeout):
+        methods.append(method)
+        if method == "account/read":
+            return {"account": {"type": "chatgpt", "planType": "pro"}, "requiresOpenaiAuth": True}
+        return {"ordinaryUsageAllowed": None, "rateLimits": {}}
+
+    session = CodexAppServerSession()
+    session._thread_id = "existing"
+    session._client = SimpleNamespace(request=request)
+    result = session.run_turn("synthetic")
+    assert result.error
+    assert methods == ["account/read", "account/rateLimits/read"]
+
+
+def test_codex_app_server_honors_stop_during_usage_check():
+    from agent.transports.codex_app_server_session import CodexAppServerSession
+
+    methods = []
+    session = CodexAppServerSession()
+    def request(method, params, timeout):
+        methods.append(method)
+        if method == "account/read":
+            return {"account": {"type": "chatgpt", "planType": "pro"}, "requiresOpenaiAuth": True}
+        session._interrupt_event.set()
+        return {"ordinaryUsageAllowed": True, "rateLimits": {
+            "primary": {"usedPercent": 10}, "credits": {"hasCredits": False, "unlimited": False}}}
+
+    session._thread_id = "existing"
+    session._client = SimpleNamespace(request=request)
+    result = session.run_turn("synthetic")
+    assert result.interrupted
+    assert methods == ["account/read", "account/rateLimits/read"]

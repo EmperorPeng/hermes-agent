@@ -102,3 +102,46 @@ def require_auxiliary_client(client: Any, *, codex_client: bool) -> None:
     if codex_client and base_url == "https://chatgpt.com/backend-api/codex":
         return
     raise ModelRouteDenied("Adèle blocked an unapproved auxiliary model route")
+
+
+def included_codex_usage_available(response: Any) -> bool:
+    """Conservatively admit a Codex turn from a fresh usage response.
+
+    This is a preflight, not a reservation: limits can change during a turn.
+    Absence of credits here does not prove that all postpaid billing is disabled.
+    """
+    if not isinstance(response, dict) or response.get("ordinaryUsageAllowed") is not True:
+        return False
+    primary = response.get("rateLimits")
+    if not isinstance(primary, dict):
+        return False
+    credits = primary.get("credits")
+    if not isinstance(credits, dict) or credits.get("hasCredits") is not False or credits.get("unlimited") is not False:
+        return False
+    by_id = response.get("rateLimitsByLimitId")
+    if by_id is not None and (not isinstance(by_id, dict) or not by_id):
+        return False
+    snapshots = [primary, *(by_id.values() if by_id else ())]
+    for snapshot in snapshots:
+        if not isinstance(snapshot, dict) or snapshot.get("rateLimitReachedType") is not None:
+            return False
+        spend_control = snapshot.get("spendControlReached")
+        if spend_control is not None and spend_control is not False:
+            return False
+        windows = [snapshot.get(key) for key in ("primary", "secondary") if snapshot.get(key) is not None]
+        if not windows:
+            return False
+        for window in windows:
+            if not isinstance(window, dict):
+                return False
+            used = window.get("usedPercent")
+            if type(used) is not int or not 0 <= used < 100:
+                return False
+        extra_credits = snapshot.get("credits")
+        if extra_credits is not None and (
+            not isinstance(extra_credits, dict)
+            or extra_credits.get("hasCredits") is not False
+            or extra_credits.get("unlimited") is not False
+        ):
+            return False
+    return True

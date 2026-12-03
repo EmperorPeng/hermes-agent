@@ -420,6 +420,18 @@ class CodexAppServerSession:
             return False
         return True
 
+    def _included_usage_for(self, result: TurnResult) -> bool:
+        """Require current included-usage evidence before starting a turn."""
+        from agent.adele_model_policy import included_codex_usage_available
+
+        response = self._request_for(result, "account/rateLimits/read", {}, "account/rateLimits/read")
+        if response is None:
+            return False
+        if not included_codex_usage_available(response):
+            result.error = "Adèle could not verify available included Codex usage without credits"
+            return False
+        return True
+
     def _subprocess_died(self, result: TurnResult, client: Optional[CodexAppServerClient]) -> bool:
         """Bail out early (rather than waiting on the deadline) when codex exited or close() ran.
 
@@ -490,19 +502,22 @@ class CodexAppServerSession:
             # be honored before launching a Codex turn.
             if self._interrupt_event.is_set():
                 result.interrupted = True
-            elif self._subscription_account_for(result):
-                input_items, result.submitted_user_text = _build_turn_input(user_input)
-                params: dict[str, Any] = {"threadId": self._thread_id, "input": input_items}
-                if model:
-                    params["model"] = model
-                if reasoning_effort is not None:
-                    params["effort"] = reasoning_effort
-                if service_tier != self._service_tier_sent:
-                    params["serviceTier"] = service_tier
-                ts = self._request_for(result, "turn/start", params, "turn/start")
-                if ts is not None:
-                    self._service_tier_sent = service_tier
-                    self._run_started_turn(result, ts, turn_timeout, notification_poll_timeout, post_tool_quiet_timeout)
+            elif self._subscription_account_for(result) and self._included_usage_for(result):
+                if self._interrupt_event.is_set():
+                    result.interrupted = True
+                else:
+                    input_items, result.submitted_user_text = _build_turn_input(user_input)
+                    params: dict[str, Any] = {"threadId": self._thread_id, "input": input_items}
+                    if model:
+                        params["model"] = model
+                    if reasoning_effort is not None:
+                        params["effort"] = reasoning_effort
+                    if service_tier != self._service_tier_sent:
+                        params["serviceTier"] = service_tier
+                    ts = self._request_for(result, "turn/start", params, "turn/start")
+                    if ts is not None:
+                        self._service_tier_sent = service_tier
+                        self._run_started_turn(result, ts, turn_timeout, notification_poll_timeout, post_tool_quiet_timeout)
         self._interrupt_event.clear()
         return result
 
