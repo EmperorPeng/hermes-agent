@@ -721,6 +721,26 @@ class TestRunJobSessionPersistence:
         claim.assert_not_called()
         run_one.assert_not_called()
 
+    def test_tick_holds_due_scan_when_pause_module_unavailable(self, tmp_path, monkeypatch):
+        import builtins
+        from cron.scheduler import tick
+
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        real_import = builtins.__import__
+
+        def unavailable(name, *args, **kwargs):
+            if name == "agent.estop":
+                raise ImportError("pause module unavailable")
+            return real_import(name, *args, **kwargs)
+
+        with patch("cron.scheduler.get_due_jobs", return_value=[]) as due:
+            with monkeypatch.context() as outage:
+                outage.setattr(builtins, "__import__", unavailable)
+                assert tick(verbose=False) == 0
+                due.assert_not_called()
+            assert tick(verbose=False) == 0
+            due.assert_called_once()
+
     def test_tick_marks_empty_response_as_error(self, tmp_path):
         """When run_job returns success=True but final_response is empty,
         tick() should mark the job as error so last_status != 'ok'.

@@ -66,6 +66,31 @@ def _park_in_past(job_id, minutes):
 
 
 class TestFireOverdueJobs:
+    def test_unavailable_estop_holds_sweep_until_check_recovers(self, tmp_cron_dir, tmp_path, monkeypatch):
+        import builtins
+
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        job = create_job(prompt="p", schedule="every 1h")
+        _park_in_past(job["id"], minutes=30)
+        parked_at = get_job(job["id"])["next_run_at"]
+        provider = RecordingProvider()
+        real_import = builtins.__import__
+
+        def unavailable(name, *args, **kwargs):
+            if name == "agent.estop":
+                raise ImportError("pause module unavailable")
+            return real_import(name, *args, **kwargs)
+
+        with monkeypatch.context() as outage:
+            outage.setattr(builtins, "__import__", unavailable)
+            assert fire_overdue_jobs(provider) == 0
+            assert get_job(job["id"])["next_run_at"] == parked_at
+            assert provider.fired == []
+
+        assert fire_overdue_jobs(provider) == 1
+        assert provider.wait_fired()
+        assert provider.fired == [job["id"]]
+
     def test_noop_for_builtin_provider(self, tmp_cron_dir):
         """The in-process ticker self-heals past-due jobs — the sweep must
         never double-dispatch under it."""
