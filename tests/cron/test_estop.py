@@ -227,6 +227,34 @@ async def test_gateway_new_turn_gets_paused_reply(hermes_home):
     assert "maintenance" in reply
 
 
+@pytest.mark.asyncio
+async def test_heartbeat_authority_does_not_admit_while_paused(hermes_home, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from gateway import run_heartbeat_acceptance
+    from gateway.run import GatewayRunner
+
+    runner = object.__new__(GatewayRunner)
+    runner._warm_goals_session_db = AsyncMock()
+    runner._delivery_adapter_for = lambda source: SimpleNamespace(_message_handler=True)
+    runner._prime_revived_route = Mock()
+    runner.session_authority = object()
+    admit = AsyncMock(return_value=True)
+    monkeypatch.setattr(run_heartbeat_acceptance, "admit_heartbeat", admit)
+    source = _FakeSource()
+    watch = {"route": (source, "session")}
+
+    estop.engage("maintenance")
+    await runner._heartbeat_poll_watch(watch, "route", source, "session")
+    admit.assert_not_awaited()
+    assert watch == {"route": (source, "session")}
+
+    estop.disengage()
+    await runner._heartbeat_poll_watch(watch, "route", source, "session")
+    admit.assert_awaited_once()
+
+
 def test_gateway_holds_new_turn_when_pause_check_unavailable(hermes_home, monkeypatch):
     import builtins
 

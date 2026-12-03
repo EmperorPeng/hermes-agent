@@ -161,6 +161,10 @@ class GatewayGoalsMixin:
             return
         if local and viewer_driven(adapter.authority, source.chat_id, "viewer_heartbeat"):
             return  # the classic CLI's watchdog fires it: that CLI paints only the turns it submits
+        from agent.estop import check_paused
+
+        if check_paused("heartbeat", logger):
+            return  # Leave the tick unclaimed for both authority and legacy admission paths.
         # Both lanes below answer through this adapter: warm a Relay's egress routing first.
         self._prime_revived_route(adapter, source)
         # Under an authority the tick is admitted to its FIFO. A route that has committed no human
@@ -181,10 +185,6 @@ class GatewayGoalsMixin:
             or self._queue_depth(quick_key, adapter=adapter) > 0
         ):
             return  # keep missed intervals due until user work has drained
-        from agent.estop import check_paused
-
-        if check_paused("heartbeat", logger):
-            return  # `hermes pause`: leave the tick unclaimed so it fires after `hermes resume`
         from hermes_cli.heartbeat import HeartbeatManager
 
         mgr = HeartbeatManager(session_id=session_id)
