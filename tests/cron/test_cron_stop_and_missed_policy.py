@@ -201,3 +201,31 @@ def test_a_cancelled_run_books_cancelled_without_counting_as_a_failure(home):
     assert stored["last_status"] == "cancelled"
     assert not stored.get("failure_streak")
     assert delivered == []  # the operator asked for it: no failure alert
+
+
+@pytest.mark.parametrize("no_agent", [False, True])
+def test_cancel_after_run_before_delivery_does_not_send_or_complete(home, monkeypatch, no_agent):
+    from cron import scheduler
+    from cron.cancellation import request_cancel
+    from cron.executions import create_execution
+    from cron import delivery_queue
+
+    job = jobs.create_job(prompt="long", schedule="every 1h", deliver="slack:target")
+    execution_id = create_execution(job["id"], source="test")["id"]
+    sent = []
+    monkeypatch.setattr(scheduler, "run_job", lambda *_a, **_k: (True, "intermediate", "result", None))
+
+    def save_output(*_):
+        request_cancel(execution_id, reason="operator asked before delivery")
+        return "output.txt"
+
+    monkeypatch.setattr(scheduler, "save_job_output", save_output)
+    monkeypatch.setattr(scheduler, "_compose_run_delivery", lambda *_a, **_k: ("result", False, False, False, None))
+    monkeypatch.setattr(scheduler, "_origin_unresolved", lambda *_a, **_k: False)
+    monkeypatch.setattr(delivery_queue, "enqueue", lambda *_a, **_k: sent.append("queued"))
+    monkeypatch.setattr(scheduler, "_deliver_result", lambda *_a, **_k: sent.append("sent"))
+    assert scheduler._run_one_job_body(dict(job, execution_id=execution_id, no_agent=no_agent)) is True
+    row = _ledger(job["id"])[0]
+    assert (row["status"], row["error"]) == ("cancelled", "operator asked before delivery")
+    assert jobs.get_job(job["id"])["last_status"] == "cancelled"
+    assert sent == []

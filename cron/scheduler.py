@@ -2863,6 +2863,10 @@ class _FireClaimLostDuringSideEffect(Exception):
     """Raised inside a side-effect fence when the durable fire claim is no longer ours."""
 
 
+class _OperatorCancelBeforeDelivery(Exception):
+    """An operator cancelled before delivery crossed its side-effect boundary."""
+
+
 class _FireOwnership:
     """Fire-claim ownership checks for one run (``owner`` is None when the job carries no claim)."""
 
@@ -3000,6 +3004,8 @@ def _save_compose_deliver(
         d.should_deliver = False
         logger.warning("Job '%s': skipping delivery after fire claim ownership loss", job["id"])
 
+    if fence.operator_cancelled():
+        raise _OperatorCancelBeforeDelivery
     if not d.should_deliver:
         return
     d.unresolved_origin = _origin_unresolved(job, for_failure=not d.success)
@@ -3018,6 +3024,8 @@ def _save_compose_deliver(
         with fence.side_effect_fence() as owns_delivery:
             if not owns_delivery:
                 raise _FireClaimLostDuringSideEffect
+            if fence.operator_cancelled():
+                raise _OperatorCancelBeforeDelivery
             queued = enqueue(execution_id, queued_job, deliver_content, for_failure=not d.success)
             # The queue owns this send even if subsequent bookkeeping fails.
             d.delivery_attempted = True
@@ -3027,6 +3035,8 @@ def _save_compose_deliver(
         with fence.side_effect_fence() as owns_delivery:
             if not owns_delivery:
                 raise _FireClaimLostDuringSideEffect
+            if fence.operator_cancelled():
+                raise _OperatorCancelBeforeDelivery
             d.delivery_attempted = True
             d.delivery_error = _deliver_result(
                 job,
@@ -3038,7 +3048,7 @@ def _save_compose_deliver(
                 for_failure=not d.success,
             )
     except Exception as de:
-        if isinstance(de, _FireClaimLostDuringSideEffect):
+        if isinstance(de, (_FireClaimLostDuringSideEffect, _OperatorCancelBeforeDelivery)):
             raise
         d.delivery_error = str(de)
         logger.error("Delivery failed for job %s: %s", job["id"], de)
@@ -3246,16 +3256,24 @@ def _run_one_job_body(
         # Agent is still live through delivery; wrap ALL of save/compose/deliver in try/finally so a
         # raise anywhere still tears the deferred agent down.
         d = _RunDelivery(job=job, success=success, error=error, agent_declared=agent_declared)
+        cancelled_before_delivery = False
         try:
             _save_compose_deliver(
                 d, fence, final_response, output, adapters=adapters, loop=loop, verbose=verbose,
                 execution_token=execution_token)
         except _FireClaimLostDuringSideEffect:
             d.side_effect_ownership_lost = True
+        except _OperatorCancelBeforeDelivery:
+            cancelled_before_delivery = True
         finally:
             delivery_attempted, delivery_error = d.delivery_attempted, d.delivery_error
             # Every path must tear down deferred agent(s) so they never leak subprocesses/clients.
             _teardown_deferred()
+
+        if cancelled_before_delivery:
+            from cron.cancellation import finish_cancelled_run
+            finish_cancelled_run(job, execution_id, fire_owner)
+            return True
 
         if d.side_effect_ownership_lost:
             # The claim died inside a side-effect fence: the side effect did NOT complete.
