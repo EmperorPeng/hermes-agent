@@ -51,6 +51,8 @@ class FakeClient:
 
     def request(self, method: str, params: Optional[dict] = None, timeout: float = 30.0):
         self.requests.append((method, params or {}))
+        if method == "account/read":
+            return {"account": {"type": "chatgpt", "planType": "pro"}, "requiresOpenaiAuth": True}
         if self._request_handler is not None:
             return self._request_handler(method, params or {})
         # Sensible defaults for protocol methods used by the session

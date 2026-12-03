@@ -404,6 +404,22 @@ class CodexAppServerSession:
             self._retire(result, hint or self._format_error_with_stderr(f"{label} timed out", exc))
         return None
 
+    def _subscription_account_for(self, result: TurnResult) -> bool:
+        """Refuse API-key or unidentified accounts before each model turn."""
+        if self._model_provider not in (None, "openai"):
+            result.error = "Adèle blocked an unverified Codex model provider"
+            return False
+        response = self._request_for(result, "account/read", {"refreshToken": False}, "account/read")
+        if response is None:
+            return False
+        account = response.get("account") if isinstance(response, dict) else None
+        if (not isinstance(account, dict) or account.get("type") != "chatgpt"
+                or response.get("requiresOpenaiAuth") is not True
+                or account.get("planType") not in {"go", "plus", "pro", "prolite", "promax"}):
+            result.error = "Adèle requires a verified personal ChatGPT subscription for Codex"
+            return False
+        return True
+
     def _subprocess_died(self, result: TurnResult, client: Optional[CodexAppServerClient]) -> bool:
         """Bail out early (rather than waiting on the deadline) when codex exited or close() ran.
 
@@ -474,7 +490,7 @@ class CodexAppServerSession:
             # be honored before launching a Codex turn.
             if self._interrupt_event.is_set():
                 result.interrupted = True
-            else:
+            elif self._subscription_account_for(result):
                 input_items, result.submitted_user_text = _build_turn_input(user_input)
                 params: dict[str, Any] = {"threadId": self._thread_id, "input": input_items}
                 if model:

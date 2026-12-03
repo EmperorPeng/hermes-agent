@@ -229,3 +229,79 @@ def test_request_factory_accepts_matching_local_client(cached):
     )
     assert ClientLifecycleMixin._create_request_openai_client(agent, reason="test") is client
     assert bool(stored) is not cached
+
+
+@pytest.mark.parametrize("account", [
+    {"type": "apiKey"},
+    {"type": "amazonBedrock"},
+    {"type": "chatgpt", "planType": "self_serve_business_usage_based"},
+    {"type": "chatgpt", "planType": "unknown"},
+    None,
+])
+def test_codex_app_server_denies_unverified_account_before_turn(account):
+    from agent.transports.codex_app_server_session import CodexAppServerSession
+
+    methods = []
+    def request(method, params, timeout):
+        methods.append(method)
+        return {"account": account, "requiresOpenaiAuth": True}
+
+    session = CodexAppServerSession()
+    session._thread_id = "existing"
+    session._client = SimpleNamespace(request=request)
+    result = session.run_turn("synthetic")
+    assert result.error
+    assert methods == ["account/read"]
+
+
+def test_codex_app_server_checks_subscription_for_each_turn(monkeypatch):
+    from agent.transports.codex_app_server_session import CodexAppServerSession
+
+    methods = []
+    def request(method, params, timeout):
+        methods.append(method)
+        if method == "account/read":
+            return {"account": {"type": "chatgpt", "planType": "pro"}, "requiresOpenaiAuth": True}
+        return {"turn": {"id": "synthetic"}}
+
+    session = CodexAppServerSession()
+    session._thread_id = "existing"
+    session._client = SimpleNamespace(request=request)
+    monkeypatch.setattr(session, "_run_started_turn", lambda *args: None)
+    assert session.run_turn("first").error is None
+    assert session.run_turn("second").error is None
+    assert methods == ["account/read", "turn/start", "account/read", "turn/start"]
+
+
+def test_codex_app_server_blocks_account_changed_between_turns(monkeypatch):
+    from agent.transports.codex_app_server_session import CodexAppServerSession
+
+    methods = []
+    account = {"type": "chatgpt", "planType": "pro"}
+    def request(method, params, timeout):
+        methods.append(method)
+        if method == "account/read":
+            return {"account": account.copy(), "requiresOpenaiAuth": True}
+        return {"turn": {"id": "synthetic"}}
+
+    session = CodexAppServerSession()
+    session._thread_id = "existing"
+    session._client = SimpleNamespace(request=request)
+    monkeypatch.setattr(session, "_run_started_turn", lambda *args: None)
+    assert session.run_turn("first").error is None
+    account.clear()
+    account["type"] = "apiKey"
+    assert session.run_turn("second").error
+    assert methods == ["account/read", "turn/start", "account/read"]
+
+
+def test_codex_app_server_rejects_named_custom_provider():
+    from agent.transports.codex_app_server_session import CodexAppServerSession
+
+    methods = []
+    session = CodexAppServerSession(model_provider="custom-provider")
+    session._thread_id = "existing"
+    session._client = SimpleNamespace(request=lambda method, params, timeout: methods.append(method))
+    result = session.run_turn("synthetic")
+    assert result.error
+    assert methods == []
