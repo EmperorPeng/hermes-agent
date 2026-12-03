@@ -37,6 +37,17 @@ from agent.prompt_cache_lifecycle.replay import (
 
 logger = logging.getLogger(__name__)
 
+
+def _require_local_cache_warm_route(run: Any, client: Any) -> None:
+    """A timer-driven replay may use only the same explicit loopback endpoint."""
+    from agent.adele_model_policy import ModelRouteDenied, _is_loopback_endpoint, require_auxiliary_client
+
+    expected = str(run.billing.get("base_url") or "").strip().rstrip("/")
+    actual = str(getattr(client, "base_url", "") or "").strip().rstrip("/")
+    if not _is_loopback_endpoint(expected) or expected != actual:
+        raise ModelRouteDenied("Adèle blocked a cache warm request on an unapproved route")
+    require_auxiliary_client(client, codex_client=False)
+
 #: Idle keep-alives per user message (sent while no tool runs); a new user message starts a budget.
 #: Keep-alives while a tool runs are not counted: one tool wait is bounded by the rewrite it prevents.
 WARM_BUDGET = 3
@@ -737,6 +748,7 @@ class PromptCacheWarmer:
         with_options = getattr(client, "with_options", None)
         if callable(with_options):
             client = with_options(max_retries=0, timeout=WARM_REQUEST_TIMEOUT_S)
+        _require_local_cache_warm_route(run, client)
         kwargs = dict(run.api_kwargs)
         kwargs.pop("stream", None)
         kwargs.pop("timeout", None)  # the warm request keeps its own short timeout
