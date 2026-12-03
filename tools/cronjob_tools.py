@@ -359,6 +359,22 @@ def _run_claimed_job(job: dict[str, Any], extra_prompt: Optional[str] = None) ->
         claim = job.get("fire_claim")
         fire_owner = str(claim.get("by") or "") if isinstance(claim, dict) else None
 
+        try:
+            from agent.estop import check_paused
+            paused = check_paused("cron-manual-worker", logger)
+        except Exception:
+            paused = True
+        if paused:
+            try:
+                from cron.jobs import release_unstarted_manual_claim
+                released = release_unstarted_manual_claim(job_id, expected_owner=fire_owner or "")
+            except Exception:
+                logger.warning("Could not release paused manual cron claim")
+                released = False
+            return {"claimed": True, "success": False, "error": (
+                "Paused before execution; manual claim released." if released else
+                "Paused before execution; manual claim release could not be confirmed.")}
+
         # Inside the gateway process deliver on the loop that owns clients such as
         # Matrix/aiohttp (a standalone asyncio.run() loop breaks them).
         runner_ref = getattr(sys.modules.get("gateway.run"), "_gateway_runner_ref", None)

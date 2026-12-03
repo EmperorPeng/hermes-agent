@@ -33,6 +33,80 @@ def clock(tmp_path, monkeypatch):
     return state
 
 
+def test_paused_manual_worker_releases_owned_claim_and_preserves_due_slot(clock, tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from agent import estop
+    from tools.cronjob_tools import _run_claimed_job
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    job = create_job("digest", "every 60m", name="digest", repeat=2)
+    due = (clock["now"] - timedelta(minutes=1)).isoformat()
+    rows = load_jobs()
+    rows[0]["next_run_at"] = due
+    save_jobs(rows)
+    claimed = claim_job_for_fire(job["id"], manual=True, return_job=True)
+    assert claimed["next_run_at"] != due
+    run = Mock()
+    monkeypatch.setattr("cron.scheduler.run_one_job", run)
+    estop.engage("test")
+    result = _run_claimed_job(claimed)
+    assert result["success"] is False and "released" in result["error"]
+    run.assert_not_called()
+    after = get_job(job["id"])
+    assert after["next_run_at"] == due
+    assert after.get("fire_claim") is None
+    assert after["repeat"]["completed"] == 0
+
+
+def test_unstarted_manual_release_respects_new_schedule_and_owner(clock):
+    from cron.jobs import release_unstarted_manual_claim
+
+    job = create_job("digest", "every 60m", name="digest")
+    claimed = claim_job_for_fire(job["id"], manual=True, return_job=True)
+    owner = claimed["fire_claim"]["by"]
+    rows = load_jobs()
+    edited = (clock["now"] + timedelta(hours=3)).isoformat()
+    rows[0]["next_run_at"] = edited
+    save_jobs(rows)
+    assert not release_unstarted_manual_claim(job["id"], expected_owner="another-owner")
+    assert get_job(job["id"])["fire_claim"]["by"] == owner
+    assert release_unstarted_manual_claim(job["id"], expected_owner=owner)
+    assert get_job(job["id"])["next_run_at"] == edited
+
+
+def test_unstarted_manual_release_does_not_restore_after_schedule_edit(clock):
+    from cron.jobs import release_unstarted_manual_claim
+
+    job = create_job("digest", "every 60m", name="digest")
+    rows = load_jobs()
+    rows[0]["next_run_at"] = (clock["now"] - timedelta(minutes=1)).isoformat()
+    save_jobs(rows)
+    claimed = claim_job_for_fire(job["id"], manual=True, return_job=True)
+    rows = load_jobs()
+    rows[0]["schedule"]["minutes"] = 120
+    save_jobs(rows)
+    assert release_unstarted_manual_claim(job["id"], expected_owner=claimed["fire_claim"]["by"])
+    assert get_job(job["id"])["next_run_at"] == claimed["next_run_at"]
+
+
+def test_paused_duplicate_worker_does_not_release_running_claim(clock, tmp_path, monkeypatch):
+    from agent import estop
+    from cron.scheduler import release_running_job, try_register_running_job
+    from tools.cronjob_tools import _run_claimed_job
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    job = create_job("digest", "every 60m", name="digest")
+    claimed = claim_job_for_fire(job["id"], manual=True, return_job=True)
+    owner = object()
+    assert try_register_running_job(job["id"], owner=owner)
+    try:
+        estop.engage("test")
+        assert not _run_claimed_job(claimed)["success"]
+        assert get_job(job["id"])["fire_claim"]["by"] == claimed["fire_claim"]["by"]
+    finally:
+        release_running_job(job["id"], owner=owner)
+
+
 def _fire(job_id, **claim_kwargs):
     claimed = claim_job_for_fire(job_id, return_job=True, **claim_kwargs)
     assert isinstance(claimed, dict), "fire was not claimed"

@@ -2752,6 +2752,10 @@ def claim_job_for_fire(
             return False
         if force:
             _activate_job_record(job)
+        restore_fields = ("next_run_at", "manual_run_at", "manual_run_restore_at", "pending_slot")
+        guard_fields = ("schedule", "timezone", "enabled", "state", "repeat")
+        before = {key: copy.deepcopy(job[key]) for key in restore_fields if key in job} if manual else None
+        guard = {key: copy.deepcopy(job[key]) for key in guard_fields if key in job} if manual else None
         # Per-acquisition token: a process may legitimately reclaim its own stale lease, and the
         # previous runner must not heartbeat the new claim merely because hostname + PID match.
         job["fire_claim"] = {"at": now.isoformat(), "by": f"{_machine_id()}:{uuid.uuid4().hex}"}
@@ -2764,8 +2768,40 @@ def claim_job_for_fire(
                 job["schedule"], now.isoformat(), timezone=job.get("timezone"))
             if nxt:
                 job["next_run_at"] = nxt
+        if before is not None:
+            after = {key: copy.deepcopy(job[key]) for key in restore_fields if key in job}
+            job["fire_claim"]["unstarted_manual_restore"] = {"before": before, "after": after, "guard": guard}
         save_jobs(jobs)
         return dict(copy.deepcopy(job), _scheduled_instant=instant) if return_job else True
+
+    return _under_fire_fence(job_id, lambda: _with_job(job_id, apply, False))
+
+
+def release_unstarted_manual_claim(job_id: str, *, expected_owner: str) -> bool:
+    """Release our unstarted manual fire, restoring its schedule unless it was edited meanwhile."""
+    if not expected_owner:
+        return False
+
+    def apply(jobs, _i, job):
+        claim = job.get("fire_claim")
+        if not isinstance(claim, dict) or claim.get("by") != expected_owner:
+            return False
+        restore = claim.get("unstarted_manual_restore")
+        if not isinstance(restore, dict) or not isinstance(restore.get("before"), dict) or not isinstance(restore.get("after"), dict):
+            return False
+        fields = ("next_run_at", "manual_run_at", "manual_run_restore_at", "pending_slot")
+        current = {key: job[key] for key in fields if key in job}
+        guard_fields = ("schedule", "timezone", "enabled", "state", "repeat")
+        guard = {key: job[key] for key in guard_fields if key in job}
+        if current == restore["after"] and guard == restore.get("guard"):
+            for key in fields:
+                if key in restore["before"]:
+                    job[key] = copy.deepcopy(restore["before"][key])
+                else:
+                    job.pop(key, None)
+        job["fire_claim"] = None
+        save_jobs(jobs)
+        return True
 
     return _under_fire_fence(job_id, lambda: _with_job(job_id, apply, False))
 
