@@ -406,6 +406,45 @@ async def test_fire_passes_live_adapters_to_provider(adapter, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_unavailable_pause_check_refuses_fire_before_claim(adapter, monkeypatch, tmp_path):
+    import builtins
+    from tests.waiting import async_wait_until
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    provider = _SpyProvider()
+    monkeypatch.setattr("cron.scheduler_provider.resolve_cron_scheduler", lambda: provider)
+    monkeypatch.setattr(
+        "plugins.cron_providers.chronos.verify.get_fire_verifier",
+        lambda: (lambda **kw: {"purpose": "cron_fire"}),
+    )
+    real_import = builtins.__import__
+
+    def unavailable(name, *args, **kwargs):
+        if name == "agent.estop":
+            raise ImportError("pause module unavailable")
+        return real_import(name, *args, **kwargs)
+
+    async with TestClient(TestServer(_create_app(adapter))) as cli:
+        with monkeypatch.context() as outage:
+            outage.setattr(builtins, "__import__", unavailable)
+            response = await cli.post(
+                "/api/cron/fire", headers={"Authorization": "Bearer good"}, json={"job_id": "abc123"},
+            )
+            assert response.status == 503
+            assert response.headers.get("Retry-After") == "60"
+            assert (await response.json())["error"] == "pause state unavailable"
+            assert provider.claimed == [] and provider.fired == []
+            assert adapter.active_agent_work_count() == 0
+
+        response = await cli.post(
+            "/api/cron/fire", headers={"Authorization": "Bearer good"}, json={"job_id": "abc123"},
+        )
+        assert response.status == 202
+        await async_wait_until(lambda: provider.fired, what="cron fire after pause check recovery")
+    assert provider.claimed == ["abc123"] and provider.fired == ["abc123"]
+
+
+@pytest.mark.asyncio
 async def test_estop_refuses_fire_before_admission_and_lifts_on_resume(adapter, monkeypatch, tmp_path):
     """`hermes pause` must stop the NAS-driven door too: 503 + Retry-After (NAS redelivers
     after `hermes resume`) and no ``claim_fire`` — a claim followed by a 503 would leave a

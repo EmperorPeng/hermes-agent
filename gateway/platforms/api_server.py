@@ -3448,14 +3448,22 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             # operator override). 503 + Retry-After reschedules the job via NAS
             # retry or the misfire backstop rather than silently dropping it —
             # matches _CRON_FIRE_RETRY_AFTER_SECONDS in web_routers/cron.py.
-            with suppress(ImportError):
+            try:
                 from agent.estop import check_paused as _estop_check_paused
-                if _estop_check_paused("cron-webhook", logger):
-                    return web.json_response(
-                        {"error": "hermes is paused (ESTOP)", "job_id": job_id},
-                        status=503,
-                        headers={"Retry-After": str(60)},
-                    )
+                paused = _estop_check_paused("cron-webhook", logger)
+            except Exception:
+                logger.warning("Cron webhook: unable to check pause state; holding dispatch")
+                return web.json_response(
+                    {"error": "pause state unavailable", "job_id": job_id},
+                    status=503,
+                    headers={"Retry-After": "60"},
+                )
+            if paused:
+                return web.json_response(
+                    {"error": "hermes is paused (ESTOP)", "job_id": job_id},
+                    status=503,
+                    headers={"Retry-After": str(60)},
+                )
             from cron.scheduler_provider import provider_claim_fire_kwargs, provider_supports_split_fire, resolve_cron_scheduler
             provider = resolve_cron_scheduler()
             loop = asyncio.get_running_loop()
