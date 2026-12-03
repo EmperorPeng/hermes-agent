@@ -20,7 +20,7 @@ class _SyncClient:
     def __init__(self):
         self.wire = []
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
-        self.base_url = "https://example.test/v1"
+        self.base_url = "http://127.0.0.1:11434/v1"
 
     def _create(self, **kwargs):
         self.wire.append(kwargs.get("stream"))

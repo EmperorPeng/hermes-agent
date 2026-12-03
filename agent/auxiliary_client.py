@@ -6846,6 +6846,12 @@ def _stream_request_plan(kwargs: dict[str, Any], client: Any = None) -> tuple[di
             _aux_stream_total_ceiling(kwargs.get("timeout")))
 
 
+def _checked_auxiliary_create(client: Any, kwargs: dict[str, Any]) -> Any:
+    """Recheck the actual client immediately before each auxiliary send or retry."""
+    require_auxiliary_client(client, codex_client=isinstance(client, (CodexAuxiliaryClient, AsyncCodexAuxiliaryClient)))
+    return client.chat.completions.create(**kwargs)
+
+
 def _create_with_progress_once(
     client: Any, kwargs: dict[str, Any], task: Optional[str] = None, *, force_stream: bool = False, provider: str = ""
 ) -> Any:
@@ -6871,13 +6877,13 @@ def _create_with_progress_once(
     # total ceiling instead of idling out (#114938). Progress ticks only for
     # substantive stream payloads or a completed usable response.
     if (not _aux_progress_active() and not force_stream) or _client_streams_internally(client):
-        response = client.chat.completions.create(**kwargs)
+        response = _checked_auxiliary_create(client, kwargs)
         if not _client_streams_internally(client):
             _notify_aux_provider_response()
         return response
     stream_kwargs, model, total_ceiling = _stream_request_plan(kwargs, client)
     try:
-        chunks = client.chat.completions.create(**stream_kwargs)
+        chunks = _checked_auxiliary_create(client, stream_kwargs)
     except Exception as exc:
         # Genuine provider failures aren't streaming's fault: surface them (classified) for the
         # recovery ladder, as a plain call would.
@@ -6893,7 +6899,7 @@ def _create_with_progress_once(
         chunks = _STREAM_REJECTED
     if chunks is _STREAM_REJECTED:
         _notify_aux_dispatch()
-        response = client.chat.completions.create(**kwargs)
+        response = _checked_auxiliary_create(client, kwargs)
         _notify_aux_provider_response()
         return response
     # Some shims (MoA quiet mode, defensive adapters) return a complete response despite
@@ -7097,13 +7103,13 @@ async def _acreate_with_progress(
     _notify_aux_dispatch()
     # Same contract as the sync twin (#114938): dispatch alone is not progress.
     if (not _aux_progress_active() and not force_stream) or _async_client_streams_internally(client):
-        response = await client.chat.completions.create(**kwargs)
+        response = await _checked_auxiliary_create(client, kwargs)
         if not _async_client_streams_internally(client):
             _notify_aux_provider_response()
         return response
     stream_kwargs, model, total_ceiling = _stream_request_plan(kwargs, client)
     try:
-        chunks = await client.chat.completions.create(**stream_kwargs)
+        chunks = await _checked_auxiliary_create(client, stream_kwargs)
     except Exception as exc:
         # Only a rejected stream NEGOTIATION falls back to a plain call (mirrors the sync wrapper); a
         # failure mid-consumption below reaches the classified recovery ladder instead of silently
@@ -7118,7 +7124,7 @@ async def _acreate_with_progress(
         chunks = _STREAM_REJECTED
     if chunks is _STREAM_REJECTED:
         _notify_aux_dispatch()
-        response = await client.chat.completions.create(**kwargs)
+        response = await _checked_auxiliary_create(client, kwargs)
         _notify_aux_provider_response()
         return response
     if hasattr(chunks, "choices"):  # shims may hand back a complete response despite stream=True

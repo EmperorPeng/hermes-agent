@@ -64,6 +64,8 @@ class TestAffordableExtraction:
 class _FlakyClient:
     """402s with the affordable message until max_tokens fits the budget."""
 
+    base_url = "http://127.0.0.1:11434/v1"
+
     def __init__(self, affordable=7117):
         self.calls = []
         self._affordable = affordable
@@ -115,6 +117,7 @@ class TestCreateWithProgressAffordableRetry:
 
     def test_plain_exhaustion_402_is_not_retried(self):
         class _Broke:
+            base_url = "http://127.0.0.1:11434/v1"
             def __init__(self):
                 self.calls = []
                 self.chat = SimpleNamespace(
@@ -138,6 +141,7 @@ class TestCreateWithProgressAffordableRetry:
         """If the clamped retry 402s again, it propagates (single retry)."""
 
         class _Always402:
+            base_url = "http://127.0.0.1:11434/v1"
             def __init__(self):
                 self.calls = []
                 self.chat = SimpleNamespace(

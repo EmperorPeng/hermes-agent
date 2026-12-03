@@ -62,7 +62,7 @@ class _Recorder:
     def __init__(self):
         self.content: bytes | None = None
         self.client = openai.OpenAI(
-            api_key="k", base_url="https://chat.invalid/v1",
+            api_key="k", base_url="http://127.0.0.1:11434/v1",
             http_client=httpx.Client(transport=httpx.MockTransport(self._handle)),
         )
 

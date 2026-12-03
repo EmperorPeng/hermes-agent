@@ -58,6 +58,8 @@ def _chunk(content=None, reasoning=None, reasoning_details=None,
 class _FakeClient:
     """OpenAI-shaped client whose create() returns a canned value or stream."""
 
+    base_url = "http://127.0.0.1:11434/v1"
+
     def __init__(self, response=None, stream_chunks=None, stream_error=None):
         self.calls = []
         self._response = response
@@ -172,6 +174,7 @@ class TestCreateWithProgress:
             return _COMPLETE
 
         client = SimpleNamespace(
+            base_url="http://127.0.0.1:11434/v1",
             chat=SimpleNamespace(completions=SimpleNamespace(create=_create))
         )
         ticks = []
@@ -841,6 +844,7 @@ class TestAsyncStreamAggregation:
                 return self._items.pop(0)
 
         class _AsyncClient:
+            base_url = "http://127.0.0.1:11434/v1"
             def __init__(self):
                 completions = SimpleNamespace(create=self._create)
                 self.chat = SimpleNamespace(completions=completions)
@@ -865,6 +869,7 @@ class TestAsyncStreamAggregation:
             status_code = 401
 
         class _AsyncClient:
+            base_url = "http://127.0.0.1:11434/v1"
             def __init__(self):
                 completions = SimpleNamespace(create=self._create)
                 self.chat = SimpleNamespace(completions=completions)
