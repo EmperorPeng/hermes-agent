@@ -39,6 +39,23 @@ def hermes_home(tmp_path, monkeypatch):
 
 
 class TestParseJudgeResponse:
+    @pytest.mark.parametrize("value", ["true", 1, [1], {"done": True}, None])
+    def test_legacy_done_rejects_non_boolean_values(self, value):
+        from hermes_cli.goals import _parse_judge_response
+
+        verdict, reason, parse_failed, wait = _parse_judge_response(json.dumps({"done": value}))
+        assert verdict == "continue"
+        assert parse_failed is True
+        assert "boolean" in reason
+        assert wait is None
+
+    def test_legacy_false_continues(self):
+        from hermes_cli.goals import _parse_judge_response
+
+        verdict, _, parse_failed, _ = _parse_judge_response('{"done": false}')
+        assert verdict == "continue"
+        assert parse_failed is False
+
     def test_clean_json_done(self):
         from hermes_cli.goals import _parse_judge_response
 
