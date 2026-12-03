@@ -1900,13 +1900,21 @@ def _run_agent_with_watchdog(
         except Exception:
             logger.debug("Job '%s': run_claim heartbeat failed", job_name, exc_info=True)
 
+    # Do not create an agent worker for an execution already cancelled. Check
+    # again in the worker to cover a cancellation while its start is queued.
+    _abort_if_fire_claim_lost()
+
+    def _run_unless_cancelled():
+        _abort_if_fire_claim_lost()
+        return agent.run_conversation(prompt, task_id=task_id)
+
     # Establish suspend accounting before the worker can stamp its first activity.
     _awake_idle = AwakeIdleMeter()
     _cron_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     # Carry scheduler-scoped ContextVar state (e.g. env passthrough) into the worker thread.
     _cron_context = contextvars.copy_context()
     _cron_future = _cron_pool.submit(
-        _cron_context.run, agent.run_conversation, prompt, task_id=task_id)
+        _cron_context.run, _run_unless_cancelled)
     if worker_state is not None:
         worker_state["future"] = _cron_future
     _inactivity_timeout = False

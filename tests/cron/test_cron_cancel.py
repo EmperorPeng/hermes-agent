@@ -106,6 +106,33 @@ def test_operator_cancel_is_not_treated_as_claim_loss():
     assert fence.claim_lost is None
 
 
+@pytest.mark.parametrize("when", ["before_submit", "during_submit"])
+def test_cancelled_cron_agent_is_not_started(monkeypatch, when):
+    from unittest.mock import Mock
+    from cron import scheduler
+    from cron.cancellation import CancelRequest, request_cancel
+
+    monkeypatch.setattr(scheduler, "_cron_inactivity_seconds", lambda: 0)
+    if when == "before_submit":
+        request_cancel("exec-before-start", reason="operator asked")
+    else:
+        real_executor = scheduler.concurrent.futures.ThreadPoolExecutor
+
+        class CancelOnSubmit(real_executor):
+            def submit(self, *args, **kwargs):
+                request_cancel("exec-before-start", reason="operator asked")
+                return super().submit(*args, **kwargs)
+
+        monkeypatch.setattr(scheduler.concurrent.futures, "ThreadPoolExecutor", CancelOnSubmit)
+    agent = Mock()
+    agent.run_conversation.return_value = {"final_response": "unexpected"}
+    with pytest.raises(RuntimeError, match="operator asked"):
+        scheduler._run_agent_with_watchdog(
+            agent, "prompt", {"id": "job", "schedule": {"kind": "interval"}},
+            "job", "job", "task", CancelRequest("exec-before-start"))
+    agent.run_conversation.assert_not_called()
+
+
 @pytest.mark.platforms("posix")
 @pytest.mark.live_system_guard_bypass
 def test_cancelling_a_script_job_kills_it_and_names_the_reason(tmp_path, monkeypatch):
