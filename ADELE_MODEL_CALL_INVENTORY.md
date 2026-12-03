@@ -6,7 +6,7 @@
 |---|---|---|
 | CLI·Gateway 시작 시 공급자 선택 | `hermes_cli/runtime_provider.py:resolve_runtime_with_fallback` | 기본 인증 실패 시 `get_fallback_chain` 순회; 해석 후 실제 endpoint·인증 상태 검사 필요 |
 | 에이전트 초기화 | `agent/agent_init_fallback.py:walk_init_fallback_chain` | 기본 클라이언트 실패 시 별도 대체 순회; 생성된 클라이언트의 실제 경로 확인 필요 |
-| 주 모델 일반·스트리밍 | `agent/turn_api_call.py:perform_api_call`, `agent/chat_completion_helpers.py` | 턴 실행 콜백에서 provider·base URL·API 모드를 확인한다. 실제 클라이언트·소켓, 별도 직접 호출·복구·재시도와 인증 검증 필요 |
+| 주 모델 일반·스트리밍 | `agent/turn_api_call.py:perform_api_call`, `agent/client_lifecycle.py:_create_request_openai_client` | 턴 실행 콜백의 경로와 요청용 클라이언트의 URL을 비교한다. 소켓·별도 직접 호출·복구·재시도와 인증 검증 필요 |
 | 주 모델 실행 중 대체 | `agent/chat_completion_helpers.py:try_activate_fallback` | 에이전트의 `_fallback_chain`을 순회; 초기화 외 변경·경쟁 경로 검증 필요 |
 | 보조 호출 | `agent/auxiliary_client.py:call_llm`, `_relay_sync_completion`, `_relay_async_completion`, `_relay_sync_stream` | 동기·비동기·스트리밍 dispatcher에서 실제 client URL을 확인한다. wrapper와 내부 client URL이 다르면 거절; 다른 직접 호출·인증·소켓은 미검증 |
 | 보조 작업 개별 대체 | `agent/auxiliary_client.py:_try_configured_fallback_chain`, `_try_main_fallback_chain` | 작업별 fallback과 공통 fallback 각각 검사; 생성된 클라이언트의 경로와 후속 재시도 검증 필요 |
@@ -21,7 +21,9 @@
 
 보조 호출의 세 dispatcher는 클라이언트 주소와 Codex 래퍼 여부를 확인하며, 래퍼와 내부 클라이언트 주소가 다르면 거절한다. 이 역시 실제 소켓·HTTP 리다이렉트·로컬 프록시의 외부 전달, 구독 인증·사용량, dispatcher를 우회하는 도구·플러그인을 차단한다는 증거가 아니다.
 
-다음 단계: 실제 클라이언트·인증 방식을 주 호출의 물리적 전송 직전에 검증하고, 다른 전송·외부 실행 경로를 추적한다. 사용량을 알 수 없거나 소진된 경우의 정책과 하위 작업 간 원자적 예산 제어는 별도 구현·통합 시험이 필요하다.
+주 요청용 일반 SDK 클라이언트는 생성·캐시 재사용 시 agent 설정 및 실제 클라이언트의 주소가 일치하는지 확인한다. 불일치한 새 클라이언트는 닫고, 캐시 클라이언트는 반납한다. 기존 MoA와 Mock 객체의 별도 반환 경로, 프로세스·비 SDK 전송, 연결 후 redirect·proxy 등은 이 검사만으로 보장되지 않는다.
+
+다음 단계: 인증 방식과 실제 소켓 경계를 검증하고, 다른 전송·외부 실행 경로를 추적한다. 사용량을 알 수 없거나 소진된 경우의 정책과 하위 작업 간 원자적 예산 제어는 별도 구현·통합 시험이 필요하다.
 
 ## 검증 기록
 
@@ -30,3 +32,5 @@
 같은 환경에서 주 턴 콜백의 허용·거절 검사와 기존 스트리밍 회귀 테스트를 함께 실행해 32개 사례가 통과했다. 허용된 로컬 스트리밍 콜백은 호출되고 거절된 경로는 일반·스트리밍 콜백에 도달하지 않음을 격리된 모의 호출로 확인했다. 외부 통신이나 실제 자격증명은 사용하지 않았다. 기존 프로세스 공급자 스트리밍 자체의 회귀 시험에서는 정책 검사를 격리해 실행했으며, 해당 공급자가 아델에서 허용된다는 뜻이 아니다.
 
 이후 보조 dispatcher 검사와 기존 자동 공급자 선택 회귀 시험에서 30개 사례가 통과했다. 동기·비동기·스트리밍 유료 주소 거절, 로컬 요청, 동기·비동기 Codex 래퍼의 주소 불일치 거절을 합성 클라이언트로 확인했다. 실제 서비스·구독 및 네트워크 경계 검증은 남아 있다.
+
+주 요청 클라이언트 생성·재사용 검사 및 기존 재사용 회귀 시험은 같은 격리 환경에서 36개 사례가 통과했다. 시험은 합성 클라이언트를 사용했으며 Python 3.14 정식 환경과 실제 구독·소켓 검증은 남아 있다.

@@ -25,14 +25,15 @@ from run_agent import AIAgent
 class _StubClient:
     """Minimal non-Mock client: _is_openai_client_closed reads ``is_closed``."""
 
-    def __init__(self):
+    def __init__(self, base_url=""):
         self.is_closed = False
+        self.base_url = base_url
 
     def close(self):
         self.is_closed = True
 
 
-def _make_agent(provider="openai", base_url="https://api.openai.com/v1", model="gpt-5.4"):
+def _make_agent(provider="custom", base_url="http://127.0.0.1:11434/v1", model="local-model"):
     with patch("agent.process_bootstrap.OpenAI") as mock_openai:
         mock_openai.return_value = MagicMock()
         agent = AIAgent(
@@ -64,7 +65,7 @@ class _Harness:
             # trigger a shared-client rebuild via _ensure_primary_openai_client.
             if not shared:
                 self.built.append((dict(kwargs), reason))
-            return _StubClient()
+            return _StubClient(kwargs.get("base_url", ""))
 
         def _fake_close(client, *, reason, shared):
             self.closed.append((client, reason))

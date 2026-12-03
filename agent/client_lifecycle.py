@@ -459,12 +459,17 @@ class ClientLifecycleMixin:
             logger.debug("%s client abort failed (%s, shared=False) %s error=%s", label, reason, context, exc)
 
     def _create_request_openai_client(self, *, reason: str, api_kwargs: Optional[dict] = None) -> Any:
+        from agent.adele_model_policy import require_primary_client, require_primary_route
         from unittest.mock import Mock
         primary_client = self._ensure_primary_openai_client(reason=reason)
         if self.provider == "moa" or isinstance(primary_client, Mock):
             return primary_client
         with self._openai_client_lock():
             request_kwargs = dict(self._client_kwargs)
+        require_primary_route(self.provider, self.base_url, self.api_mode)
+        if str(request_kwargs.get("base_url") or "").rstrip("/") != str(self.base_url or "").rstrip("/"):
+            from agent.adele_model_policy import ModelRouteDenied
+            raise ModelRouteDenied("Adèle blocked inconsistent primary request configuration")
         # No SDK retry loop: the outer loop owns retries/rotation/fallback, and SDK retries stretch a hung
         # request ~3x past our stale detector.
         request_kwargs["max_retries"] = 0
@@ -478,10 +483,20 @@ class ClientLifecycleMixin:
                 request_kwargs["default_headers"] = {**(request_kwargs.get("default_headers") or {}), **image_headers}
         cached, stale = self._checkout_request_slot(_OPENAI_SLOT, request_kwargs)
         if cached is not None:
+            try:
+                require_primary_client(self.provider, self.base_url, self.api_mode, cached)
+            except Exception:
+                self._close_request_openai_client(cached, reason="adele_route_denied")
+                raise
             return cached
         if stale is not None:
             self._close_openai_client(stale, reason=f"reuse_evict:{reason}", shared=False)
         client = self._create_openai_client(request_kwargs, reason=reason, shared=False)
+        try:
+            require_primary_client(self.provider, self.base_url, self.api_mode, client)
+        except Exception:
+            self._close_openai_client(client, reason="adele_route_denied", shared=False)
+            raise
         # Snapshot nested dicts (default_headers) so an aliased inner object can't mutate the cache key.
         snapshot = {k: dict(v) if isinstance(v, dict) else v for k, v in request_kwargs.items()}
         self._store_request_slot(_OPENAI_SLOT, client, snapshot)

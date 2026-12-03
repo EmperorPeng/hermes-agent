@@ -2,11 +2,12 @@
 
 import asyncio
 import sys
+from contextlib import nullcontext
 from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from agent.adele_model_policy import ModelRouteDenied, fallback_candidate_allowed, require_primary_route
+from agent.adele_model_policy import ModelRouteDenied, fallback_candidate_allowed, require_primary_client, require_primary_route
 from agent.agent_init_fallback import _fallback_entries, walk_init_fallback_chain
 from hermes_cli.fallback_config import get_fallback_chain
 
@@ -159,3 +160,72 @@ def test_codex_auxiliary_requires_matching_wrapped_endpoint(asynchronous):
     real.base_url = "https://api.openai.com/v1"
     with pytest.raises(ModelRouteDenied):
         require_auxiliary_client(client, codex_client=True)
+
+
+def test_primary_client_must_match_resolved_route():
+    client = SimpleNamespace(base_url="https://api.openai.com/v1")
+    with pytest.raises(ModelRouteDenied):
+        require_primary_client("openai-codex", "https://chatgpt.com/backend-api/codex", "codex_responses", client)
+    client.base_url = "https://chatgpt.com/backend-api/codex/"
+    require_primary_client("openai-codex", "https://chatgpt.com/backend-api/codex", "codex_responses", client)
+
+
+def test_request_factory_rejects_mismatched_configuration_before_checkout():
+    from agent.client_lifecycle import ClientLifecycleMixin
+
+    checkouts = []
+    agent = SimpleNamespace(
+        provider="custom", base_url="http://127.0.0.1:11434/v1", api_mode="chat_completions",
+        _client_kwargs={"base_url": "https://api.openai.com/v1"},
+        _ensure_primary_openai_client=lambda **kwargs: SimpleNamespace(),
+        _openai_client_lock=nullcontext,
+        _checkout_request_slot=lambda *args: checkouts.append(args),
+    )
+    with pytest.raises(ModelRouteDenied):
+        ClientLifecycleMixin._create_request_openai_client(agent, reason="test")
+    assert checkouts == []
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_request_factory_releases_inconsistent_client(cached):
+    from agent.client_lifecycle import ClientLifecycleMixin
+
+    refused = SimpleNamespace(base_url="https://api.openai.com/v1")
+    closed = []
+    stored = []
+    agent = SimpleNamespace(
+        provider="custom", base_url="http://127.0.0.1:11434/v1", api_mode="chat_completions",
+        _client_kwargs={"base_url": "http://127.0.0.1:11434/v1"},
+        _ensure_primary_openai_client=lambda **kwargs: SimpleNamespace(),
+        _openai_client_lock=nullcontext,
+        _api_kwargs_have_image_parts=lambda kwargs: False,
+        _checkout_request_slot=lambda *args: (refused, None) if cached else (None, None),
+        _create_openai_client=lambda *args, **kwargs: refused,
+        _close_request_openai_client=lambda client, **kwargs: closed.append(client),
+        _close_openai_client=lambda client, **kwargs: closed.append(client),
+        _store_request_slot=lambda *args: stored.append(args),
+    )
+    with pytest.raises(ModelRouteDenied):
+        ClientLifecycleMixin._create_request_openai_client(agent, reason="test")
+    assert closed == [refused]
+    assert stored == []
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_request_factory_accepts_matching_local_client(cached):
+    from agent.client_lifecycle import ClientLifecycleMixin
+
+    client = SimpleNamespace(base_url="http://127.0.0.1:11434/v1/")
+    stored = []
+    agent = SimpleNamespace(
+        provider="custom", base_url="http://127.0.0.1:11434/v1", api_mode="chat_completions",
+        _client_kwargs={"base_url": "http://127.0.0.1:11434/v1"},
+        _ensure_primary_openai_client=lambda **kwargs: SimpleNamespace(),
+        _openai_client_lock=nullcontext,
+        _api_kwargs_have_image_parts=lambda kwargs: False,
+        _checkout_request_slot=lambda *args: (client, None) if cached else (None, None),
+        _create_openai_client=lambda *args, **kwargs: client,
+        _store_request_slot=lambda *args: stored.append(args),
+    )
+    assert ClientLifecycleMixin._create_request_openai_client(agent, reason="test") is client
+    assert bool(stored) is not cached

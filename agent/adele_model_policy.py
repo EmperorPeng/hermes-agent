@@ -76,6 +76,15 @@ def require_primary_route(provider: Any, base_url: Any, api_mode: Any) -> None:
     raise ModelRouteDenied("Adèle blocked an unapproved primary model route; check provider and endpoint")
 
 
+def require_primary_client(provider: Any, base_url: Any, api_mode: Any, client: Any) -> None:
+    """Check the request client's endpoint against the permitted agent route."""
+    require_primary_route(provider, base_url, api_mode)
+    expected = str(base_url or "").strip().rstrip("/")
+    actual = str(getattr(client, "base_url", "") or "").strip().rstrip("/")
+    if not actual or actual != expected:
+        raise ModelRouteDenied("Adèle blocked a primary client with an inconsistent endpoint")
+
+
 def require_auxiliary_client(client: Any, *, codex_client: bool) -> None:
     """Check the resolved auxiliary client, including a wrapped client's URL.
 
