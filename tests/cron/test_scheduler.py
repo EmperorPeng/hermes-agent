@@ -1087,15 +1087,7 @@ class TestRunJobConfigEnvVarExpansion:
         )
 
     def test_transient_dns_fallback_switches_provider_and_model_together(self, tmp_path):
-        """DNS blip during primary OAuth resolve must still walk fallback_providers.
-
-        Regression for Daily Focus Kickoff 2026-08-11: xai-oauth token refresh
-        raised httpx.ConnectError ([Errno 8] nodename nor servname provided)
-        and the scheduler only tried fallbacks on AuthError, so the job died
-        before XAI_API_KEY / Anthropic could rescue it. The job follows the
-        main model (unpinned): a pinned job never walks the global chain
-        (#100437, tests/cron/test_cron_pinned_job_fallback.py).
-        """
+        """A transient failure skips paid candidates and switches to an allowed local model."""
         import httpx
 
         (tmp_path / "config.yaml").write_text(
@@ -1105,8 +1097,9 @@ class TestRunJobConfigEnvVarExpansion:
             "fallback_providers:\n"
             "  - provider: xai\n"
             "    model: grok-4.5\n"
-            "  - provider: anthropic\n"
-            "    model: claude-opus-5\n",
+            "  - provider: ollama\n"
+            "    base_url: http://127.0.0.1:11434/v1\n"
+            "    model: local-model\n",
             encoding="utf-8",
         )
         job = {
@@ -1123,10 +1116,9 @@ class TestRunJobConfigEnvVarExpansion:
                 raise httpx.ConnectError(
                     "[Errno 8] nodename nor servname provided, or not known"
                 )
-            # First fallback rung (xai API key) succeeds.
-            assert kwargs["requested"] == "xai"
-            assert kwargs["target_model"] == "grok-4.5"
-            return {**self._RUNTIME, "provider": "xai", "api_mode": "chat_completions"}
+            assert kwargs["requested"] == "ollama"
+            assert kwargs["target_model"] == "local-model"
+            return {**self._RUNTIME, "provider": "ollama", "base_url": "http://127.0.0.1:11434/v1"}
 
         with patch("cron.scheduler._hermes_home", tmp_path), \
              patch("cron.scheduler_delivery._resolve_origin", return_value=None), \
@@ -1144,14 +1136,13 @@ class TestRunJobConfigEnvVarExpansion:
 
         assert success is True, error
         assert error is None
-        assert requested == [None, "xai"]
+        assert requested == [None, "ollama"]
         kwargs = mock_agent_cls.call_args.kwargs
-        assert kwargs["provider"] == "xai"
-        assert kwargs["model"] == "grok-4.5"
+        assert kwargs["provider"] == "ollama"
+        assert kwargs["model"] == "local-model"
 
     def test_auth_fallback_switches_provider_and_model_together(self, tmp_path):
-        """Codex auth failure must produce OpenRouter+GLM, never OpenRouter+GPT (unpinned job:
-        a pinned one does not walk the global chain, #100437)."""
+        """Codex auth failure skips paid candidates and switches provider and model together."""
         from hermes_cli.auth import AuthError
 
         (tmp_path / "config.yaml").write_text(
@@ -1161,7 +1152,10 @@ class TestRunJobConfigEnvVarExpansion:
             "fallback_providers:\n"
             "  - provider: anthropic\n"
             "  - provider: openrouter\n"
-            "    model: z-ai/glm-5.2\n",
+            "    model: z-ai/glm-5.2\n"
+            "  - provider: ollama\n"
+            "    base_url: http://127.0.0.1:11434/v1\n"
+            "    model: local-model\n",
             encoding="utf-8",
         )
         job = {
@@ -1176,9 +1170,9 @@ class TestRunJobConfigEnvVarExpansion:
             requested.append(kwargs.get("requested"))
             if kwargs.get("requested") in (None, "openai-codex"):
                 raise AuthError("No Codex credentials stored")
-            assert kwargs["requested"] == "openrouter"
-            assert kwargs["target_model"] == "z-ai/glm-5.2"
-            return {**self._RUNTIME, "provider": "openrouter"}
+            assert kwargs["requested"] == "ollama"
+            assert kwargs["target_model"] == "local-model"
+            return {**self._RUNTIME, "provider": "ollama", "base_url": "http://127.0.0.1:11434/v1"}
 
         with patch("cron.scheduler._hermes_home", tmp_path), \
              patch("cron.scheduler_delivery._resolve_origin", return_value=None), \
@@ -1196,10 +1190,10 @@ class TestRunJobConfigEnvVarExpansion:
 
         assert success is True
         assert error is None
-        assert requested == [None, "openrouter"]
+        assert requested == [None, "ollama"]
         kwargs = mock_agent_cls.call_args.kwargs
-        assert kwargs["provider"] == "openrouter"
-        assert kwargs["model"] == "z-ai/glm-5.2"
+        assert kwargs["provider"] == "ollama"
+        assert kwargs["model"] == "local-model"
 
 class TestRunJobModelResolution:
     """Verify defensive model resolution for jobs stored with ``model: null``.
