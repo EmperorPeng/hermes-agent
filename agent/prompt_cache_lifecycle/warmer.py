@@ -38,11 +38,11 @@ from agent.prompt_cache_lifecycle.replay import (
 logger = logging.getLogger(__name__)
 
 
-def _require_local_cache_warm_route(run: Any, client: Any) -> None:
+def _require_local_cache_warm_route(base_url: Any, client: Any) -> None:
     """A timer-driven replay may use only the same explicit loopback endpoint."""
     from agent.adele_model_policy import ModelRouteDenied, _is_loopback_endpoint, require_auxiliary_client
 
-    expected = str(run.billing.get("base_url") or "").strip().rstrip("/")
+    expected = str(base_url or "").strip().rstrip("/")
     actual = str(getattr(client, "base_url", "") or "").strip().rstrip("/")
     if not _is_loopback_endpoint(expected) or expected != actual:
         raise ModelRouteDenied("Adèle blocked a cache warm request on an unapproved route")
@@ -405,6 +405,11 @@ class PromptCacheWarmer:
         client = getattr(agent, "_anthropic_client" if api_mode == "anthropic_messages" else "client", None)
         if client is None:
             return None, "no provider client"
+        from agent.adele_model_policy import ModelRouteDenied
+        try:
+            _require_local_cache_warm_route(getattr(agent, "base_url", None), client)
+        except ModelRouteDenied:
+            return None, "Adèle blocks cache warming on this route"
         if not replay_cap_honoured(client, api_kwargs, getattr(agent, "model", ""), api_mode):
             return None, "the client cannot bound the replay's output cap"
         return client, None
@@ -748,7 +753,7 @@ class PromptCacheWarmer:
         with_options = getattr(client, "with_options", None)
         if callable(with_options):
             client = with_options(max_retries=0, timeout=WARM_REQUEST_TIMEOUT_S)
-        _require_local_cache_warm_route(run, client)
+        _require_local_cache_warm_route(run.billing.get("base_url"), client)
         kwargs = dict(run.api_kwargs)
         kwargs.pop("stream", None)
         kwargs.pop("timeout", None)  # the warm request keeps its own short timeout

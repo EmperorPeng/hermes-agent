@@ -9,6 +9,20 @@ from agent.adele_model_policy import ModelRouteDenied
 from agent.prompt_cache_lifecycle.warmer import PromptCacheWarmer
 
 
+@pytest.mark.parametrize("expected,actual,allowed", [
+    ("https://api.example.com/v1", "https://api.example.com/v1", False),
+    ("http://127.0.0.1:11434/v1", "https://api.example.com/v1", False),
+    ("http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/v1", True),
+])
+def test_cache_replay_checks_route_before_scheduling(monkeypatch, expected, actual, allowed):
+    monkeypatch.setattr("agent.prompt_cache_lifecycle.warmer.replay_cap_honoured", lambda *_: True)
+    client = SimpleNamespace(base_url=actual)
+    agent = SimpleNamespace(client=client, api_mode="chat_completions", base_url=expected, model="local")
+    result, reason = PromptCacheWarmer(agent)._replay_client({})
+    assert (result is client) is allowed
+    assert (reason is None) is allowed
+
+
 @pytest.mark.parametrize("expected,actual", [
     ("https://api.example.com/v1", "https://api.example.com/v1"),
     ("http://127.0.0.1:11434/v1", "https://api.example.com/v1"),
