@@ -192,9 +192,17 @@ def _(rid, request):
             raise
         if exc.code == "invalid_connection_id":
             return _connector_rpc_error(rid, 4000, ConnectorErrorReason.invalid_params, "Connection id is invalid.")
+        effect_error = {
+            "connector_effect_outcome_unknown": (5034, ConnectorErrorReason.connector_effect_outcome_unknown),
+            "connector_effect_conflict": (4090, ConnectorErrorReason.connector_effect_conflict),
+            "connector_effect_fleet_blocked": (5034, ConnectorErrorReason.connector_effect_fleet_blocked),
+        }.get(exc.code)
+        if effect_error is not None:
+            return _connector_rpc_error(rid, *effect_error, str(exc))
         return _connector_rpc_error(rid, 5034, ConnectorErrorReason.accounts_unavailable, "Connector accounts are unavailable.")
     result = ConnectorAccountsRemoveResult(
-        connection_id=removed["connectionId"], connector=removed["connector"], status=removed["status"]
+        connection_id=removed["connectionId"], connector=removed["connector"], status=removed["status"],
+        effect_id=removed["effect_id"], verification=removed["verification"], replayed=removed["replayed"],
     )
     return _ok(rid, result.model_dump(mode="json"))
 

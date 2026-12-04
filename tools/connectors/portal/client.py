@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import re
+import time
 from typing import Any, Callable, Mapping, Protocol
 from urllib.parse import quote
 
@@ -29,6 +30,7 @@ from tools.managed_gateway_identity import connector_headers, log_connector_outc
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_ACCOUNTS_PATH = "/api/v1/connectors/accounts"
 
 
 class Transport(Protocol):
@@ -40,12 +42,20 @@ class Transport(Protocol):
         headers: dict[str, str] | None = None,
         json: dict[str, Any] | None = None,
         timeout: float | None = None,
+        allow_redirects: bool = True,
+        auth: Callable[[Any], Any] | None = None,
     ) -> Any: ...
 
 
 @dataclass(frozen=True)
 class NotModified:
     pass
+
+
+@dataclass(frozen=True)
+class _PinnedAuthorization:
+    origin: str
+    headers: dict[str, str]
 
 
 def validate_slug(slug: str) -> None:
@@ -92,8 +102,11 @@ class PortalConnectorClient:
         scheme, _, token = authorization.partition(" ")
         return token.strip() if scheme.lower() == "bearer" and token.strip() else None
 
-    def _authorized_headers(self, url: str, extra: dict[str, str] | None = None) -> dict[str, str]:
-        headers = {"Accept": "application/json", **(extra or {}), **connector_headers(), **self._header_provider(url)}
+    def _authorized_headers(
+        self, url: str, extra: dict[str, str] | None = None, *, pinned: _PinnedAuthorization | None = None,
+    ) -> dict[str, str]:
+        credentials = pinned.headers if pinned is not None else self._header_provider(url)
+        headers = {"Accept": "application/json", **(extra or {}), **connector_headers(), **credentials}
         if not isinstance(headers.get("Authorization"), str) or not headers["Authorization"].strip():
             raise GatewayAuthError("portal authorization required", code="NO_TOKEN", status=401)
         return headers
@@ -131,7 +144,7 @@ class PortalConnectorClient:
         return self._parse(ConnectorCatalogResponse, response, status, route, PortalConnectorUnavailable, "portal catalog unavailable")
 
     def list_accounts(self) -> list[dict[str, Any]]:
-        response, status, route = self._request("GET", "/api/v1/connectors/accounts")
+        response, status, route = self._request("GET", _ACCOUNTS_PATH)
         inventory = self._parse(ConnectorAccountsResponse, response, status, route, PortalConnectorUnavailable, "portal accounts unavailable")
         return [account.model_dump(by_alias=True) for account in inventory.accounts]
 
@@ -141,11 +154,111 @@ class PortalConnectorClient:
         account = self._parse(ConnectorAccount, response, status, route, PortalConnectorUnavailable, "portal accounts unavailable")
         return account.model_dump(by_alias=True)
 
-    def delete_account(self, connection_id: str) -> dict[str, Any]:
-        path = f"/api/v1/connectors/accounts/{quote(connection_id, safe='')}"
-        response, status, route = self._request("DELETE", path)
-        removed = self._parse(RemovedConnectorAccount, response, status, route, PortalConnectorUnavailable, "portal accounts unavailable")
-        return removed.model_dump(by_alias=True)
+    def delete_account(
+        self, connection_id: str, *, expected_account: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        from agent.estop import FleetExecutionBlocked, open_fleet_execution_version, require_fleet_execution_version
+        from approval.connector_effects import (
+            ConnectorEffectError, current_removal_id, fingerprint, finish_removal, release_unstarted_removal,
+            reserve_removal,
+        )
+        from approval.dispatch_journal import encode
+        from hermes_constants import get_hermes_home
+
+        if (
+            not connection_id or not connection_id.strip() or connection_id in (".", "..")
+            or any(character in connection_id for character in ("/", "\\"))
+            or any(ord(character) < 32 or ord(character) == 127 for character in connection_id)
+        ):
+            raise PortalConnectorUnavailable("Connection id is invalid.", code="invalid_connection_id", status=400)
+
+        fleet_blocked = None
+        fleet_version = None
+        try:
+            fleet_version = open_fleet_execution_version()
+        except FleetExecutionBlocked as exc:
+            fleet_blocked = exc
+
+        # Use exactly the same credentials and origin for inventory and mutation.
+        origin = self.origin()
+        pinned = _PinnedAuthorization(origin, dict(self._header_provider(f"{origin}{_ACCOUNTS_PATH}")))
+        profile = str(get_hermes_home().resolve())
+        effect_key = fingerprint(profile, connection_id)
+        authority = fingerprint(origin, encode(pinned.headers))
+        try:
+            observed_effect_id = current_removal_id(effect_key)
+        except ConnectorEffectError as exc:
+            raise PortalConnectorUnavailable(str(exc), code=exc.code) from exc
+        observed_at = time.time()
+        response, status, route = self._request(
+            "GET", _ACCOUNTS_PATH, headers={"Cache-Control": "no-cache, no-store"}, pinned=pinned,
+        )
+        if status != 200 or getattr(response, "headers", {}).get("Content-Range"):
+            raise PortalConnectorUnavailable("Connector inventory was incomplete.", code="INVALID_RESPONSE")
+        inventory = self._parse(
+            ConnectorAccountsResponse, response, status, route, PortalConnectorUnavailable, "Portal accounts unavailable.",
+        )
+        matches = [account for account in inventory.accounts if account.connection_id == connection_id]
+        if len(matches) > 1:
+            raise PortalConnectorUnavailable("Connector inventory repeated the connection ID.", code="INVALID_RESPONSE")
+        account = matches[0] if matches else None
+        account_version = fingerprint(connection_id, account.connector, account.created_at) if account else None
+        expected_version = None
+        if expected_account is not None:
+            expected_version = fingerprint(connection_id, expected_account["connector"], expected_account["createdAt"])
+        inventory_receipt = fingerprint(
+            effect_key, authority, observed_effect_id or "", str(observed_at),
+            route, response_request_id(response) or "",
+        )
+        try:
+            removal = reserve_removal(
+                effect_key, authority, connector=account.connector if account else None,
+                account_version=account_version, expected_version=expected_version, observed_effect_id=observed_effect_id,
+                inventory_receipt=inventory_receipt,
+            )
+        except ConnectorEffectError as exc:
+            raise PortalConnectorUnavailable(str(exc), code=exc.code) from exc
+        if removal is None:
+            raise GatewayUnavailable("Connector account not found.", code="connection_not_found", status=404)
+        if removal.verification is not None:
+            return {
+                "connectionId": connection_id, "connector": removal.connector, "status": "removed",
+                "effect_id": removal.effect_id, "verification": removal.verification, "replayed": True,
+            }
+
+        try:
+            if fleet_blocked is not None:
+                raise fleet_blocked
+            require_fleet_execution_version(fleet_version)
+        except FleetExecutionBlocked as exc:
+            try:
+                release_unstarted_removal(removal.effect_id)
+            except ConnectorEffectError as journal_error:
+                raise PortalConnectorUnavailable(str(journal_error), code=journal_error.code) from journal_error
+            raise PortalConnectorUnavailable(str(exc), code="connector_effect_fleet_blocked") from exc
+
+        path = f"{_ACCOUNTS_PATH}/{quote(connection_id, safe='')}"
+        try:
+            response, status, route = self._request("DELETE", path, pinned=pinned)
+            removed = self._parse(
+                RemovedConnectorAccount, response, status, route, PortalConnectorUnavailable, "Portal accounts unavailable.",
+            )
+            if removed.connection_id != connection_id or removed.connector != removal.connector:
+                raise PortalConnectorUnavailable("The Portal removal receipt did not match.", code="INVALID_RESPONSE")
+            result = removed.model_dump(by_alias=True)
+            receipt = fingerprint(effect_key, route, str(status), response_request_id(response) or "", encode(result))
+            finish_removal(removal.effect_id, receipt=receipt)
+        except Exception as exc:
+            # The persisted claim also blocks reissue if updating the outcome fails.
+            try:
+                finish_removal(removal.effect_id)
+            except ConnectorEffectError:
+                pass
+            raise PortalConnectorUnavailable(
+                f"The connector removal outcome is unknown. Effect ID {removal.effect_id}.",
+                code="connector_effect_outcome_unknown",
+            ) from exc
+        return {**result, "effect_id": removal.effect_id, "verification": "service_receipt", "replayed": False}
 
     def policy(self) -> ConnectorPolicyResponse:
         response, status, route = self._request("GET", "/api/v1/connectors/policy")
@@ -163,16 +276,22 @@ class PortalConnectorClient:
         *,
         headers: dict[str, str] | None = None,
         public: bool = False,
+        pinned: _PinnedAuthorization | None = None,
     ) -> tuple[Any, int, str]:
         """The answer, its status and route key. A failed status is logged and raised here; a 2xx is
         logged by ``_parse`` once its body is checked. ``public`` routes get no Authorization."""
-        url = f"{self.origin()}{path}"
+        origin = pinned.origin if pinned is not None else self.origin()
+        url = f"{origin}{path}"
         if public:
             headers = {"Accept": "application/json", **(headers or {}), **connector_headers()}
         else:
-            headers = self._authorized_headers(url, headers)
+            headers = self._authorized_headers(url, headers, pinned=pinned)
         try:
-            response = self._transport.request(method, url, headers=headers, json=body, timeout=DEFAULT_TIMEOUT_SECONDS)
+            # Explicit auth prevents requests from replacing the pinned Authorization with .netrc credentials.
+            options = {"allow_redirects": False, "auth": _keep_request_authorization} if pinned is not None else {}
+            response = self._transport.request(
+                method, url, headers=headers, json=body, timeout=DEFAULT_TIMEOUT_SECONDS, **options,
+            )
         except Exception as exc:
             log_connector_outcome(_route_key(path), None, code="TRANSPORT_ERROR")
             raise PortalConnectorUnavailable("portal connector metadata unavailable", code="TRANSPORT_ERROR", retryable=True) from exc
@@ -210,6 +329,10 @@ def _route_key(path: str) -> str:
 
 
 _PORTAL_ROUTE_WORDS = frozenset({"connectors", "tools", "catalog", "public", "accounts", "policy"})
+
+
+def _keep_request_authorization(request: Any) -> Any:
+    return request
 
 
 def _safe_json(response: Any) -> Any:

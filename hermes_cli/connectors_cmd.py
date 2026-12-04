@@ -213,8 +213,11 @@ def _disconnect(args) -> int:
         if answer not in ("y", "yes"):
             print("Nothing removed.")
             return 0
-    PortalConnectorClient().delete_account(row["connectionId"])
-    print(f"Removed {app} account {name}.")
+    removed = PortalConnectorClient().delete_account(row["connectionId"], expected_account=row)
+    if removed["verification"] == "account_absent":
+        print(f"The Portal no longer lists {app} account {name}.")
+    else:
+        print(f"Removed {app} account {name}.")
     return 0
 
 

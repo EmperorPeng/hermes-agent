@@ -167,11 +167,13 @@ def register_control_verbs(server, home: Path) -> None:
             observations = read_gateway_observations(root, state) if state and state.latched else []
         except StopStateUnavailable:
             observations = None
+        from approval.connector_effects import read_pending_connector_removals
         from approval.dispatch_journal import read_pending_tool_dispatches
 
         return {"state": "available", **identity, "stop": asdict(state) if state else None,
                 "codex_usage": read_codex_usage_hold(root),
                 "tool_dispatches": read_pending_tool_dispatches(root),
+                "connector_removals": read_pending_connector_removals(root),
                 "gateway_observations": observations,
                 "observations_digest": gateway_observation_digest(observations) if observations else None}
 

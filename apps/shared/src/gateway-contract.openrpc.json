@@ -15291,6 +15291,46 @@
             "const": "removed",
             "title": "Status",
             "type": "string"
+          },
+          "effect_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Effect Id"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service_receipt",
+                  "account_absent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Verification"
+          },
+          "replayed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Replayed"
           }
         },
         "required": [
@@ -51333,6 +51373,9 @@
           "CATALOG_UNAVAILABLE",
           "ACCOUNTS_UNAVAILABLE",
           "CONNECTION_NOT_FOUND",
+          "CONNECTOR_EFFECT_OUTCOME_UNKNOWN",
+          "CONNECTOR_EFFECT_CONFLICT",
+          "CONNECTOR_EFFECT_FLEET_BLOCKED",
           "POLICY_UNAVAILABLE",
           "POLICY_CONFLICT",
           "FORBIDDEN_SCOPE",

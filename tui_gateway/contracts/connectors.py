@@ -34,6 +34,9 @@ class ConnectorErrorReason(WireEnum):
     catalog_unavailable = "CATALOG_UNAVAILABLE"
     accounts_unavailable = "ACCOUNTS_UNAVAILABLE"
     connection_not_found = "CONNECTION_NOT_FOUND"
+    connector_effect_outcome_unknown = "CONNECTOR_EFFECT_OUTCOME_UNKNOWN"
+    connector_effect_conflict = "CONNECTOR_EFFECT_CONFLICT"
+    connector_effect_fleet_blocked = "CONNECTOR_EFFECT_FLEET_BLOCKED"
     policy_unavailable = "POLICY_UNAVAILABLE"
     policy_conflict = "POLICY_CONFLICT"
     forbidden_scope = "FORBIDDEN_SCOPE"
@@ -224,6 +227,9 @@ class ConnectorAccountsRemoveResult(Result):
     connection_id: str
     connector: str
     status: Literal["removed"]
+    effect_id: str | None = None
+    verification: Literal["service_receipt", "account_absent"] | None = None
+    replayed: bool | None = None
 
 
 method(
