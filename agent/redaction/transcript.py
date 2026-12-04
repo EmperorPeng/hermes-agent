@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from agent.redact import is_secret_field_name, redact_for_egress
+from agent.redaction.computer_use import computer_use_storage_row
 
 
 _MASK = "[redacted]"
@@ -18,6 +19,7 @@ _TRANSCRIPT_PAYLOAD_FIELDS = (
 
 def redact_transcript_fields(row: dict[str, Any]) -> dict[str, Any]:
     """Project message payloads for storage, carrying row identity and routing fields through."""
+    row = computer_use_storage_row(row)
     return {key: transcript_value(item) if key in _TRANSCRIPT_PAYLOAD_FIELDS else item for key, item in row.items()}
 
 

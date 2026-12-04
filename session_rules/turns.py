@@ -1177,6 +1177,10 @@ OWN_ROW = "_own_row"
 def retired_row_payload(message: dict[str, Any]) -> dict[str, Any]:
     """The fields the commit matches a retired id-less row by."""
     payload: dict[str, Any] = {"role": message.get("role"), "content": message.get("content")}
+    if message.get("role") == "tool" and "computer_use" in (message.get("tool_name"), message.get("name")):
+        from agent.redaction.computer_use import computer_use_storage_row
+        payload["tool_name"] = "computer_use"
+        payload["content"] = computer_use_storage_row(message)["content"]
     if message.get("tool_call_id"):
         payload["tool_call_id"] = message["tool_call_id"]
     calls = [call.get("id") for call in message.get("tool_calls") or () if isinstance(call, dict)]

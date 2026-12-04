@@ -22,6 +22,7 @@ from session_rules.turns import coalesce_tool_call_id, tool_call_id_variants, to
 from agent.cache_bounds import publish_lru
 from agent.agent_init_session import agent_interface
 from agent.prompt_builder import steer_user_row
+from agent.redaction.computer_use import computer_use_storage_row
 from agent.tool_dispatch_helpers import _trajectory_normalize_msg, make_tool_result_message
 from agent.route_verdicts import ROUTE_VERDICT_FIELDS, reset_route_verdicts, reset_route_verdicts_if_moved
 from agent.think_scrubber import THINK_TAG_NAMES
@@ -143,20 +144,23 @@ def _trajectory_tool_responses(msg: dict[str, Any], messages: list[dict[str, Any
     """Collect the ``<tool_response>`` blocks for the tool run starting at ``start``; returns ``(blocks, next_index)``."""
     tool_responses = []
     j = start
+    calls = msg["tool_calls"]
+    names_by_id = {key: call["function"]["name"] for call in calls for key in tool_call_id_variants(call)}
     while j < len(messages) and messages[j]["role"] == "tool":
         tool_msg = messages[j]
-        tool_content = tool_msg["content"]
+        result_ids = tool_result_id_variants(tool_msg.get("tool_call_id"))
+        tool_index = len(tool_responses)
+        paired_name = next((names_by_id[key] for key in result_ids if key in names_by_id), None)
+        tool_name = paired_name or tool_msg.get("tool_name") or tool_msg.get("name") or (
+            calls[tool_index]["function"]["name"] if tool_index < len(calls) else "unknown")
+        # Legacy tool rows may only carry the call id. Project before retaining any screen text.
+        stored = computer_use_storage_row(tool_msg, paired_name=tool_name)
+        tool_content = _trajectory_normalize_msg(stored)["content"]
         try:  # pretty-print tool content if it looks like JSON
             if tool_content.strip().startswith(("{", "[")):
                 tool_content = json.loads(tool_content)
         except (json.JSONDecodeError, AttributeError):
             pass
-        tool_index = len(tool_responses)
-        tool_name = (
-            msg["tool_calls"][tool_index]["function"]["name"]
-            if tool_index < len(msg["tool_calls"])
-            else "unknown"
-        )
         payload = json.dumps(
             {"tool_call_id": tool_msg.get("tool_call_id", ""), "name": tool_name, "content": tool_content},
             ensure_ascii=False,
@@ -170,7 +174,7 @@ def convert_to_trajectory_format(agent, messages: list[dict[str, Any]], user_que
     """Convert internal message history to trajectory format for saving."""
     # Trajectories are text-only: swap image-bearing tool messages for their text_summary so ~1MB
     # base64 blobs are not embedded.
-    messages = [_trajectory_normalize_msg(m) for m in messages]
+    messages = [m if m.get("role") == "tool" else _trajectory_normalize_msg(m) for m in messages]
     trajectory = [
         {"from": "system", "value": _TRAJECTORY_SYSTEM_PROMPT.format(tools=agent._format_tools_for_system_message())},
         {"from": "human", "value": user_query},

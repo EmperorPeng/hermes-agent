@@ -73,7 +73,7 @@ def transcript_append_kwargs(session_id: str, message: dict[str, Any], *, fallba
         "session_id": session_id,
         "role": message.get("role", "unknown"),
         "content": message.get("content"),
-        "tool_name": message.get("tool_name"),
+        "tool_name": message.get("tool_name") or (message.get("name") if message.get("role") == "tool" else None),
         "tool_calls": message.get("tool_calls"),
         "tool_call_id": message.get("tool_call_id"),
         **{k: message.get(k) if is_assistant else None for k in _ASSISTANT_ONLY_KEYS},

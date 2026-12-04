@@ -23,6 +23,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional
 from agent.redaction.transcript import transcript_value
+from agent.redaction.computer_use import computer_use_storage_row
 from hermes_dir_acl import make_user_dir
 from persistence.core.errors import PersistenceError
 
@@ -155,7 +156,7 @@ def spool_dropped_transcript_message(session_id: str, message: dict[str, Any]) -
         return _write_payload(_get_flush_dir(), {
             "session_key": session_id, "reason": TRANSCRIPT_CAP_DROP_REASON, "ts": int(time.time()),
             "seq": next(_TRANSCRIPT_SPOOL_SEQ),
-            "data": {"session_id": session_id, "message": transcript_value(message)},
+            "data": {"session_id": session_id, "message": transcript_value(computer_use_storage_row(message))},
         })
     except Exception as exc:
         logger.debug("Failed to spool cap-dropped transcript message for %s: %s", session_id, exc)
@@ -559,6 +560,8 @@ def flush_agent_history_to_file(session_id: Optional[str], history: list) -> Non
         for _m in history:
             try:
                 plain = isinstance(_m, (dict, list, str, int, float, bool, type(None)))
+                if isinstance(_m, dict):
+                    _m = computer_use_storage_row(_m)
                 snapshot.append(_m if plain else str(_m))
             except Exception:
                 continue

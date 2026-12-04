@@ -193,6 +193,9 @@ def _message_row_params(holder: StoreHolder, session_id: str, role: str, msg: di
     """Bind values for ``_INSERT_MESSAGE_SQL`` from one message dict (*tool_calls* already parsed;
     *keep_reasoning* False NULLs every reasoning column). ``platform_message_id`` falls back to
     ``message_id`` (yuanbao's message-dict convention)."""
+    from agent.redaction.computer_use import computer_use_storage_row
+
+    msg = computer_use_storage_row(msg)
     _str_or_none = lambda v: _scrub_surrogates(v) if isinstance(v, str) else None
     _reasoning = lambda key: msg.get(key) if keep_reasoning else None
     encoded_content = _encode_content(msg.get("content"))

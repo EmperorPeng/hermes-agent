@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from agent.redaction.transcript import redact_transcript_fields, transcript_value
+from agent.redaction.computer_use import computer_use_storage_row
 from persistence.conversation.messages import HeldCoverage, HeldMessage, NewMessage, Watermark, stamp_live
 from persistence.core.identity import MessageId, SessionId
 
@@ -64,6 +65,7 @@ def held_message(message: dict[str, Any]) -> HeldMessage:
     """
     from agent.context_compressor import _DB_PERSISTED_MARKER
 
+    message = computer_use_storage_row(message)
     role, tool_call_id = message.get("role"), message.get("tool_call_id")
     tool_calls = message.get("tool_calls")
     if isinstance(tool_calls, str):

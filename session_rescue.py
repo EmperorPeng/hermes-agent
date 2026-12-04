@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 from agent.redaction.transcript import transcript_value
+from agent.redaction.computer_use import computer_use_storage_row
 from hermes_dir_acl import make_user_dir
 
 
@@ -20,7 +21,7 @@ def divert_session_transcript_jsonl(session_id: str, messages, *, sessions_dir: 
         for msg in messages:
             if msg is not None:
                 record = msg if isinstance(msg, dict) else {"content": str(msg)}
-                line = json.dumps(transcript_value(record), ensure_ascii=False,
+                line = json.dumps(transcript_value(computer_use_storage_row(record)), ensure_ascii=False,
                                   default=lambda obj: transcript_value(str(obj)))
                 handle.write(line + "\n")
     return path
