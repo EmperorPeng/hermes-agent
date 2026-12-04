@@ -110,6 +110,33 @@ hermes kanban request-review PLAN_ID --summary "Write a two-page report for oper
   --metadata '{"document":{"source_attachment_ids":[1],"template_attachment_id":2}}'
 ```
 
+For an official company document, attach the approved DOCX or DOTX template and identify the
+elements your organization requires in the plan's `document.form_policy`. For example:
+
+```json
+{
+  "document": {
+    "source_attachment_ids": [1],
+    "template_attachment_id": 2,
+    "form_policy": {
+      "kind": "official",
+      "required_elements": [
+        {"part": "body", "type": "control", "value": "DocumentNumber"},
+        {"part": "body", "type": "text", "value": "Approval record"}
+      ]
+    }
+  }
+}
+```
+
+Use the Word content control's tag for an editable field. Use the complete paragraph text
+for a fixed label, including a paragraph inside a table cell. Text matching is case-sensitive,
+normalizes whitespace and spans formatting runs. The plan review checks the actual template.
+Production inherits the signed requirements and template version. The same elements must be
+present in the submitted DOCX both at handoff and at final sign-off. `document-status` shows
+the signed element list. Layout and field values still need review. Cards without a form
+policy continue to use their existing handoff requirements.
+
 For files in a local project folder (including a locally synchronized OneDrive or SharePoint
 folder), you can locate and capture a reference before submitting the plan:
 

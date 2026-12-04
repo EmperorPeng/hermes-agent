@@ -21,7 +21,7 @@ _WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _STRICT_WORD = "{http://purl.oclc.org/ooxml/wordprocessingml/main}"
 
 
-def _read_docx(data: bytes) -> None:
+def _read_docx(data: bytes, *, form_policy=None, template=False) -> None:
     """Check the Word main part and body. Visual layout is a separate review."""
     from hermes_cli.kanban_db import KANBAN_ATTACHMENT_MAX_BYTES
 
@@ -47,14 +47,19 @@ def _read_docx(data: bytes) -> None:
                 raise ValueError("DOCX has no unique internal Word document")
             main = targets[0]
             types = xml("[Content_Types].xml")
-            if not any(item.get("PartName") == "/" + main and item.get("ContentType") ==
-                       "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+            content_types = {"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"}
+            if template:
+                content_types.add("application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml")
+            if not any(item.get("PartName") == "/" + main and item.get("ContentType") in content_types
                        for item in types.findall("{http://schemas.openxmlformats.org/package/2006/content-types}Override")):
                 raise ValueError("Attachment is not a DOCX document")
             doc = xml(main)
-            if not any(doc.tag == ns + "document" and doc.find(ns + "body") is not None
-                       for ns in (_WORD, _STRICT_WORD)):
+            ns = next((ns for ns in (_WORD, _STRICT_WORD) if doc.tag == ns + "document"), None)
+            if ns is None or (body := doc.find(ns + "body")) is None:
                 raise ValueError("DOCX has no Word document body")
+            if form_policy:
+                from hermes_cli.kanban_document_form import check_form_elements
+                check_form_elements(body, ns, form_policy["required_elements"])
     except (BadZipFile, LookupError, ElementTree.ParseError, RuntimeError, OSError, zlib.error) as exc:
         raise ValueError("The saved Word document could not be reopened") from exc
 
@@ -87,7 +92,7 @@ def read_version_bytes(path: Path) -> bytes:
     return data
 
 
-def _attachment_version(conn, directory, attachment_id, *, output):
+def _attachment_version(conn, directory, attachment_id, *, output, form_policy=None):
     from hermes_cli import kanban_db as kb
 
     row = kb.get_attachment(conn, attachment_id)
@@ -99,8 +104,8 @@ def _attachment_version(conn, directory, attachment_id, *, output):
     if output and path.suffix.lower() != ".docx":
         raise ValueError("The output attachment must be a DOCX file")
     data = read_version_bytes(path)
-    if output:
-        _read_docx(data)
+    if output or form_policy:
+        _read_docx(data, form_policy=form_policy, template=not output)
     version = {"attachment_id": attachment_id, "filename": row.filename, "size": len(data),
                "sha256": hashlib.sha256(data).hexdigest()}
     if not output:
@@ -175,6 +180,12 @@ def start_document(conn, plan_id: str, *, assignee: str | None, author: str) -> 
                 "Inspect the page images and attach preview.pdf and render.json to this production card. "
                 "In metadata.document.render include pdf_attachment_id and receipt_attachment_id."
             )
+        if form_policy := inputs.get("form_policy"):
+            body += (
+                f" Use the company template (attachment {template_id}) as the base for this official DOCX. "
+                "Preserve the required Word form elements listed in the approved plan's document-status: "
+                + json.dumps(form_policy["required_elements"], ensure_ascii=False) + "."
+            )
         child = kb.create_task(conn, title=f"Produce DOCX: {plan['title']}", body=body,
                                assignee=assignee, created_by=author, parents=(plan_id,), creator_task_id=plan_id,
                                workspace_kind="scratch", skills=["microsoft-office"], completion_contract=CONTRACT)
@@ -224,7 +235,13 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
     binding = None
     reviewer = None
     render_engine = None
+    form_policy = None
     if contract == PLAN_CONTRACT:
+        if "form_policy" in spec:
+            from hermes_cli.kanban_document_form import official_form_policy
+            form_policy = official_form_policy(spec["form_policy"])
+            if template is None:
+                raise ValueError("An official Word document plan requires template_attachment_id")
         render_engine = spec.get("render_engine")
         if render_engine not in (None, "word", "libreoffice") or "render" in spec:
             raise ValueError("Choose word or libreoffice in the plan; submit render evidence on the production card")
@@ -238,7 +255,7 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
         elif "reviewer_profile" in spec:
             raise ValueError("Set importance to important-customer to designate an independent reviewer")
     if contract == CONTRACT:
-        if "importance" in spec or "reviewer_profile" in spec or "render_engine" in spec:
+        if any(key in spec for key in ("importance", "reviewer_profile", "render_engine", "form_policy")):
             raise ValueError("Select the document review policy in the production plan before signing")
         started = conn.execute("SELECT payload FROM task_events WHERE task_id=? AND kind='document_production_started'",
                                (task_id,)).fetchone()
@@ -252,6 +269,7 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
             approved = plan_metadata["document_versions"]
             reviewer = approved.get("independent_reviewer")
             render_engine = approved.get("render_engine")
+            form_policy = approved.get("form_policy")
             sources = [item["attachment_id"] for item in approved["sources"]]
             template = approved["template"]["attachment_id"] if approved["template"] else None
             input_directory = _task_directory(conn, binding["task_id"])
@@ -267,8 +285,10 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
     versions = {}
     for attachment_id in dict.fromkeys(ids):
         is_output = attachment_id == output
-        version, stored_size, _ = _attachment_version(conn, directory if is_output else input_directory,
-                                                      attachment_id, output=is_output)
+        version, stored_size, _ = _attachment_version(
+            conn, directory if is_output else input_directory, attachment_id, output=is_output,
+            form_policy=form_policy if is_output or attachment_id == template else None,
+        )
         if version["size"] != stored_size:
             raise ValueError(f"Size differs from the stored attachment record for {attachment_id}")
         if "origin" in version and version["sha256"] != version["origin"]["sha256"]:
@@ -278,6 +298,8 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
                 "template": versions.get(template)}
     if reviewer:
         manifest["independent_reviewer"] = reviewer
+    if form_policy:
+        manifest["form_policy"] = form_policy
     if render_engine:
         manifest["render_engine"] = render_engine
     if contract == CONTRACT and ("render" in spec or render_engine):
@@ -334,6 +356,7 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
     )
     from hermes_cli.kanban_document_quality import quality_status
     return {"task_id": task_id, "card_status": card["status"], "review_event_id": review["id"],
+            **({"form_policy": versions["form_policy"]} if "form_policy" in versions else {}),
             "review_run_id": review["run_id"], "approval_event_id": approval[0] if approval else None,
             "plan": plan, "render": render, "files_match": all(entry["status"] == "match" for entry in files), "files": files,
             "saved_copies": [json.loads(row[0]) for row in saved],
