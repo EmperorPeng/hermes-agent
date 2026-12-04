@@ -2,13 +2,13 @@
 
 ``AdmissionRepository`` offers the admission operations and the admission reads the gateway makes. Records keep the ``session_admissions`` row keys and these string vocabularies: statuses ``queued``, ``started``, ``unknown``, ``terminal``; outcomes ``completed``, ``interrupted``, ``rejected``, ``failed``, ``cancelled``, ``steering``, ``steered``. Refusals are ``AuthorityRefusal`` with a reason code (``FenceStale``, ``UnknownExecution``, ``ProofRejected`` for the fixed ones).
 
-Owner-memory checks arrive as data: ``gate`` is the ``GateRefusal`` the caller decided, ``None``, or a zero-argument callable over owner memory that answers one of those at a fixed point inside the write, on every attempt, so a drain that begins while the write waits still refuses it; the verb raises the refusal at that point (``admit`` after the queue cap, ``claim`` right after the epoch fence), and exact replays bypass it. The SQL-bearing hooks callers pass into ``admit`` are typed parameters (``replaces``, ``supersedes``, ``api_target``, ``rewrite``, ``hosted``) run inside the same write after the gate, before the row is inserted.
+Owner checks arrive as data: ``gate`` is a refusal, a permit carrying the current fleet version, ``None``, or a zero-argument callable that answers one of these at the point of the write on every attempt. Exact replays bypass the gate and keep their original version. The SQL-bearing hooks callers pass into ``admit`` are typed parameters (``replaces``, ``supersedes``, ``api_target``, ``rewrite``, ``hosted``) run inside the same write after the gate, before the row is inserted.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 from typing import TYPE_CHECKING, Any, Literal, NewType, Protocol, runtime_checkable
 
@@ -25,6 +25,7 @@ __all__ = [
     "AdmissionId",
     "AdmissionIntent",
     "AdmissionOutcome",
+    "AdmissionPermit",
     "AdmissionRecord",
     "AdmissionRepository",
     "AdmissionResult",
@@ -103,6 +104,7 @@ class AdmissionRecord:
     outcome: str | None
     owner_epoch: int | None
     generation: int | None
+    fleet_execution_version: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         # The stored intent and status are CHECK-constrained sets: built from a row they become their enums (equal to the
@@ -140,17 +142,25 @@ class GateRefusal:
         return AuthorityRefusal(self.reason, field=self.field, detail=self.detail)
 
 
-#: A verb's ``gate``: the refusal the caller decided, ``None`` (open), or a zero-argument callable answering either at the
-#: gate's point inside the write, on every attempt, so a drain that began while the write waited still refuses it. The
-#: callable reads owner memory only: it never touches the store or its connection.
-AdmissionGate = GateRefusal | Callable[[], GateRefusal | None] | None
+@dataclass(frozen=True, slots=True)
+class AdmissionPermit:
+    """The trusted admission gate's current fleet execution version."""
+
+    fleet_execution_version: str
 
 
-def raise_gate(gate: AdmissionGate) -> None:
-    """Raise ``gate``'s refusal when it is one, or when the callable answers one now; return when open."""
+AdmissionGateDecision = GateRefusal | AdmissionPermit | None
+# A callable gate is evaluated at the point of the write on every attempt.
+# It must not access this store or attempt to acquire its connection.
+AdmissionGate = AdmissionGateDecision | Callable[[], AdmissionGateDecision]
+
+
+def raise_gate(gate: AdmissionGate) -> str | None:
+    """Raise a refusal or return the execution version authorized by the gate."""
     decided = gate() if callable(gate) else gate
-    if decided is not None:
+    if isinstance(decided, GateRefusal):
         raise decided.refusal()
+    return decided.fleet_execution_version if decided is not None else None
 
 
 @dataclass(frozen=True, slots=True)

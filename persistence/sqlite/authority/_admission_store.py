@@ -65,7 +65,7 @@ def admit_session_input(holder, *, epoch: int, principal_id: str, session_id: st
                         gate=None, replaces=None, supersedes=None, api_target=None, rewrite=None,
                         hosted=None, fold=None) -> tuple[dict, bool]:
     """Admit input; ``(row, created)``. ``gate`` (the owner's ``GateRefusal``, or a callable answered here on every
-    attempt) refuses a NEW write after the queue cap, then the typed extras run in the same write before the insert. Exact
+    attempt) refuses a NEW write before the cap for that fleet version and the typed extras. Exact
     existing and terminal replays bypass both; ``replaces`` runs its replay check on the exact live replay."""
     for value in (principal_id, session_id, request_id):
         _text(value)
@@ -89,21 +89,22 @@ def admit_session_input(holder, *, epoch: int, principal_id: str, session_id: st
                 check_replaced_input(conn, replaces.admission_id,
                                      replacement_binding(principal_id, session_id, request_id))
             return _row(old), False
+        fleet_version = raise_gate(gate)
         queued = conn.execute('''SELECT COUNT(*) FROM session_admissions WHERE target_session_id=?
-            AND status='queued' ''', (session_id,)).fetchone()[0]
+            AND status='queued' AND fleet_execution_version IS ?''', (session_id, fleet_version)).fetchone()[0]
         # Main's cap holds in both states: a FIFO paused behind an unknown turn runs every accepted
         # input after Discard, so it must not grow without bound while nobody resolves it.
         if queued >= ADMISSION_QUEUE_MAX:
             raise AuthorityRefusal('queue_full')
-        raise_gate(gate)
         authorize_admission(holder, conn, epoch=epoch, principal_id=principal_id, session_id=session_id,
                             request_id=request_id, replaces=replaces, supersedes=supersedes,
                             api_target=api_target, rewrite=rewrite, hosted=hosted, fold=fold)
         admission_id = uuid.uuid4().hex
         conn.execute('''INSERT INTO session_admissions(admission_id,request_id,principal_id,
-            target_session_id,lineage_json,payload_json,payload_digest,intent,status,owner_epoch)
-            VALUES(?,?,?,?,?,?,?,?,'queued',?)''',
-            (admission_id, request_id, principal_id, session_id, json.dumps([session_id]), stored_payload, digest, intent, epoch))
+            target_session_id,lineage_json,payload_json,payload_digest,intent,status,owner_epoch,fleet_execution_version)
+            VALUES(?,?,?,?,?,?,?,?,'queued',?,?)''',
+            (admission_id, request_id, principal_id, session_id, json.dumps([session_id]), stored_payload,
+             digest, intent, epoch, fleet_version))
         return _row(_admission(conn, admission_id)), True
     return holder._execute_write(write)
 
@@ -160,7 +161,7 @@ def claim_session_input(holder, *, epoch: int, session_id: str, gate=None, head=
     while queued."""
     def write(conn):
         _epoch(conn, epoch)
-        raise_gate(gate)
+        fleet_version = raise_gate(gate)
         session = _session(conn, session_id)
         blocked = conn.execute("SELECT status FROM session_admissions WHERE target_session_id=? AND status IN ('started','unknown')", (session_id,)).fetchall()
         if any(row[0] == 'unknown' for row in blocked):
@@ -176,6 +177,8 @@ def claim_session_input(holder, *, epoch: int, session_id: str, gate=None, head=
             return False
         if row is None:
             return None
+        if row['fleet_execution_version'] != fleet_version:
+            raise AuthorityRefusal('stale_fleet_input')
         generation = session['runtime_generation'] + 1
         conn.execute('UPDATE sessions SET runtime_generation=? WHERE id=?', (generation, session_id))
         changed = conn.execute("UPDATE session_admissions SET status='started',owner_epoch=?,generation=? WHERE admission_id=? AND status='queued'", (epoch, generation, row['admission_id']))
@@ -287,7 +290,8 @@ def steer_session_input(holder, *, epoch: int, admission_id: str, generation: in
             raise AuthorityRefusal('admission_started')
         if type(generation) is not int or conn.execute(
                 "SELECT 1 FROM session_admissions WHERE target_session_id=? AND status='started' "
-                "AND owner_epoch=? AND generation=?", (row['target_session_id'], epoch, generation)).fetchone() is None:
+                "AND owner_epoch=? AND generation=? AND fleet_execution_version IS ?",
+                (row['target_session_id'], epoch, generation, row['fleet_execution_version'])).fetchone() is None:
             raise AuthorityRefusal('session_idle')
         conn.execute("UPDATE session_admissions SET status='terminal',outcome=?,owner_epoch=?,generation=? "
                      "WHERE admission_id=?", (STEERING, epoch, generation, admission_id))

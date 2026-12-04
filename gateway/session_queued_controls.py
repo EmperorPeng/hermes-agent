@@ -139,7 +139,7 @@ async def steer_queued(connection, ref, params):
     authority.authorize(connection.actor, ref, 'session:control')
     receipt, row = await _queued(connection, ref, admission_id)
     if steer_replayed(row):
-        if row['outcome'] == STEERING:
+        if row['outcome'] == STEERING and authority.fleet_input_is_current(row):
             # A transfer committed under an uncertain failure is still fenced to its claim: deliver it.
             with authority.sessions[ref.session_id].event_stream.lock:
                 agent = _receiving_agent(authority, ref.session_id, row['generation'])
@@ -148,6 +148,8 @@ async def steer_queued(connection, ref, params):
         return asdict(receipt)  # an exact retry replays the committed transfer
     if receipt.status != 'queued':
         raise AuthorityRefusal('admission_started')
+    if not authority.fleet_input_is_current(row):
+        raise AuthorityRefusal('stale_fleet_input', field='admission_id')
     if 'steer' not in queued_controls(authority, row):
         raise AuthorityRefusal('unsupported_control')
     handle = authority._handle(ref)
@@ -177,7 +179,8 @@ async def steer_queued(connection, ref, params):
         raise
     if fresh:
         with live.event_stream.lock:
-            delivered = _deliver(authority, session_id, generation, agent, admission_id, text)
+            delivered = authority.fleet_input_is_current(row) and _deliver(
+                authority, session_id, generation, agent, admission_id, text)
         if not delivered:
             # The claim ended first: the text reached nobody, so the admission is queued again.
             await tracked_write(authority, partial(admissions.revert_steer, epoch=authority.epoch,

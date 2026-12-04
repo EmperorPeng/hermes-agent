@@ -742,7 +742,7 @@ async def admit_automation(authority, adapter, event, identity, replaces=None, f
                 authority._settle_cancelled(ref, replaces)
             return admitted(row)
     store, payload = authority_persistence(authority), deepcopy(payload)
-    from persistence.authority.admissions import QueuedFold
+    from persistence.authority.admissions import GateRefusal, QueuedFold
 
     def admit():
         # A replaced tick is cancelled in this admission's own transaction; one claimed or settled first
@@ -750,7 +750,7 @@ async def admit_automation(authority, adapter, event, identity, replaces=None, f
         # queued tail but for the finishing process's ticks. An existing-only replay's gate refuses the
         # new write the store would otherwise make; the gate is bypassed only by an exact existing row.
         gate = authority.gate_refusal()
-        if gate is None and replay is not None and replay.existing_only:
+        if not isinstance(gate, GateRefusal) and replay is not None and replay.existing_only:
             gate = _EXISTING_ONLY
         row, created = store.admissions.admit(
             epoch=authority.epoch, principal_id='automation:' + entry.session_key, session_id=ref.session_id,
@@ -815,6 +815,8 @@ async def move_route_wakes(runner, session_key, old_session_id):
             await authority.cancel_queued(actor, old, row.admission_id)
         except AuthorityRefusal:
             continue  # claimed meanwhile: it runs where it is
+        if not authority.fleet_input_is_current(admission_row(row)):
+            continue  # finishing a stale input must not re-admit it in the new route
         payload = deepcopy(row.payload)
         payload['native_text_v1']['automation']['owner'] = new.session_id
         # The old conversation left the route at its rotation (gateway/session_detached.py).
@@ -822,7 +824,8 @@ async def move_route_wakes(runner, session_key, old_session_id):
                                                                   session_key))
         await tracked_write(authority, lambda row=row, payload=payload: admission_row(store.admissions.admit(
             epoch=authority.epoch, principal_id=row.principal_id, session_id=new.session_id,
-            request_id=row.request_id, payload=payload, gate=authority.gate_refusal())[0]),
+            request_id=row.request_id, payload=payload,
+            gate=authority.gate_refusal(expected_fleet_version=row.fleet_execution_version))[0]),
             then=partial(authority._admitted, new, None), ordered=True, after=partial(authority._schedule_admitted, new))
 
 

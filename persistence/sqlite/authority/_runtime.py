@@ -168,6 +168,7 @@ def _row(row):
     result.pop('payload_digest')
     result.pop('lineage_json')
     result.pop('retired_at', None)  # tombstone retention stamp, not admission state
+    result.setdefault('fleet_execution_version', None)  # older terminal tombstones
     return result
 
 

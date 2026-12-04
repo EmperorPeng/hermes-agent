@@ -25,7 +25,7 @@ from gateway.session_pending_controls import PendingControls
 from gateway.session_persistence import authority_persistence
 from gateway.session_producer_lifecycle import drop_producer_turn, mark_producer_admission
 from hermes_cli.observability.shared_metrics_busy import busy_row_settled
-from persistence.authority.admissions import GateRefusal
+from persistence.authority.admissions import AdmissionPermit, GateRefusal
 from persistence.authority.vocabulary import STEERING
 from persistence.core.errors import STORE_FAILURES, AuthorityRefusal, CorruptStoreError, StoreReplaced
 
@@ -33,6 +33,7 @@ from persistence.core.errors import STORE_FAILURES, AuthorityRefusal, CorruptSto
 _CLAIM_RETRY_MIN_S, _CLAIM_RETRY_MAX_S = 0.25, 5.0
 # Longest a settled turn's adapter may hold its adopted crash marker before the follower is claimed.
 _MARKER_RELEASE_WAIT_S = 60.0
+_ANY_FLEET_VERSION = object()
 # True in the admitting task once ``admit_native``'s shielded ledger write began: a caller cancelled
 # after that may still see the row commit, so it must not release the media the write commits.
 native_write_started = ContextVar('native_write_started', default=False)
@@ -50,6 +51,8 @@ def admission_row(record):
         return None
     row = asdict(record)
     row.pop('queued_owner_epoch', None)
+    if row.get('fleet_execution_version') is None:
+        row.pop('fleet_execution_version', None)
     return row
 
 
@@ -266,26 +269,52 @@ class SessionAuthority:
             if not (queue_only and restart_wait_open(self.runner)):
                 raise AuthorityRefusal('runtime_draining')
 
-    def gate_refusal(self, check=None, *, queue_only=False):
+    def gate_refusal(self, check=None, *, queue_only=False, expected_fleet_version=_ANY_FLEET_VERSION):
         """The admission gate as the ``gate`` an admission or claim verb takes, decided when this is called
-        (callers call it in the write's own thread right before the verb): the refusal
-        ``_require_execution_open`` (then *check*, a route fence) raises now, else None. A drain that
-        begins after this returns does not refuse the write."""
+        (callers call it in the write's own thread right before the verb). The returned check
+        revalidates that fleet version inside the write after any wait for the SQLite writer."""
         try:
-            self._require_execution_open(queue_only=queue_only)
+            fleet_version = self._require_execution_open(queue_only=queue_only)
+            if expected_fleet_version is not _ANY_FLEET_VERSION and expected_fleet_version != fleet_version:
+                raise AuthorityRefusal('stale_fleet_input')
             if check is not None:
                 check()
         except AuthorityRefusal as exc:
             return GateRefusal(exc.reason, field=exc.field, detail=exc.detail)
-        return None
+
+        def confirm_fleet_version():
+            try:
+                if self._current_fleet_version() != fleet_version:
+                    return GateRefusal('stale_fleet_input')
+            except AuthorityRefusal as exc:
+                return GateRefusal(exc.reason, field=exc.field, detail=exc.detail)
+            return AdmissionPermit(fleet_version) if fleet_version is not None else None
+
+        return confirm_fleet_version
 
     def _require_execution_open(self, *, queue_only=False):
         """Gate new application work while preserving access to Stop and status."""
         self._require_admission_open(queue_only=queue_only)
-        from agent.estop import fleet_stop_holds
+        return self._current_fleet_version()
 
-        if fleet_stop_holds():
+    @staticmethod
+    def _current_fleet_version() -> str | None:
+        from agent.estop import read_fleet_stop
+
+        try:
+            state = read_fleet_stop()
+        except Exception as exc:
+            raise AuthorityRefusal('adele_fleet_stop') from exc
+        if state is not None and state.latched:
             raise AuthorityRefusal('adele_fleet_stop')
+        return state.execution_version if state is not None else None
+
+    def fleet_input_is_current(self, row) -> bool:
+        """Check that a specific admission still has authority to send its input."""
+        try:
+            return row.get('fleet_execution_version') == self._current_fleet_version()
+        except AuthorityRefusal:
+            return False
 
     def logical_owner(self, session_id):
         """The FIFO/admission identity of a route: the root of its compression lineage.
@@ -618,13 +647,14 @@ class SessionAuthority:
     async def _admit_native(self, event, fence=None):
         import json
         from gateway.session_envelope import prepare_native, restore_native_source
-        self._require_admission_open()
+        fleet_version = self._require_execution_open()
         payload = await prepare_native(self.runner, event)
         if fingerprint := getattr(event, '_ingress_sha256', None):
             payload['native_text_v1']['ingress_sha256'] = fingerprint  # the delivery before a rewrite
         from gateway.session_moa_turn import stamp_moa_turn
         stamp_moa_turn(event, payload['native_text_v1'])
-        self._require_admission_open()
+        if self._require_execution_open() != fleet_version:
+            raise AuthorityRefusal('stale_fleet_input')
         source = restore_native_source(payload)  # no re-hash of the just-captured media on the loop
         from gateway.session_runtime_workers import tracked_write
         ref = self._publish_route(source, *await tracked_write(self, partial(self._reserve_route, source)))
@@ -650,11 +680,11 @@ class SessionAuthority:
         return await tracked_write(self, partial(
             self._admit_native_write, principal_id='messaging:' + identity, session_id=ref.session_id,
             request_id=request_id, payload=payload, fence=fence, rewrite=rewrite,
-            raw=getattr(event, 'raw_message', None)),
+            raw=getattr(event, 'raw_message', None), fleet_version=fleet_version),
             then=admitted, ordered=True, after=lambda _receipt: self._schedule_admitted(committed[0]))
 
     def _admit_native_write(self, *, principal_id, session_id, request_id, payload, fence=None, rewrite=None,
-                            raw=None):
+                            raw=None, fleet_version=_ANY_FLEET_VERSION):
         # Off the loop and in admission order: the redelivery reconcile reads the ledger it decides
         # against, so a concurrent first delivery of the same message cannot slip between them.
         from gateway.session_ingress_media import drop_capture_lease, reconcile_native_retry, release_unheld_media
@@ -666,7 +696,8 @@ class SessionAuthority:
                                              request_id=request_id, payload=payload, raw=raw)
             # A /retry re-send's rewrite runs inside the admission's own write; an exact replay runs no rewrite.
             row, created = store.admissions.admit(epoch=self.epoch, principal_id=principal_id, session_id=session_id,
-                                                  request_id=request_id, payload=payload, gate=self.gate_refusal(fence),
+                                                  request_id=request_id, payload=payload,
+                                                  gate=self.gate_refusal(fence, expected_fleet_version=fleet_version),
                                                   rewrite=rewrite.rewrite if rewrite is not None else None)
             if rewrite is not None:
                 rewrite.applied = created
@@ -767,7 +798,7 @@ class SessionAuthority:
 
     async def _submit(self, actor, request, *, queue_only=False, _kanban_card=None, replaces=None, supersedes=None,
                       api_target=None, hosted=None):
-        self._require_execution_open(queue_only=queue_only)
+        fleet_version = self._require_execution_open(queue_only=queue_only)
         if (request.intent != 'queue' or not {'text'} <= set(request.payload) <= {
                 'text', 'attachments', 'finite', 'unattended', 'surface', 'voice_context', 'interrupted',
                 'voice_turn', 'display_kind', 'title_preview', 'turn_author', 'api_text', 'model_override', 'clarify_batch',
@@ -806,7 +837,8 @@ class SessionAuthority:
                 row, _created = store.admissions.admit(
                     epoch=self.epoch, principal_id=actor.subject, session_id=request.ref.session_id,
                     request_id=request.request_id, payload=payload, intent=request.intent,
-                    gate=self.gate_refusal(queue_only=queue_only), replaces=replaces, supersedes=supersedes,
+                    gate=self.gate_refusal(queue_only=queue_only, expected_fleet_version=fleet_version),
+                    replaces=replaces, supersedes=supersedes,
                     api_target=api_target, hosted=hosted)
                 return admission_row(row)
             except Exception:
@@ -1160,7 +1192,7 @@ class SessionAuthority:
     async def _claim_next(self, ref, live):
         # False asks the pump to re-read after a queued head changed during preflight.
         async with live.claim_gate, live.mutation_lock:
-            self._require_execution_open()
+            fleet_version = self._require_execution_open()
             store = authority_persistence(self)
             # Read in a worker (once per turn, on every drain): the claim below only takes the head this
             # read validated (``head=``), so input or a cancel committed meanwhile is re-read, not lost.
@@ -1168,6 +1200,8 @@ class SessionAuthority:
             if any(row['status'] == 'unknown' for row in pending):
                 raise AuthorityRefusal('unknown_execution')
             first = next((row for row in pending if row['status'] == 'queued'), None)
+            if first is not None and first.get('fleet_execution_version') != fleet_version:
+                return 'stale_fleet_input', first
             from gateway.config import Platform
             if live.source.platform == Platform.LOCAL:
                 # A reasoning command or a model pick made while the previous turn ran lands here, at the
@@ -1248,7 +1282,8 @@ class SessionAuthority:
                 # A claim that commits after a drain or retirement began goes back to the queue unstarted.
                 if claimed:
                     try:
-                        self._require_execution_open()
+                        if self._require_execution_open() != claimed.fleet_execution_version:
+                            raise AuthorityRefusal('stale_fleet_input')
                     except AuthorityRefusal:
                         returned = partial(store.admissions.return_claim, epoch=self.epoch,
                                            admission_id=claimed.admission_id, generation=claimed.generation,
@@ -1331,6 +1366,10 @@ class SessionAuthority:
                 try:
                     row, first = await self._claim_next(ref, live)
                 except AuthorityRefusal as exc:
+                    if exc.reason == 'stale_fleet_input':
+                        # The fleet changed after preflight or after the claim
+                        # returned. Re-read the exact head before cancelling it.
+                        continue
                     if exc.reason == 'unknown_execution':
                         # An automation turn nobody is waiting on settles interrupted (GW-10); only a
                         # person's lost turn keeps the FIFO paused for them to resolve.
@@ -1373,6 +1412,9 @@ class SessionAuthority:
                 await asyncio.sleep(backoff)
                 continue
             backoff = 0.0
+            if row == 'stale_fleet_input':
+                refusing = first['admission_id'], row
+                continue
             if row != 'classic_busy':
                 return row, first
             if self._drain_stopping(ref, live):
@@ -1395,8 +1437,11 @@ class SessionAuthority:
                     # drain cancelled here must still clear the executing stamp.
                     from agent.background_review import cancel_background_review_for_live_turn
                     await asyncio.to_thread(cancel_background_review_for_live_turn, live.review)
-                await settled(ref)  # plugins see a session's open before its first turn
-                return await execute_finite_admission(self, ref, row), 'completed'
+                if self.fleet_input_is_current(row):
+                    await settled(ref)  # plugins see a session's open before its first turn
+                    if self.fleet_input_is_current(row):
+                        return await execute_finite_admission(self, ref, row), 'completed'
+                return 'Adele blocked the turn before execution because its fleet authority changed.', 'interrupted'
             finally:
                 with live.event_stream.lock:
                     self.executing.pop(ref.session_id, None)
