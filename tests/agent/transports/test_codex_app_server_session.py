@@ -55,7 +55,8 @@ class FakeClient:
             return {"account": {"type": "chatgpt", "planType": "pro"}, "requiresOpenaiAuth": True}
         if method == "account/rateLimits/read":
             return {"ordinaryUsageAllowed": True, "rateLimits": {
-                "primary": {"usedPercent": 10}, "credits": {"hasCredits": False, "unlimited": False}}}
+                "primary": {"usedPercent": 10, "resetsAt": int(time.time()) + 3600},
+                "credits": {"hasCredits": False, "unlimited": False}}}
         if self._request_handler is not None:
             result = self._request_handler(method, params or {})
             if method in {"thread/start", "thread/resume"} and isinstance(result, dict):

@@ -197,47 +197,49 @@ def require_auxiliary_client(client: Any, *, codex_client: bool) -> None:
 
 
 def included_codex_usage_available(response: Any) -> bool:
-    """Conservatively admit a Codex turn from a fresh usage response.
+    return included_codex_usage_deadline(response) is not None
 
-    This is a preflight, not a reservation: limits can change during a turn.
-    Absence of credits here does not prove that all postpaid billing is disabled.
-    """
+
+def included_codex_usage_deadline(response: Any) -> int | None:
+    """Earliest reported reset across included App Server quota windows, or no admission."""
     if not isinstance(response, dict) or response.get("ordinaryUsageAllowed") is not True:
-        return False
+        return None
     primary = response.get("rateLimits")
     if not isinstance(primary, dict):
-        return False
+        return None
     credits = primary.get("credits")
     if not isinstance(credits, dict) or credits.get("hasCredits") is not False or credits.get("unlimited") is not False:
-        return False
+        return None
     by_id = response.get("rateLimitsByLimitId")
     if by_id is not None and (not isinstance(by_id, dict) or not by_id):
-        return False
+        return None
     snapshots = [primary, *(by_id.values() if by_id else ())]
     checked_at = time.time()
+    resets = []
     for snapshot in snapshots:
         if not isinstance(snapshot, dict) or snapshot.get("rateLimitReachedType") is not None:
-            return False
+            return None
         spend_control = snapshot.get("spendControlReached")
         if spend_control is not None and spend_control is not False:
-            return False
+            return None
         windows = [snapshot.get(key) for key in ("primary", "secondary") if snapshot.get(key) is not None]
         if not windows:
-            return False
+            return None
         for window in windows:
             if not isinstance(window, dict):
-                return False
+                return None
             used = window.get("usedPercent")
             if type(used) is not int or not 0 <= used < 100:
-                return False
+                return None
             resets_at = window.get("resetsAt")
-            if resets_at is not None and (type(resets_at) is not int or resets_at <= checked_at):
-                return False
+            if type(resets_at) is not int or resets_at <= checked_at:
+                return None
+            resets.append(resets_at)
         extra_credits = snapshot.get("credits")
         if extra_credits is not None and (
             not isinstance(extra_credits, dict)
             or extra_credits.get("hasCredits") is not False
             or extra_credits.get("unlimited") is not False
         ):
-            return False
-    return True
+            return None
+    return min(resets)
