@@ -645,6 +645,13 @@ export class CanonicalDesktopProtocol {
   }
 
   result(method: string, params: Record<string, unknown>, value: any): any {
+    if (method === 'approval.respond' || method === 'clarify.respond') {
+      if (value?.prompt_id !== params.prompt_id || !['resolved', 'already_resolved'].includes(value?.status)) {
+        throw new Error('Gateway did not confirm the response for this prompt')
+      }
+      return value
+    }
+
     if (!value || typeof value !== 'object') { return value }
 
     const mutation = MUTATION_METHODS.has(method) || (POLICY_EDIT_METHODS.has(method) && typeof params.operation === 'string')
