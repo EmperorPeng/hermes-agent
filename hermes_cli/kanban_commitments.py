@@ -260,7 +260,7 @@ def correct_source(conn, task_id, change, tenant=None, *, allow_nested=False):
 
 
 def briefing(conn, *, tenant=None, horizon_hours=24, now=None, history_days=None, include_projects=False,
-             explain_task=None, suggestion_key=None):
+             explain_task=None, suggestion_key=None, include_suggestions=True):
     from hermes_cli.kanban_work_documents import suggestion
     horizon = _integer(horizon_hours, "horizon_hours", 1, 24 * 366) * 3600
     if history_days is not None:
@@ -311,7 +311,7 @@ def briefing(conn, *, tenant=None, horizon_hours=24, now=None, history_days=None
         if explain_task is not None:
             from hermes_cli.kanban_attention import explain
             return explain(conn, item, tenant, horizon_hours, now, suggestion_key)
-        if document := suggestion(conn, item, tenant):
+        if include_suggestions and (document := suggestion(conn, item, tenant)):
             item["document_suggestion"] = document
         deadline_risk = 0 if "overdue" in flags else 1 if "insufficient_time" in flags else 2 if "due_soon" in flags else 3
         order = (deadline_risk, -row["importance"], -row["urgency"], due if due is not None else float("inf"), row["id"])
@@ -320,11 +320,12 @@ def briefing(conn, *, tenant=None, horizon_hours=24, now=None, history_days=None
         return {"state": "not_available", "task_id": explain_task}
     result = {"as_of": datetime.fromtimestamp(now, timezone.utc).isoformat(), "horizon_hours": horizon_hours,
               "tenant": tenant, "items": [item for _, item in sorted(work, key=lambda pair: pair[0])]}
-    from hermes_cli.kanban_work_research import for_work
-    research = for_work(conn, tenant, result["items"])
-    for item in result["items"]:
-        if item["id"] in research:
-            item["official_research"] = research[item["id"]]
+    if include_suggestions:
+        from hermes_cli.kanban_work_research import for_work
+        research = for_work(conn, tenant, result["items"])
+        for item in result["items"]:
+            if item["id"] in research:
+                item["official_research"] = research[item["id"]]
     if include_projects and work:
         from hermes_cli.kanban_project_history import linked_records
         projects = linked_records(conn, owner, tenant)

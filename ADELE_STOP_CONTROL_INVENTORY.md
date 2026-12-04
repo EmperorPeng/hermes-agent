@@ -230,6 +230,17 @@ WSL과 Windows는 접수 영수증의 작업별 필드를 대조한다. 중지�
 
 관측에 근거한 두 상태의 `valid_until`은 가장 먼저 만료되는 보고의 시각이다. 앱은 이 시각이 지나면 새 상태를 조회한다. 구버전 Gateway가 `gateway_work`를 생략하거나 조회가 끊기면 잔여 작업 확인 여부를 ‘확인 불가’로 표시한다. 외부 서비스에 이미 적용된 변경은 해당 서비스의 기록으로 대조한다.
 
+### 모바일 개인 업무 브리핑
+
+로그인한 모바일 Webapp에서 해당 대화의 **+ → 개인 업무 브리핑**을 열고 **일반 업무** 또는 **긴급·승인 대기**를 선택한다. 근거가 연결된 카드의 ID, 기한, 긴급 및 승인 대기 표시를 조회 시점 기준 최대 24건과 전체 건수로 확인할 수 있다. 사용자의 화면 조회는 알림 발송이나 승인 결정을 기록하지 않는다.
+
+운영자는 `/etc/adele/fleet-operators.json`의 대상 플릿에 다음과 같이 허용 대화를 하나 지정한다. 로그인 공급자가 발급한 `provider`, `issuer`, `user_id`, `org_id`와 실제 프로필 홈, 보드, 이름 있는 테넌트, 대화 ID를 사용한다. 공급자가 사용하지 않는 발급자나 조직 값은 빈 문자열이다. 설정이 없으면 조회할 수 없다.
+
+```json
+{"mobile_work_brief":{"gateway_home":"/home/operator/.hermes","profile":"default","board":"default",
+  "tenant":"example","session_id":"<chat-id>","reader":{"provider":"basic","issuer":"","user_id":"<user-id>","org_id":""}}}
+```
+
 ### 도구 실행 결과 대조
 
 운영자는 `status`의 `tool_dispatches.pending`에서 `receipt_id`를 선택한다. `state`가 `outcome_unknown`이고 `returned_at`이 기록된 호출을 대조할 수 있다. 외부 작업이 최종 상태에 도달했는지 서비스 기록에서 확인한다. 지연 실행 가능성이 남아 있으면 보류를 유지한다.
