@@ -1375,7 +1375,13 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
         if screen_context:
             exclude_screen_checkpoints(stream_kwargs)
         stream_kwargs["stream"] = True
-        return active_client.responses.create(**bypass_sdk_request_transform(stream_kwargs))
+        kwargs = bypass_sdk_request_transform(stream_kwargs)
+        from agent.adele_model_policy import CODEX_MODEL_BASE_URL
+        if str(getattr(active_client, "base_url", "")).rstrip("/") == CODEX_MODEL_BASE_URL:
+            from agent.adele_codex_sdk_usage import open_reserved_stream
+
+            return open_reserved_stream(active_client, kwargs, getattr(agent, "session_id", None))
+        return active_client.responses.create(**kwargs)
 
     def _log_failure(exc: BaseException) -> None:
         request_body_bytes, exception_chain = _codex_request_failure_details(exc)
