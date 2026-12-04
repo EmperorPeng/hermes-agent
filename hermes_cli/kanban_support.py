@@ -60,7 +60,7 @@ def _payload(data):
     return payload
 
 
-def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_review=None):
+def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_review=None, service_issue=None):
     if learn_review is None:
         payload = _payload(data)
     else:
@@ -72,6 +72,11 @@ def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_revie
         if payload.get("source_type") != "microsoft" or payload["reference"] != learn_article["canonical_url"]:
             raise ValueError("The pinned Learn article must match the Microsoft evidence reference")
         payload["learn_article"] = kb.redact_review_value(learn_article)
+    if service_issue is not None:
+        reference = f"urn:microsoft:service-health:{service_issue['organization_id']}:{service_issue['id']}"
+        if payload.get("source_type") != "customer-environment" or payload["reference"] != reference:
+            raise ValueError("The support evidence must identify the observed organization and service issue")
+        payload["service_health_issue"] = kb.redact_review_value(service_issue)
     key = _identity(data.get("key"), "entry key")
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     with kb.write_txn(conn):

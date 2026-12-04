@@ -23,13 +23,28 @@ def directory_id(value):
         raise ValueError("Supply the Microsoft Entra organization GUID") from None
 
 
+def case_organization(tenant):
+    """Resolve only an operator-configured alias or an exact Entra directory ID."""
+    from hermes_cli.config import load_config_readonly
+    try:
+        return directory_id(tenant)
+    except ValueError:
+        config = load_config_readonly().get("kanban")
+        aliases = config.get("service_health_organizations", {}) if isinstance(config, dict) else {}
+        if not isinstance(aliases, dict) or (tenant or "") not in aliases:
+            raise ValueError("Map this board tenant to its Entra GUID in kanban.service_health_organizations") from None
+        return directory_id(aliases[tenant or ""])
+
+
 class ServiceHealth:
     def __init__(self, graph, organization):
         self.graph = graph
         self.organization = directory_id(organization)
         self.user_id = directory_id(self._read(GRAPH + "/me?$select=id").get("id"))
-        organizations = self._read(GRAPH + "/organization?$select=id").get("value")
-        if (not isinstance(organizations, list) or len(organizations) != 1 or not isinstance(organizations[0], dict)
+        directory = self._read(GRAPH + "/organization?$select=id")
+        organizations = directory.get("value")
+        if (directory.get("@odata.nextLink") or not isinstance(organizations, list)
+                or len(organizations) != 1 or not isinstance(organizations[0], dict)
                 or directory_id(organizations[0].get("id")) != self.organization):
             raise ValueError("The delegated account is not operating in the selected organization")
 
@@ -55,3 +70,28 @@ class ServiceHealth:
                                          validate_id=_segment, service="Microsoft 365 service health")
         return {"organization_id": self.organization, "user_id": self.user_id, "more": more,
                 "issues": [self._summary(row) for row in rows]}
+
+    def selection(self, user_id, issue_id, revision):
+        if directory_id(user_id) != self.user_id:
+            raise ValueError("Select the issue with the same delegated user who listed it")
+        url = _ISSUES + "/" + _segment(issue_id)
+        row = self._read(url + _SELECT)
+        if row.get("id") != issue_id:
+            raise ValueError("Microsoft 365 returned a different service issue")
+        summary = self._summary(row)
+        if summary["revision"] != revision:
+            raise ValueError("The service issue changed. Select its current listed revision.")
+        return {"organization_id": self.organization, "url": url, **summary}
+
+
+def record_issue(conn, task_id, tenant, issue, claim):
+    from hermes_cli.kanban_support import record_entry
+
+    reference = f"urn:microsoft:service-health:{issue['organization_id']}:{issue['id']}"
+    key = "service-health-" + review_digest([reference, issue["revision"], claim])
+    data = {"key": key, "kind": "evidence", "source_type": "customer-environment", "reference": reference,
+            "summary": f"{issue['id']} — {issue['title']} ({issue['lastModifiedDateTime']})"}
+    if claim is not None:
+        data["claim"] = claim
+    receipt = record_entry(conn, task_id, tenant, data, service_issue=issue)
+    return {**receipt, "evidence_key": key, "revision": issue["revision"]}

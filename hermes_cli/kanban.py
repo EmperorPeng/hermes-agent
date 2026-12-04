@@ -217,6 +217,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "apply-work-source",
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence",
+    "service-health-issues", "attach-service-health",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
 })
 
@@ -1149,6 +1150,24 @@ def _cmd_service_health_issues(args):
     return 0
 
 
+def _cmd_attach_service_health(args):
+    from hermes_cli.kanban_service_health import ServiceHealth, case_organization, directory_id, record_issue
+    from hermes_cli.kanban_support import customer_case
+
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Select service health evidence from an operator session")
+    organization = directory_id(args.organization_id)
+    if case_organization(args.tenant) != organization:
+        raise ValueError("The selected notification belongs to a different organization than the support case")
+    with kbc.connect_closing() as conn:
+        customer_case(conn, args.task_id, args.tenant)
+        service = ServiceHealth(_graph_file_session(), organization)
+        issue = service.selection(args.user_id, args.issue_id, args.revision)
+        receipt = record_issue(conn, args.task_id, args.tenant, issue, args.claim)
+    _print_json(receipt, ascii=True)
+    return 0
+
+
 def _cmd_inspect_learn_doc(args):
     from hermes_cli.kanban_learn_article import inspect_article
     _print_json(inspect_article(args.url), ascii=True)
@@ -1955,6 +1974,7 @@ _HANDLERS = {
     "support-log": _cmd_support_log,
     "find-learn-docs": _cmd_find_learn_docs,
     "service-health-issues": _cmd_service_health_issues,
+    "attach-service-health": _cmd_attach_service_health,
     "inspect-learn-doc": _cmd_inspect_learn_doc,
     "check-learn-evidence": _cmd_check_learn_evidence,
     "review-learn-evidence": _cmd_review_learn_evidence,
