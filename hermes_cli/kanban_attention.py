@@ -36,10 +36,7 @@ def set_presence(conn, tenant, mode, until):
     return {"presence": mode, "until": expires}
 
 
-def _suggestion(conn, item):
-    reason = next((flag for flag in MESSAGES if flag in item["flags"]), None)
-    if not reason or not item["has_source"]:
-        return None
+def _suggestion(conn, item, reason):
     if reason == "awaiting_approval":
         revision = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND kind='review_requested'",
                                 (item["id"],)).fetchone()[0]
@@ -50,6 +47,21 @@ def _suggestion(conn, item):
     return {"task_id": item["id"], "key": key, "title": item["title"], "reason": reason,
             "message": MESSAGES[reason], "due_at": item["due_at"], "estimate_minutes": item["estimate_minutes"],
             "importance": item["importance"], "basis": basis}
+
+
+def _deferred_by(recorded, suggestion, mode, gap_active, now):
+    if recorded:
+        if recorded["reaction"] in ("used", "dismiss", "useful"):
+            return recorded["reaction"]
+        if recorded["resume_at"] is not None and recorded["resume_at"] > now:
+            return recorded["reaction"]
+        if recorded["shown_stage"] == suggestion["reason"] and recorded["resume_at"] is None:
+            return "already_shown"
+    if mode in ("meeting", "away"):
+        return mode
+    if mode == "focus" and not (suggestion["importance"] == 3 and suggestion["reason"] in ("overdue", "insufficient_time")):
+        return "focus"
+    return "minimum_interval" if gap_active else None
 
 
 def feed(conn, tenant, hours, gap_minutes):
@@ -65,34 +77,25 @@ def feed(conn, tenant, hours, gap_minutes):
         changes.append(last + gap_minutes * 60)
     results = []
     for item in briefing(conn, tenant=tenant, horizon_hours=hours, now=now)["items"]:
+        if not item["has_source"]:
+            continue
         due = _due(item["due_at"])
         if due is not None:
             changes.extend((due - hours * 3600, due + 1))
             if item["estimate_minutes"]:
                 changes.append(due - item["estimate_minutes"] * 60 + 1)
-        suggestion = _suggestion(conn, item)
-        if not suggestion:
-            continue
-        recorded = conn.execute("SELECT shown_stage,reaction,resume_at FROM work_attention_responses WHERE "
-                                "owner=? AND tenant=? AND task_id=? AND suggestion_key=?",
-                                (*scope, item["id"], suggestion["key"])).fetchone()
-        reason = suggestion["reason"]
-        held = None
-        if recorded and recorded["reaction"] in ("used", "dismiss", "useful"):
-            held = recorded["reaction"]
-        elif recorded and recorded["resume_at"] is not None and recorded["resume_at"] > now:
-            held = recorded["reaction"]
-            changes.append(recorded["resume_at"])
-        elif recorded and recorded["shown_stage"] == reason and recorded["resume_at"] is None:
-            held = "already_shown"
-        elif mode in ("meeting", "away"):
-            held = mode
-        elif mode == "focus" and not (item["importance"] == 3 and reason in ("overdue", "insufficient_time")):
-            held = "focus"
-        elif last is not None and now < last + gap_minutes * 60:
-            held = "minimum_interval"
-        suggestion["deferred_by"] = held
-        results.append(suggestion)
+        for reason in MESSAGES:
+            if reason not in item["flags"] or (reason == "due_soon" and "insufficient_time" in item["flags"]):
+                continue
+            suggestion = _suggestion(conn, item, reason)
+            recorded = conn.execute("SELECT shown_stage,reaction,resume_at FROM work_attention_responses WHERE "
+                                    "owner=? AND tenant=? AND task_id=? AND suggestion_key=?",
+                                    (*scope, item["id"], suggestion["key"])).fetchone()
+            if recorded and recorded["resume_at"] is not None:
+                changes.append(recorded["resume_at"])
+            suggestion["deferred_by"] = _deferred_by(recorded, suggestion, mode,
+                                                     last is not None and now < last + gap_minutes * 60, now)
+            results.append(suggestion)
     return {"presence": mode, "tenant": tenant, "as_of": now, "suggestions": results,
             "next_time_change": min((t for t in changes if t > now), default=None)}
 
@@ -107,16 +110,45 @@ def respond(conn, tenant, task_id, key, reaction, until):
     with kb.write_txn(conn):
         detail(conn, task_id, tenant)
         scope = (_owner(), tenant or "", task_id, key)
-        prior = conn.execute("SELECT 1 FROM work_attention_responses WHERE owner=? AND tenant=? AND task_id=? "
+        prior = conn.execute("SELECT reaction,resume_at FROM work_attention_responses WHERE owner=? AND tenant=? AND task_id=? "
                              "AND suggestion_key=?", scope).fetchone()
-        if not prior:
+        presentation = conn.execute("SELECT reason,presence FROM work_attention_events WHERE owner=? AND tenant=? "
+                                    "AND task_id=? AND suggestion_key=? AND interaction='shown' ORDER BY id DESC LIMIT 1",
+                                    scope).fetchone()
+        reason = mode = None
+        if presentation:
+            reason, mode = presentation["reason"], presentation["presence"]
+        else:
             current = feed(conn, tenant, 366 * 24, 0)
-            if not any(s["task_id"] == task_id and s["key"] == key for s in current["suggestions"]):
+            item = next((s for s in current["suggestions"] if s["task_id"] == task_id and s["key"] == key), None)
+            if not item and not prior:
                 raise ValueError("The suggestion no longer belongs to this task")
+            reason = item["reason"] if item else None
+            # Reading a snapshot is not evidence that the watch presented it.
+        if not prior or (prior["reaction"], prior["resume_at"]) != (reaction, resumes):
+            _event(conn, scope, reaction, reason, mode, now)
         conn.execute("INSERT INTO work_attention_responses(owner,tenant,task_id,suggestion_key,reaction,resume_at) "
                      "VALUES(?,?,?,?,?,?) ON CONFLICT(owner,tenant,task_id,suggestion_key) DO UPDATE SET "
                      "reaction=excluded.reaction,resume_at=excluded.resume_at", (*scope, reaction, resumes))
     return {"task_id": task_id, "key": key, "reaction": reaction, "resume_at": resumes}
+
+
+def _event(conn, scope, interaction, reason, mode, now):
+    conn.execute("INSERT INTO work_attention_events(owner,tenant,task_id,suggestion_key,interaction,reason,"
+                 "presence,recorded_at) VALUES(?,?,?,?,?,?,?,?)", (*scope, interaction, reason, mode, now))
+
+
+def report(conn, tenant, days):
+    if not 1 <= days <= 366:
+        raise ValueError("Choose a report window from 1 to 366 days")
+    now = int(time.time())
+    since = now - days * 86400
+    rows = conn.execute("SELECT interaction,reason,presence,COUNT(*) AS events,"
+                        "COUNT(DISTINCT suggestion_key) AS distinct_suggestions FROM work_attention_events "
+                        "WHERE owner=? AND tenant=? AND recorded_at BETWEEN ? AND ? "
+                        "GROUP BY interaction,reason,presence ORDER BY interaction,reason,presence",
+                        (_owner(), tenant or "", since, now))
+    return {"tenant": tenant, "since": since, "as_of": now, "groups": [dict(row) for row in rows]}
 
 
 def watch(conn, tenant, hours, gap_minutes, interval, emit):
@@ -138,10 +170,13 @@ def watch(conn, tenant, hours, gap_minutes, interval, emit):
                     first = next((s for s in report["suggestions"] if s["deferred_by"] is None), None)
                     if first and not is_engaged():
                         emit(first)
+                        shown_at = int(time.time())
+                        scope = (_owner(), tenant or "", first["task_id"], first["key"])
                         conn.execute("INSERT INTO work_attention_responses(owner,tenant,task_id,suggestion_key,shown_stage,shown_at) "
                                      "VALUES(?,?,?,?,?,?) ON CONFLICT(owner,tenant,task_id,suggestion_key) DO UPDATE SET "
                                      "shown_stage=excluded.shown_stage,shown_at=excluded.shown_at,resume_at=NULL",
-                                     (_owner(), tenant or "", first["task_id"], first["key"], first["reason"], int(time.time())))
+                                     (*scope, first["reason"], shown_at))
+                        _event(conn, scope, "shown", first["reason"], report["presence"], shown_at)
                 # Local writes do not increment this connection's data_version.
                 previous_version = None
         delay = interval if next_change is None else min(interval, max(0, next_change - time.time()))

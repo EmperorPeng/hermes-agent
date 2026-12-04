@@ -328,6 +328,15 @@ approval request gets a new key. Without feedback, a change in deadline risk can
 new alert. The watch records a presentation after stdout flushes. A crash before its
 database commit can repeat that line with the same key.
 
+Run `hermes kanban work-attention-report --days 7 [--tenant TENANT]` to see recorded
+presentations and explicit reactions, grouped by reason and presence at presentation.
+Each group counts events and distinct suggestions. A user can first mark a suggestion
+useful and later mark it used. Repeating the same feedback with the same expiry adds
+no event. Feedback given from a snapshot without a recorded presentation has null
+presence. Reports count observations within the selected time window and assign no
+score to silence. Event rows store identifiers and categories without copying card titles
+or source bodies. Deleting a task also removes its attention history.
+
 ## Core concepts
 
 - **Board** — a standalone queue of tasks with its own SQLite DB, workspaces
