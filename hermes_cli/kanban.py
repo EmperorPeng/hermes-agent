@@ -215,7 +215,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "import-document-source",
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
-    "apply-work-source",
+    "apply-work-source", "find-learn-docs", "attach-learn-evidence",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
 })
 
@@ -1139,6 +1139,42 @@ def _cmd_find_learn_docs(args):
     return 0
 
 
+def _cmd_inspect_learn_doc(args):
+    from hermes_cli.kanban_learn_article import inspect_article
+    _print_json(inspect_article(args.url), ascii=True)
+    return 0
+
+
+def _cmd_attach_learn_evidence(args):
+    from hermes_cli.kanban_learn_article import inspect_article
+    from hermes_cli.kanban_support import customer_case, record_entry
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Select Microsoft Learn evidence from the operator session")
+    data = _work_input()
+    if not isinstance(data, dict) or data.keys() - {"key", "claim", "summary"} or not {"key", "summary"} <= data.keys():
+        raise ValueError("Supply key and summary, and optionally a claim, in a local JSON object")
+    with kbc.connect_closing() as conn:
+        customer_case(conn, args.task_id, args.tenant)
+        article = inspect_article(args.url)
+        if article["revision"] != args.revision:
+            raise ValueError("The Learn article changed. Inspect the current revision before linking it.")
+        data.update(kind="evidence", source_type="microsoft", reference=article["canonical_url"])
+        receipt = record_entry(conn, args.task_id, args.tenant, data, learn_article=article)
+    _print_json(receipt, ascii=True)
+    return 0
+
+
+def _cmd_check_learn_evidence(args):
+    from hermes_cli.kanban_learn_review import checks
+    from hermes_cli.kanban_support import customer_case, history
+    with kbc.connect_closing() as conn:
+        conn.execute("BEGIN")
+        case = customer_case(conn, args.task_id, args.tenant)
+        entries = history(conn, args.task_id)
+    _print_json({"task_id": args.task_id, **checks(case, entries)}, ascii=True)
+    return 0
+
+
 def _cmd_support_log(args):
     from hermes_cli.kanban_support import record_entry
     _worker_run_id_for(args.task_id)
@@ -1888,6 +1924,9 @@ _HANDLERS = {
     "apply-work-source": _cmd_check_work_sources,
     "support-log": _cmd_support_log,
     "find-learn-docs": _cmd_find_learn_docs,
+    "inspect-learn-doc": _cmd_inspect_learn_doc,
+    "check-learn-evidence": _cmd_check_learn_evidence,
+    "attach-learn-evidence": _cmd_attach_learn_evidence,
     "support-status": _cmd_support_status,
     "support-brief": _cmd_support_brief,
     "support-estimate": _cmd_support_estimate,

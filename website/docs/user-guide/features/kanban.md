@@ -301,6 +301,28 @@ the tool. Use general product and symptom terms, and keep customer identifiers i
 the local case. Results contain article titles and Learn URLs. See the
 [Microsoft Learn MCP developer reference](https://learn.microsoft.com/en-us/training/support/mcp-developer-reference).
 
+Use `hermes kanban inspect-learn-doc URL` to inspect the selected article. The result
+includes its canonical location, title, published editorial date, update timestamp and
+source commit when available. Missing published metadata remains null. The revision
+binds the article metadata and a digest of the visible Learn content.
+
+Pipe a local JSON object with `key`, `summary` and an optional `claim` to
+`hermes kanban attach-learn-evidence TASK_ID URL --revision REV [--tenant TENANT]`.
+The command checks the article again before recording it as Microsoft evidence on the
+selected customer case. The summary is the operator's assessment. Its text and card ID
+stay on the board. Reusing the same entry key and revision with the same assessment
+returns the original entry. Use a new key for a later observation. `support-brief`
+includes the publication metadata alongside the claim and source.
+
+Run `hermes kanban check-learn-evidence TASK_ID [--tenant TENANT]` to compare all pinned
+Learn articles on the card. Identical article requests and redirect destinations share one
+read per invocation. Only validated public Learn article addresses are followed. Results
+distinguish a change to the same document, a new canonical location, a temporary redirect,
+a different document, and an inaccessible source. A 404 leaves deletion unconfirmed.
+Each result identifies its evidence key, claim and citing draft keys. When recording a
+`reply-draft`, include `evidence_keys` to identify the local evidence it cites. Drafts
+created without citation information are listed separately.
+
 For a personal commitment with category `customer`, pipe a JSON record to
 `hermes kanban support-log TASK_ID [--tenant TENANT]`. Each observation has a stable
 `key`, `kind` and `summary`. Reusing the key returns the original entry for an identical submission.

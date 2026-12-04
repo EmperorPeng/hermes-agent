@@ -43,6 +43,11 @@ def _payload(data):
         payload.update(source_type=data["source_type"], reference=_identity(data.get("reference"), "source reference"))
         if "claim" in data:
             payload["claim"] = _identity(data["claim"], "claim key")
+    elif kind == "reply-draft" and "evidence_keys" in data:
+        allowed.add("evidence_keys")
+        if not isinstance(data["evidence_keys"], list):
+            raise ValueError("Supply the cited evidence keys as a list")
+        payload["evidence_keys"] = list(dict.fromkeys(_identity(key, "evidence key") for key in data["evidence_keys"]))
     elif kind == "attempt":
         allowed.update(("method", "started_at", "ended_at"))
         method = " ".join(_identity(data.get("method"), "method key").casefold().split())
@@ -55,8 +60,12 @@ def _payload(data):
     return payload
 
 
-def record_entry(conn, task_id, tenant, data):
+def record_entry(conn, task_id, tenant, data, *, learn_article=None):
     payload = _payload(data)
+    if learn_article is not None:
+        if payload.get("source_type") != "microsoft" or payload["reference"] != learn_article["canonical_url"]:
+            raise ValueError("The pinned Learn article must match the Microsoft evidence reference")
+        payload["learn_article"] = kb.redact_review_value(learn_article)
     key = _identity(data.get("key"), "entry key")
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     with kb.write_txn(conn):
@@ -70,6 +79,10 @@ def record_entry(conn, task_id, tenant, data):
         if case["status"] in ("done", "archived"):
             raise ValueError("This support case is closed")
         entries = history(conn, task_id)
+        if "evidence_keys" in payload:
+            available = {entry["key"] for entry in entries if entry["kind"] == "evidence"}
+            if set(payload["evidence_keys"]) - available:
+                raise ValueError("A cited evidence key was not recorded on this support case")
         state = investigation(entries)
         if payload["kind"] == "reopen" and state["state"] != "resolved":
             raise ValueError("Only a resolved investigation can start a new episode")

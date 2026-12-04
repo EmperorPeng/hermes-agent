@@ -30,6 +30,7 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
         by_claim.setdefault(row.get("claim"), []).append({
             "key": row["key"], "source_type": row["source_type"], "reference": row["reference"],
             "summary": row["summary"], "documented_precedence": DOCUMENTED_PRECEDENCE.get(row["source_type"]),
+            **({"learn_article": row["learn_article"]} if "learn_article" in row else {}),
         })
     return {
         "task_id": task_id, "title": case["title"], "card_status": case["status"],
@@ -41,6 +42,7 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
         "decisions": [{"kind": row["kind"], "summary": row["summary"]} for row in episode
                       if row["kind"] in ("missing-information", "risk", "resume", "resolution", "reopen")],
         "reply": {"body": "\n\n".join(paragraphs) or None, "draft_key": draft["key"] if draft else None,
+                  "draft_evidence_keys": draft.get("evidence_keys") if draft else None,
                   "selected_sources": [{"key": row["key"], "source_type": row["source_type"],
                                         "reference": row["reference"]} for row in selected],
                   "entries_since_draft": [row["key"] for row in episode if draft and row["id"] > draft["id"]]},
