@@ -92,15 +92,14 @@ def resolve(frame, *, session_ok=lambda session_id, events: True, answered=None)
         pending = _open.get(frame["id"])
         if pending is None or not session_ok(pending.session_id, pending.events):
             return False
-        _open.pop(frame["id"], None)
-        locked = dict(pending.locked) if pending.qids is not None else None
-    result = frame.get("result") if "error" not in frame else None
-    if locked is not None:
-        # One rule with main's sidecar registry: the frame's answers over the locks, or a cancel-all.
-        result = settle_batch(locked, result)
-    value = result.get("value") if isinstance(result, dict) else ""
-    pending.value = value if isinstance(value, str) else ""
-    pending.result = result if isinstance(result, dict) else None
+        result = frame.get("result") if "error" not in frame else None
+        if pending.qids is not None:
+            result = settle_batch(pending.locked, result)
+        value = result.get("value") if isinstance(result, dict) else ""
+        pending.value = value if isinstance(value, str) else ""
+        pending.result = result if isinstance(result, dict) else None
+        # Once the timeout thread sees the request removed, its result must already be readable.
+        del _open[frame["id"]]
     if answered is not None and pending.replay and "error" not in frame:
         try:
             answered(pending.session_id)

@@ -88,6 +88,7 @@ def wait_for_response(clarify_id: str, timeout: float) -> Optional[str]:
             with _lock:
                 if not entry.event.is_set():
                     entry.response = CANCELLED
+                    entry.event.set()
             break
         # Periodic activity touch so the gateway's inactivity timeout doesn't kill the agent during long
         # code execution (#10807).
@@ -132,7 +133,7 @@ def get_pending_for_session(session_key: str, *, include_choice_prompts: bool = 
     with _lock:
         for cid in _session_index.get(session_key) or []:
             entry = _entries.get(cid)
-            if entry is not None and (include_choice_prompts or entry.awaiting_text):
+            if entry is not None and not entry.event.is_set() and (include_choice_prompts or entry.awaiting_text):
                 return entry
         return None
 
@@ -250,15 +251,15 @@ def mark_awaiting_text(clarify_id: str) -> bool:
     """Flip an entry into text-capture mode (user picked 'Other'); False if unknown."""
     with _lock:
         entry = _entries.get(clarify_id)
-        if entry is not None:
-            entry.awaiting_text = True
-        return entry is not None
+        if entry is None or entry.event.is_set():
+            return False
+        entry.awaiting_text = True
+        return True
 
 
 def has_pending(session_key: str) -> bool:
     """True when this session has at least one pending clarify entry."""
-    with _lock:
-        return any(_entries.get(cid) is not None for cid in _session_index.get(session_key) or [])
+    return get_pending_for_session(session_key, include_choice_prompts=True) is not None
 
 
 def clear_session(session_key: str) -> int:
