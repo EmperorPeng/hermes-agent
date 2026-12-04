@@ -535,7 +535,7 @@ def _action_payload(res: ActionResult) -> dict[str, Any]:
 def _text_response(res: ActionResult) -> str:
     return json.dumps(_action_payload(res))
 
-# AX `elements` cap: dense UIs publish 500+ nodes (one capture would exhaust context); the full tree spills to a file.
+# AX `elements` cap: dense UIs publish 500+ nodes. The profile can opt in to a full-tree cache.
 _DEFAULT_MAX_ELEMENTS = 100
 # Some providers reject images below 8x8 before the model sees the result; such captures fall back to text.
 _MIN_PROVIDER_IMAGE_DIMENSION = 8
@@ -592,6 +592,19 @@ def _bounds_hints(elements: list[UIElement], image_width: int, image_height: int
     return round(max(max_x / image_width, max_y / image_height), 2), note
 
 
+def _capture_cache_settings() -> dict:
+    from hermes_cli.config import load_config_readonly
+
+    try:
+        settings = load_config_readonly()["computer_use"]["capture_cache"]
+    except (KeyError, TypeError):
+        return {}
+    except Exception as exc:
+        logger.debug("computer_use: capture cache settings unavailable (%s)", type(exc).__name__)
+        return {}
+    return settings if isinstance(settings, dict) else {}
+
+
 def _capture_view(cap: CaptureResult, max_elements: int) -> SimpleNamespace:
     """One capture's derived facts, computed once for every response branch: ``visible`` is the capped element list,
     ``dims_omitted`` an image below the provider minimum."""
@@ -607,11 +620,12 @@ def _capture_view(cap: CaptureResult, max_elements: int) -> SimpleNamespace:
     # The driver's own AX walk may have stopped at the ``max_elements`` the backend sent: then the spill file is
     # NOT the full tree, and the hint must not promise one.
     ax_capped = len(cap.elements) >= cap.ax_max_elements > 0
+    cache = _capture_cache_settings()
     return SimpleNamespace(cap=cap, visible=visible, total=len(cap.elements), width=width, height=height,
                            truncated=len(cap.elements) - len(visible), bounds_scale=scale, bounds_note=note,
                            ax_capped=cap.ax_max_elements if ax_capped else 0,
-                           elements_file=_spill_elements_to_file(cap) if lost_detail else None,
-                           screenshot_path=_persist_capture_image(cap) if has_image else None,
+                           elements_file=_spill_elements_to_file(cap) if lost_detail and cache.get("accessibility_trees") is True else None,
+                           screenshot_path=_persist_capture_image(cap) if has_image and cache.get("screenshots") is True else None,
                            dims_omitted=dims if too_small else None, has_image=has_image)
 
 def _capture_summary_lines(v: SimpleNamespace) -> list[str]:
@@ -692,8 +706,8 @@ def _capture_response(cap: CaptureResult, max_elements: int = _DEFAULT_MAX_ELEME
                      "omitted. Element-index actions still work — drive via the element list above.)")
         extra = {"vision_unavailable": True}
     if v.truncated:  # text paths carry the `elements` array, so the truncation note applies
-        lines.append(f"  (response truncated to {len(v.visible)} of {v.total} elements; the full tree is in "
-                     "elements_file — read_file/search_files it, or pass app= to narrow scope)")
+        detail = "see elements_file or pass app= to narrow scope" if v.elements_file else "pass app= to narrow scope"
+        lines.append(f"  (response truncated to {len(v.visible)} of {v.total} elements; {detail})")
     return _text_capture_payload(v, "\n".join(lines), extra)
 
 def _maybe_follow_capture(backend: ComputerUseBackend, res: ActionResult, do_capture: bool,
@@ -759,23 +773,14 @@ def _secure_dir_policy(cache_dir) -> None:
 
 
 def _write_private_bytes(path, data: bytes) -> None:
-    """Write ``data`` to ``path`` with owner-only (0600) permissions.
-
-    ``Path.write_bytes`` would land 0644 under a default umask. POSIX mode
-    bits are advisory on Windows (``os.chmod`` there only toggles the
-    read-only flag), so this is a best-effort narrowing that falls back to a
-    plain write rather than failing the capture.
-    """
-    import os as _os_priv
-
-    flags = _os_priv.O_WRONLY | _os_priv.O_CREAT | _os_priv.O_TRUNC
+    """Create a fresh capture file with owner-only POSIX permissions."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
-        fd = _os_priv.open(str(path), flags, 0o600)
-    except OSError:
-        path.write_bytes(data)
-        return
-    with _os_priv.fdopen(fd, "wb") as handle:
-        handle.write(data)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def _cache_file(subdir: str, legacy: str, name: str, pattern: str = "", cap: int = 0):
@@ -817,7 +822,7 @@ def _spill_elements_to_file(cap: CaptureResult) -> Optional[str]:
                             for e in cap.elements]}
     return _write_cache_file("element spill", "cache/computer_use", "computer_use_cache", f"elements_{uuid.uuid4().hex}.json",
                              "elements_*.json", _MAX_SPILL_FILES,
-                             lambda p: p.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8"))
+                             lambda p: _write_private_bytes(p, json.dumps(payload, ensure_ascii=False, indent=1).encode("utf-8")))
 
 # ── auxiliary.vision routing for captured screenshots ───────────────────────
 _MAX_VISION_DIM = 1456  # longest image side handed to the aux vision model: full-resolution desktop captures tokenize heavily

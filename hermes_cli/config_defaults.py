@@ -2500,9 +2500,11 @@ DEFAULT_CONFIG = {
         # capture_after mode: som = screenshot + overlays; ax = elements only, no PNG (faster);
         # vision = pixels only.
         "capture_after_mode": "som",
+        # Optional profile-local copies, independent of transient capture delivery.
+        "capture_cache": {"screenshots": False, "accessibility_trees": False},
         # Bound cua-driver's accessibility-tree WALK on every capture (get_window_state max_elements).
         # _DEFAULT_MAX_ELEMENTS in tools/computer_use/tool.py caps the SURFACED element list at 100 and
-        # spills the rest to a cache file, so an unbounded walk pays for nodes the model never sees:
+        # optionally spills the rest to a cache file, so an unbounded walk pays for nodes the model never sees:
         # measured on macOS (cua-driver 0.28.2, M-series) a 1,444-node Chrome window went 540 ms -> 83 ms
         # and a 456-node Finder window 6.9 s -> 0.6 s at 200, with the returned elements a prefix of the
         # unbounded walk. 0 omits max_elements: driver default (250 nodes on Cua >= 0.35), not unlimited.

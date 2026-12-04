@@ -323,20 +323,24 @@ app never comes to front.
 
 ## Receiving the actual screenshot
 
-Screenshots taken during computer control are normally internal — they exist
-so the model can see the screen, and the agent replies in text. But every
-image capture also saves a bounded, shareable copy under Hermes' image cache
-and reports its path, so on attachment-capable surfaces (Telegram, Discord,
-Desktop, and other gateway platforms) you can simply ask:
+During ordinary computer control the model receives the capture for the active
+task. Saving a shareable screenshot and saving an untruncated accessibility tree
+are independent profile settings. Both default to `false`.
 
-> *"Send me a screenshot of my screen."*
+```yaml
+computer_use:
+  capture_cache:
+    screenshots: true
+    accessibility_trees: false
+```
 
-and the agent delivers the real image as a native attachment, not just a
-description. On the CLI there is no attachment channel, so the agent gives
-you the saved file's path instead.
-
-Only the 20 most recent capture files are kept, and screenshots are never
-sent automatically — only when you ask for one.
+With this configuration a successful image cache write returns `screenshot_path`.
+Ask “Send me a screenshot of my screen” to receive it on an attachment-capable
+platform. The CLI can report the path. Set `accessibility_trees` to `true` to
+allow a truncated result to include an `elements_file` with the collected labels.
+The caches rotate on new writes with a target of 20 files of each type. Turning
+a setting off stops new copies. It does not remove existing files or disable
+temporary files used by the capture driver or auxiliary vision processing.
 
 ### Whole screen vs. desktop surface
 
