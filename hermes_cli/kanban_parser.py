@@ -373,6 +373,8 @@ _SPECS = [
          _TENANT, _arg("--until", help="Future timestamp for snooze or poor-timing")],
          help="Record feedback about one work suggestion"),
     _cmd("support-log", [_TASK_ID, _TENANT], help="Record a customer support observation or investigation interval from JSON on stdin"),
+    _cmd("find-learn-docs", [_arg("query", help="Public search terms chosen by the operator"), _arg("--limit", type=int, default=10)],
+         help="Search official Microsoft Learn articles anonymously"),
     _cmd("support-status", [_TASK_ID, _TENANT], help="Show support history, evidence and escalation state"),
     _cmd("support-brief", [_TASK_ID, _TENANT,
          _arg("--evidence", action="append", default=[], metavar="KEY", help="Include this evidence summary in the customer reply"),

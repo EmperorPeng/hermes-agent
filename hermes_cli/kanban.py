@@ -1128,6 +1128,15 @@ def _cmd_work_plan(args):
     return 0
 
 
+def _cmd_find_learn_docs(args):
+    import asyncio
+    from hermes_cli.kanban_learn import search
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Choose a public Microsoft Learn search query from the operator session")
+    _print_json({"results": asyncio.run(search(args.query, args.limit))}, ascii=True)
+    return 0
+
+
 def _cmd_support_log(args):
     from hermes_cli.kanban_support import record_entry
     _worker_run_id_for(args.task_id)
@@ -1861,6 +1870,7 @@ _HANDLERS = {
     "work-detail": _cmd_work_detail,
     "check-work-sources": _cmd_check_work_sources,
     "support-log": _cmd_support_log,
+    "find-learn-docs": _cmd_find_learn_docs,
     "support-status": _cmd_support_status,
     "support-brief": _cmd_support_brief,
     "support-estimate": _cmd_support_estimate,

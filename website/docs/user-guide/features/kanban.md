@@ -281,6 +281,13 @@ The command reads calendar availability and leaves the user's calendar untouched
 
 ## Customer support history
 
+Run `hermes kanban find-learn-docs "PUBLIC SEARCH TERMS"` from the operator session.
+With the Hermes `mcp` extra installed, the command discovers the documentation search
+tool on Microsoft's public Learn MCP server. Only the search terms are supplied to
+the tool. Use general product and symptom terms, and keep customer identifiers in
+the local case. Results contain article titles and Learn URLs. See the
+[Microsoft Learn MCP developer reference](https://learn.microsoft.com/en-us/training/support/mcp-developer-reference).
+
 For a personal commitment with category `customer`, pipe a JSON record to
 `hermes kanban support-log TASK_ID [--tenant TENANT]`. Each observation has a stable
 `key`, `kind` and `summary`. Reusing the key returns the original entry for an identical submission.
