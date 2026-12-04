@@ -104,7 +104,10 @@ def snapshot(conn, task_id):
     root = get_default_hermes_root().resolve()
     if not board or not Path(board).resolve().is_relative_to(root):
         raise OperatorReviewRequired("Signed completion requires a board inside the configured fleet home.")
+    from hermes_cli.kanban_commitments import commitment_snapshot
+    commitment = commitment_snapshot(conn, task_id)
     return {
+        **({"commitment": commitment} if commitment else {}),
         **({"independent_review": quality} if quality else {}),
         "board": str(Path(board).resolve()), "card": dict(task), "review_event": dict(event), "run": dict(run),
         "last_event": conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=?", (task_id,)).fetchone()[0],

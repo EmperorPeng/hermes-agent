@@ -211,7 +211,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "import-document-source",
-    "import-drive-source", "import-outlook-source",
+    "import-drive-source", "import-outlook-source", "track-work", "update-work",
     "gc",
 })
 
@@ -975,6 +975,47 @@ def _cmd_import_outlook_source(args: argparse.Namespace) -> int:
     return 0
 
 
+def _work_input():
+    if sys.stdin.isatty():
+        raise ValueError("Supply a JSON object on standard input")
+    data = sys.stdin.buffer.read(65537)
+    if len(data) > 65536:
+        raise ValueError("Work input exceeds 64 KiB")
+    return json.loads(data.decode("utf-8-sig"))
+
+
+def _cmd_track_work(args):
+    from hermes_cli.kanban_commitments import track
+    data = _work_input()
+    with kbc.connect_closing() as conn:
+        _print_json(track(conn, data), ascii=True)
+    return 0
+
+
+def _cmd_work_brief(args):
+    from hermes_cli.kanban_commitments import briefing
+    with kbc.connect_closing() as conn:
+        _print_json(briefing(conn, tenant=args.tenant, horizon_hours=args.hours), ascii=True)
+    return 0
+
+
+def _cmd_work_detail(args):
+    from hermes_cli.kanban_commitments import detail
+    with kbc.connect_closing() as conn:
+        conn.execute("BEGIN")
+        _print_json(detail(conn, args.task_id, args.tenant), ascii=True)
+    return 0
+
+
+def _cmd_update_work(args):
+    from hermes_cli.kanban_commitments import update
+    _worker_run_id_for(args.task_id)
+    changes = _work_input()
+    with kbc.connect_closing() as conn:
+        _print_json(update(conn, args.task_id, changes, args.tenant), ascii=True)
+    return 0
+
+
 def _cmd_start_document(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_document_review import start_document
 
@@ -1506,6 +1547,10 @@ _HANDLERS = {
     "find-outlook-mail": _cmd_find_outlook_mail,
     "find-outlook-meetings": _cmd_find_outlook_meetings,
     "import-outlook-source": _cmd_import_outlook_source,
+    "track-work": _cmd_track_work,
+    "work-brief": _cmd_work_brief,
+    "work-detail": _cmd_work_detail,
+    "update-work": _cmd_update_work,
     "save-document": _cmd_save_document,
     "schedule": _cmd_schedule, "unblock": _cmd_unblock,
     "request-review": _cmd_request_review, "request-changes": _cmd_request_changes,

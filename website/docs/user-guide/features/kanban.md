@@ -166,6 +166,40 @@ A worker that is blocked on `t_parent` and creates a support card for the missin
 
 They also coexist inside one run. A kanban task executes in an isolated managed worker under the profile's gateway, and its `delegate_task` children are reserved by that gateway under the worker's execution: each child gets its own session (listed as a subagent of the card's session), counts against `delegation.max_concurrent_children` and `delegation.max_spawn_depth`, returns its result inside the card's turn, and ends with the worker. If the gateway goes down mid-child, the child is retired, never resumed. Work that must outlive the gateway, or needs its own reviewer, still belongs in child cards (`kanban_create` with `parents`).
 
+## Track personal commitments
+
+`hermes kanban track-work` accepts a JSON object on standard input. Use a stable action key
+for each distinct promise or request within the same source item. For example:
+
+```json
+{
+  "disposition": "mine", "category": "customer",
+  "title": "Send the revised installation schedule",
+  "source": {"provider": "conversation", "container_id": "project-channel", "item_id": "message-42", "action_key": "send-schedule"},
+  "evidence": "The customer requested the dates and I agreed to send them on Monday.",
+  "importance": 2, "urgency": 1, "estimate_minutes": 45, "due_at": "2026-12-07T10:00:00+09:00"
+}
+```
+
+The current profile owns the record. Provide `tenant` to isolate a customer or project namespace.
+Source providers include `outlook-mail`, `outlook-event`, `conversation` and `project`.
+For Outlook, use the mailbox ID as the container, the immutable message or occurrence ID as the
+item, and the optional `revision` for the observed change key. Repeating the same source action
+returns its original task, including after closure. A changed revision is flagged for reconciliation.
+To link a follow-up to an existing open personal task, provide its `task_id` and the new source.
+
+Use `mine` for a clear assignment or promise. `unclear` requests clarification before registration.
+`mention` and `other-owner` leave the board untouched. Routine commitments use the normal Kanban
+completion flow. Customer work and important projects (`important-project`) require signed
+operator review. The signing payload includes the linked evidence and outstanding reply details.
+
+`work-brief --hours 48` lists deadline risks, work due within the window, outstanding replies
+and approvals. Work is ordered by deadline risk, then importance and urgency (each 0–3), then due
+time. The estimate flags work that can no longer fit before its deadline. Use `work-detail TASK_ID`
+for the source evidence. Pipe a partial JSON object to `update-work TASK_ID` to change planning
+fields or record `awaiting_reply_from`. Send `{"awaiting_reply_from":null}` when the reply arrives.
+Use the corresponding `--tenant` when reading or updating a tenant-scoped commitment.
+
 ## Core concepts
 
 - **Board** — a standalone queue of tasks with its own SQLite DB, workspaces
