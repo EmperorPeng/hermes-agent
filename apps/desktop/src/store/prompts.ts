@@ -1,4 +1,5 @@
 import { atom, computed, type ReadableAtom } from 'nanostores'
+import { approvalReceiptStatus } from '@hermes/shared'
 
 import { $clarifyRequest, $clarifyRequests } from './clarify'
 import { isSessionGone, isSessionGoneForBackgroundPolling, markSessionGone } from './runtime-gone'
@@ -566,11 +567,7 @@ export async function answerApproval(
     }
     reply = await send()
   }
-  if (reply?.status === 'resolved' || reply?.status === 'already_resolved') { return reply.status }
-  if (typeof reply?.resolved === 'number' && Number.isSafeInteger(reply.resolved) && reply.resolved >= 0) {
-    return reply.resolved === 0 ? 'already_resolved' : 'resolved'
-  }
-  throw new Error('Gateway did not confirm the approval decision')
+  return approvalReceiptStatus(reply, request.requestId)
 }
 
 /** The prompt request for one specific session — the tile counterpart of the
