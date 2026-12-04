@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 from agent.compaction_events import publish_micro
 from agent.context_compressor_telemetry import _safe_int
 from agent.conversation_compression_scaffolding import is_user_role_scaffolding
-from session_rules.turns import _content_text_for_contains, record_absorbed_message
+from session_rules.turns import record_absorbed_message
 from agent.message_metadata import typed_ask_text
 from agent.model_metadata import estimate_messages_tokens_rough, estimate_tokens_rough
 
@@ -190,7 +190,7 @@ class MicroCompactionMixin:
             # The summary input's own test: notices, background results, nudges and snapshots are not the user.
             if not (self._is_real_user_turn(message) and not is_user_role_scaffolding(message)):
                 continue
-            typed = typed_ask_text(message) or cc._typed_user_text(_content_text_for_contains(message.get("content")))
+            typed = typed_ask_text(message) or cc._typed_user_text(message.get("content"))
             if typed.strip():
                 return cc._redact_compaction_text(typed.strip())[:_LANGUAGE_REFERENCE_CHARS]
         return ""

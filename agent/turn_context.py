@@ -1022,8 +1022,10 @@ def _memory_query_text(original_user_message: Any) -> str:
     """Semantic text of the turn for memory queries: a multimodal (list) turn carries its text
     in parts, so keying off ``isinstance(str)`` collapsed it to ``""`` and ``is_trivial_prompt``
     skipped prefetch entirely. An image-only turn still flattens to ``""`` (trivial)."""
+    from session_rules.turns import reference_free_user_text
+
     if isinstance(original_user_message, (str, list)):
-        return flatten_message_text(original_user_message)
+        return reference_free_user_text(original_user_message)
     return ""
 
 

@@ -9,6 +9,12 @@ description: "Inline @-syntax for attaching files, folders, git diffs, and URLs 
 
 Type `@` followed by a reference to inject content directly into your message. Hermes expands the reference inline and appends the content under an `--- Attached Context ---` section.
 
+For example, in `Summarize @file:handoff.md`, the request is to summarize the file.
+Hermes labels the file contents as reference material. When it compresses the
+conversation, it keeps the reference under a separate source label and quotes
+the typed request as the user's words. Reference contents and retrieval warnings
+are excluded from automatic title inputs and turn-start memory queries.
+
 ## Supported References
 
 | Syntax | Description |

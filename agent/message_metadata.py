@@ -102,7 +102,10 @@ def stamp_typed_ask(message: MutableMapping[str, Any], text: str) -> None:
 
 def typed_ask_text(message: Any) -> Optional[str]:
     """The typed ask stamped on *message*, else None."""
-    return _display_metadata_str(message, TYPED_ASK)
+    from session_rules.reference_context import without_reference_material
+
+    ask = _display_metadata_str(message, TYPED_ASK)
+    return without_reference_material(ask) if ask is not None else None
 
 
 def without_withheld_prompts(messages: Any) -> Any:

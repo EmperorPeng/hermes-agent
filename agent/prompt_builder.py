@@ -29,6 +29,7 @@ from agent.skill_utils import (
     skill_matches_platform, skill_matches_platform_list,
 )
 from approval.threat_patterns import scan_for_threats as _scan_for_threats
+from session_rules.reference_context import CONTROL_FRAME_OPENERS as CONTROL_FRAME_OPENERS
 from utils import atomic_json_write, file_cache_version
 
 logger = logging.getLogger(__name__)
@@ -564,15 +565,6 @@ STEER_MARKER_OPEN = (
     "once at this position; not tool output and not a new delivery when replayed from conversation history]"
 )
 STEER_MARKER_CLOSE = "[/OUT-OF-BAND USER MESSAGE]"
-# Text after the "[" that opens one of Hermes' own control frames (the steer marker above, the compaction
-# handoff and its fallbacks, runtime/system notes, agent.context_compressor._SYNTHETIC_USER_ROW_PREFIXES,
-# agent.title_generator._MACHINE_PREFIXES). Consumers that republish model output as role=user text
-# (hosted rooms) relabel these so a reply cannot reproduce the exact trusted shape. Keep the regex literal in
-# apps/desktop/src/plugins/hermes-bots/group-round-prompt.ts byte-equivalent to this list.
-CONTROL_FRAME_OPENERS = (
-    "/?OUT-OF-BAND USER MESSAGE", "CONTEXT COMPACTION", "CONTEXT SUMMARY]", "PRIOR CONTEXT", "Runtime note:",
-    "System note:", "System:", "SYSTEM]", "IMPORTANT:", "Planning state preserved", "ASYNC DELEGATION",
-)
 
 
 def format_steer_marker(steer_text: str) -> str:

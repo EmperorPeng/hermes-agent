@@ -29,6 +29,8 @@ import {
 import type { ChatMessage, ChatMessagePart } from './types'
 
 const ATTACHED_CONTEXT_MARKER_RE = /(?:^|\n)--- Attached Context ---\s*\n/
+// Current gateways keep typed references in the message and delimit each generated section.
+const FRAMED_REFERENCE_RE = /\n\n--- (?:Attached Context|Context Warnings) ---\n+<untrusted_reference>\n[\s\S]*?(?:\n<\/untrusted_reference>|$)/g
 // A background-process heartbeat wake persisted by a backend older than the
 // one that types those rows `display_kind=hidden`. It is model scaffolding,
 // not something the user wrote, so it never paints as a bubble.
@@ -131,7 +133,7 @@ function displayContentForMessage(role: SessionMessage['role'], content: unknown
     return rawText
   }
 
-  const textContent = rawText.replace(DISCORD_TRIGGERING_NOTE_RE, '$1')
+  const textContent = rawText.replace(FRAMED_REFERENCE_RE, '').replace(DISCORD_TRIGGERING_NOTE_RE, '$1')
 
   // A `/skill` turn is stored expanded (the whole skill body). Current
   // gateways project it to the invocation before it ever reaches us; this is

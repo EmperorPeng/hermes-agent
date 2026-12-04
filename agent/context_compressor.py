@@ -60,7 +60,8 @@ from persistence.core.errors import PersistenceError
 from tools.todo_tool import TODO_INJECTION_HEADER
 from tools.patch_parser import patch_shape
 from tools.results import strip_archive_list
-from session_rules.turns import _content_text_for_contains, is_compaction_summary_message, user_originated_turn_view
+from session_rules.reference_context import reference_section, split_reference_material
+from session_rules.turns import _content_text_for_contains, is_compaction_summary_message, reference_free_user_text, user_originated_turn_view
 from session_rules.turns import (
     _BACKGROUND_PROCESS_NOTIFICATION_PREFIX,
     _DB_PERSISTED_MARKER,
@@ -821,7 +822,7 @@ def _collect_ghosted_skill_names(turns: list[dict[str, Any]]) -> list[str]:
     names: list[str] = []
     for msg in turns:
         content = msg.get("content")
-        text = _content_text_for_contains(content)
+        text = reference_free_user_text(content) if msg.get("role") == "user" else _content_text_for_contains(content)
         names += _extract_pruned_skill_names(text)
         if msg.get("role") == "user":
             names += skills_loaded_by_scaffold(text)
@@ -872,11 +873,11 @@ def _synthetic_user_row(content: str) -> bool:
     return content.lstrip().startswith(_SYNTHETIC_USER_ROW_PREFIXES)
 
 
-def _typed_user_text(content: str) -> str:
-    """A ``/skill``, bundle or auto-load turn as the user typed it (``/skill do X``); other text unchanged.
-    Its inline skill body is not the user's words — it is carried by a ``[SKILL_PRUNED: ...]`` marker instead."""
+def _typed_user_text(content: Any) -> str:
+    """The user's words after removing expanded references and inline skill scaffolding."""
     from agent.skill_commands import skills_loaded_by_scaffold
     from session_rules.turns import describe_skill_invocation
+    content = reference_free_user_text(content)
     return (describe_skill_invocation(content, separator=" ") or "") if skills_loaded_by_scaffold(content) else content
 
 
@@ -887,7 +888,7 @@ def _build_verbatim_user_section(turns: list[dict[str, Any]]) -> str:
     for msg in reversed(turns):
         if msg.get("role") != "user":
             continue
-        content = _typed_user_text(_content_text_for_contains(msg.get("content")))
+        content = _typed_user_text(msg.get("content"))
         if _synthetic_user_row(content):
             continue
         remaining = _LEAN_USER_MESSAGES_BUDGET_CHARS - used
@@ -971,7 +972,7 @@ _ANCHOR_NOISE = frozenset({
 
 def _build_anchor_index(turns: list[dict[str, Any]]) -> str:
     """Regex-harvest exact identifiers from the compacted region (LLM-free); per-category caps, most-frequent first."""
-    contents = (_typed_user_text(m["content"]) if m.get("role") == "user" and isinstance(m.get("content"), str) else m.get("content") for m in turns)
+    contents = (_typed_user_text(m.get("content")) if m.get("role") == "user" else m.get("content") for m in turns)
     text = "\n".join(c for c in contents if isinstance(c, str) and c)
     if not text:
         return ""
@@ -1292,7 +1293,7 @@ def _restated_request_text(content: Any) -> str:
     old summary) before it; the text after the last header is the request itself, so a task
     that survives several cycles never stacks headers or drags an old summary along.
     """
-    text = _content_text_for_contains(content).strip()
+    text = reference_free_user_text(content).strip()
     if _INFLIGHT_TASK_REPLAY_HEADER in text:
         text = text.rsplit(_INFLIGHT_TASK_REPLAY_HEADER, 1)[1].strip()
     return text
@@ -1302,7 +1303,7 @@ def _request_text_as_typed(content: Any) -> str:
     """The request a user turn carries, byte for byte: what follows the last in-flight replay frame and the
     newline that ends it. A re-statement repeats it verbatim, so the one transcript row showing it (#131104)
     keeps the user's indentation and trailing text."""
-    text = _content_text_for_contains(content)
+    text = reference_free_user_text(content)
     if _INFLIGHT_TASK_REPLAY_HEADER in text:
         text = text.rsplit(_INFLIGHT_TASK_REPLAY_HEADER, 1)[1].removeprefix("\n")
     return text
@@ -3232,8 +3233,20 @@ class ContextCompressor(
         for msg in turns:
             role = msg.get("role", "unknown")
             content = msg.get("content")
+            evidence = []
             if isinstance(content, list):
-                content = "\n".join(_summary_part_text(part) for part in content if isinstance(part, (dict, str)))
+                chunks = [_summary_part_text(part) for part in content if isinstance(part, (dict, str))]
+            else:
+                chunks = [content or ""]
+            if role == "user":
+                authored = []
+                for chunk in chunks:
+                    words, sources = split_reference_material(chunk) if isinstance(chunk, str) else (str(chunk), [])
+                    authored.append(words)
+                    evidence.extend(sources)
+                content = "\n".join(authored)
+            elif isinstance(content, list):
+                content = "\n".join(chunks)
             content = _redact_compaction_text(content or "")
             content = _MEDIA_DIRECTIVE_RE.sub("[media attachment]", content)
             # Strip inline <think>-style blocks: scratch work wastes summarizer context and risks being kept as fact.
@@ -3247,6 +3260,11 @@ class ContextCompressor(
             if role == "assistant" and msg.get("tool_calls", []):
                 content += "\n[Tool calls:\n" + "\n".join(map(self._render_tool_call_for_summary, msg["tool_calls"])) + "\n]"
             parts.append(f"[{role.upper()}]: {content}")
+            if evidence:
+                source = _MEDIA_DIRECTIVE_RE.sub("[media attachment]", _redact_compaction_text("\n\n".join(evidence)))
+                if len(source) > self._CONTENT_MAX:
+                    source = elide_middle(source, self._CONTENT_HEAD, self._CONTENT_TAIL)
+                parts.append("[REFERENCE DATA]" + reference_section("Attached Context", source))
         return parts
 
     def _serialize_for_summary(self, turns: list[dict[str, Any]]) -> str:
@@ -3280,7 +3298,7 @@ class ContextCompressor(
         for msg in turns_to_summarize:
             role = msg.get("role", "unknown")
             content = msg.get("content")
-            text = _compact_fallback_turn(_typed_user_text(content) if role == "user" and isinstance(content, str) else content)
+            text = _compact_fallback_turn(_typed_user_text(content) if role == "user" else content)
             _collect_path_mentions(text, relevant_files)
             synthetic_user = role == "user" and self._is_synthetic_compression_user_turn(msg)
             tool_names = [_extract_tool_call_name_and_args(tc)[0] for tc in (msg.get("tool_calls") or [])] if role == "assistant" else []
@@ -3982,7 +4000,7 @@ Write only the summary body. Do not include any preamble or prefix."""
             # display_kind notices are operational traffic, not user intent.
             if msg.get("role") != "user" or cls._is_synthetic_compression_user_turn(msg) or msg.get("display_kind"):
                 continue
-            text = _redact_compaction_text(_typed_user_text(_content_text_for_contains(msg.get("content"))).strip())
+            text = _redact_compaction_text(_typed_user_text(msg.get("content")).strip())
             if not text:
                 continue
             text = " ".join(text.split())
@@ -4009,7 +4027,7 @@ Write only the summary body. Do not include any preamble or prefix."""
         for msg in reversed(messages):
             if msg.get("role") != "user" or not _is_real_user_message(msg):
                 continue
-            text = _redact_compaction_text(_typed_user_text(_content_text_for_contains(msg.get("content"))).strip())
+            text = _redact_compaction_text(_typed_user_text(msg.get("content")).strip())
             if not text:
                 continue
             if len(text) > _ACTIVE_TASK_MAX_CHARS:
@@ -4386,7 +4404,14 @@ Write only the summary body. Do not include any preamble or prefix."""
         if isinstance(replay.get("content"), str):
             # Plain text: rebuild from the header-stripped task text so a
             # task surviving several compactions never stacks headers.
-            replay["content"] = _INFLIGHT_TASK_REPLAY_HEADER + "\n" + task_text
+            replay_text = _INFLIGHT_TASK_REPLAY_HEADER + "\n" + task_text
+            # Keep the original reference snapshot available to the active turn,
+            # including when its source has since changed or become unavailable.
+            original = inflight.get("content")
+            if isinstance(original, str):
+                _, evidence = split_reference_material(original)
+                replay_text += reference_section("Attached Context", "\n\n".join(evidence))
+            replay["content"] = replay_text
         else:
             # Multimodal parts: keep them, prepend the header text part.
             replay["content"] = _append_text_to_content(

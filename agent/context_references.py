@@ -27,6 +27,7 @@ from hermes_cli._subprocess_compat import (
 from hermes_cli.sqlite_safe_read import LiveConnectionError, offline_file_access
 from hermes_cli.sizefmt import format_bytes
 from hermes_platform.resolver.git import inspect_git
+from session_rules.reference_context import reference_section
 
 # ── Plugin context-reference provider API ────────────────────────────────────
 
@@ -258,27 +259,30 @@ async def preprocess_context_references_async(
         for ref in refs[_MAX_EXPANDED_REFERENCES:]
     )
     blocks = [block for _, block in expanded if block]
-    injected_tokens = sum(estimate_tokens_rough(block) for block in blocks)
+    attached = reference_section("Attached Context", "\n\n".join(blocks))
+
+    def warning_section() -> str:
+        return reference_section("Context Warnings", "\n".join(f"- {warning}" for warning in warnings))
+
+    notices = warning_section()
+    injected_tokens = estimate_tokens_rough(notices + attached) if notices or attached else 0
     result = ContextReferenceResult(
         message=message, original_message=message, references=refs, warnings=warnings, injected_tokens=injected_tokens
     )
 
+    if soft_limit < injected_tokens <= hard_limit:
+        warnings.append(f"@ context injection warning: {injected_tokens} tokens exceeds the 25% soft limit ({soft_limit}).")
+        notices = warning_section()
+        injected_tokens = result.injected_tokens = estimate_tokens_rough(notices + attached)
     if injected_tokens > hard_limit:
         warnings.append(f"@ context injection refused: {injected_tokens} tokens exceeds the 50% hard limit ({hard_limit}).")
         result.blocked = True
         return result
-    if injected_tokens > soft_limit:
-        warnings.append(f"@ context injection warning: {injected_tokens} tokens exceeds the 25% soft limit ({soft_limit}).")
 
     # The `@file:`/`@folder:` tokens stay where the user typed them: the token IS the
     # reference (clients render it as an inline chip); stripping it left a hole in the
     # sentence and forced the desktop to re-derive refs from the attached block.
-    final = message
-    if warnings:
-        final = f"{final}\n\n--- Context Warnings ---\n" + "\n".join(f"- {warning}" for warning in warnings)
-    if blocks:
-        final = f"{final}\n\n--- Attached Context ---\n\n" + "\n\n".join(blocks)
-    result.message = final.strip()
+    result.message = (message + notices + attached).strip()
     result.expanded = bool(blocks or warnings)
     return result
 

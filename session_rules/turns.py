@@ -16,6 +16,7 @@ from typing import Any, Optional
 from uuid import uuid4
 
 from persistence.conversation.messages import CONTENT_JSON_PREFIX, CONTENT_REFUSED_DISPLAY_KIND
+from session_rules.reference_context import without_reference_material
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +73,13 @@ def flatten_message_text(content: Any, *, sep: str = "\n") -> str:
         return str(content)
     except Exception:  # health: allow BLE001 -- content whose str() raises renders as no text
         return ""
+
+
+def reference_free_user_text(content: Any) -> str:
+    """Read each text part separately so an old reference footer cannot swallow the next part."""
+    if isinstance(content, list):
+        return "\n".join(clean for part in content if (clean := without_reference_material(_text_from_part(part))))
+    return without_reference_material(flatten_message_text(content))
 
 
 def is_content_blank(content: Any) -> bool:
