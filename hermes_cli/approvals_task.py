@@ -27,11 +27,14 @@ def task_command(args):
         print(json.dumps(result, ensure_ascii=True, indent=2))
         return 0
     if not result["approvals"]:
-        print("No indexed exact tool approvals for this task in the current profile.")
+        print("No indexed tool approvals for this task in the current profile.")
     for entry in result["approvals"]:
         print(f"{entry['tool']} ({entry['lane']})  {entry['status']}  approval={entry['approval_id']}")
+        if entry["proposal_id"]:
+            print(f"  proposal={entry['proposal_id']}")
         if entry["receipt_id"]:
-            print(f"  dispatch={entry['dispatch_state']}  receipt={entry['receipt_id']}")
+            role = entry.get("dispatch_role", "dispatch")
+            print(f"  {role}={entry['dispatch_state']}  receipt={entry['receipt_id']}")
         if entry["reviewed_effect"]:
             print(f"  operator outcome={entry['reviewed_effect']}")
     if result["next_before"] is not None:

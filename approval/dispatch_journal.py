@@ -282,6 +282,11 @@ class _Dispatch:
 _current: ContextVar[_Dispatch | None] = ContextVar("adele_tool_dispatch", default=None)
 
 
+def current_tool_identity(name: str) -> ToolCallIdentity | None:
+    dispatch = _current.get()
+    return dispatch.identity if dispatch is not None and dispatch.tool_name == name else None
+
+
 def has_enclosing_dispatch(identity: ToolCallIdentity | None, name: str) -> bool:
     current = _current.get()
     return current is not None and current.identity == identity and current.tool_name == name

@@ -6,6 +6,7 @@ import hashlib
 import json
 import secrets
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from approval.intent_journal import open_intent_journal
@@ -45,6 +46,12 @@ def _connect():
 
 def _schema(conn):
     conn.execute("""
+        CREATE TABLE IF NOT EXISTS staged_task_states (
+            approval_key TEXT PRIMARY KEY, proposal TEXT NOT NULL, fingerprint TEXT NOT NULL,
+            state TEXT NOT NULL, expires_at REAL, updated_at REAL NOT NULL
+        )
+    """)
+    conn.execute("""
         CREATE TABLE IF NOT EXISTS reviews (
             profile TEXT NOT NULL, subsystem TEXT NOT NULL, proposal TEXT NOT NULL,
             reviewer TEXT NOT NULL, token TEXT NOT NULL UNIQUE, digest TEXT NOT NULL,
@@ -64,6 +71,37 @@ def _schema(conn):
 
 def _scope(subsystem: str, proposal: str) -> tuple[str, str, str]:
     return str(get_hermes_home().resolve()), subsystem, proposal
+
+
+@contextmanager
+def staging_task(record):
+    from approval.dispatch_journal import current_tool_identity
+    from approval.task_status import record_task
+
+    subsystem = record["subsystem"]
+    tool = {"memory": "memory", "skills": "skill_manage"}.get(subsystem)
+    identity = current_tool_identity(tool) if tool else None
+    scope = _scope(subsystem, record["id"])
+    if identity is None or identity.profile != scope[0]:
+        yield
+        return
+    key = digest(scope)
+    # Reserve attribution before publishing the JSON file. Neither the payload nor
+    # the review token belongs in the task listing. A crash leaves a distinguishable
+    # provisional state; reviewing the exact file can advance it.
+    with transaction(_connect(), immediate=True) as conn:
+        record_task(conn, identity, "", tool, staged_key=key)
+        conn.execute("INSERT INTO staged_task_states VALUES (?,?,?,'staging',NULL,?)",
+                     (key, record["id"], digest(record), time.time()))
+    yield
+    with transaction(_connect(), immediate=True) as conn:
+        conn.execute("UPDATE staged_task_states SET state='pending',updated_at=? "
+                     "WHERE approval_key=? AND state='staging'", (time.time(), key))
+
+
+def _task_decision(conn, scope, state, expires_at=None):
+    conn.execute("UPDATE staged_task_states SET state=?,expires_at=?,updated_at=? WHERE approval_key=?",
+                 (state, expires_at, time.time(), digest(scope)))
 
 
 def _attempt(conn, scope):
@@ -90,6 +128,10 @@ def issue(subsystem: str, record: dict, reviewer: str, base: str, fleet_version:
         _check_unclaimed(conn, scope)
         if read_pending(subsystem, record["id"]) != record:
             raise StagedIntentError("The proposal changed while being reviewed. Open it again.")
+        indexed = conn.execute("SELECT fingerprint,state FROM staged_task_states WHERE approval_key=?",
+                               (digest(scope),)).fetchone()
+        if indexed and (indexed["fingerprint"] != fingerprint or indexed["state"] == "denied"):
+            raise StagedIntentError("This proposal no longer matches the original task or has been rejected.")
         now = time.time()
         conn.execute("DELETE FROM reviews WHERE expires_at<=?", (now,))
         conn.execute(
@@ -98,6 +140,9 @@ def issue(subsystem: str, record: dict, reviewer: str, base: str, fleet_version:
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (*scope, reviewer, token, fingerprint, base, fleet_version, now + ttl),
         )
+        latest = conn.execute("SELECT MAX(expires_at) FROM reviews WHERE profile=? AND subsystem=? AND proposal=?",
+                              scope).fetchone()[0]
+        _task_decision(conn, scope, "awaiting_decision", latest)
     return f"{record['id']}.{token}"
 
 
@@ -124,16 +169,21 @@ def claim(subsystem: str, reference: str, reviewer: str, *, read_pending) -> tup
             (*scope, reviewer, review["digest"], time.time()),
         )
         conn.execute("DELETE FROM reviews WHERE profile=? AND subsystem=? AND proposal=?", scope)
+        _task_decision(conn, scope, "applying")
     return record, ReviewedWrite(review["base"], review["fleet_version"], review["expires_at"])
 
 
 def finish(subsystem: str, proposal: str, *, applied: bool) -> None:
     with transaction(_connect(), immediate=True) as conn:
-        conn.execute(
+        scope = _scope(subsystem, proposal)
+        state = "applied" if applied else "refused"
+        changed = conn.execute(
             """UPDATE attempts SET state=?, updated_at=?
                WHERE profile=? AND subsystem=? AND proposal=? AND state='applying'""",
-            ("applied" if applied else "refused", time.time(), *_scope(subsystem, proposal)),
+            (state, time.time(), *scope),
         )
+        if changed.rowcount:
+            _task_decision(conn, scope, state)
 
 
 def reject(subsystem: str, proposal: str, *, discard_pending) -> bool:
@@ -142,7 +192,18 @@ def reject(subsystem: str, proposal: str, *, discard_pending) -> bool:
         row = _attempt(conn, scope)
         if row is not None and row["state"] == "applying":
             _check_unclaimed(conn, scope)
-        if not discard_pending(subsystem, proposal):
+        indexed = conn.execute("SELECT 1 FROM staged_task_states WHERE approval_key=?",
+                               (digest(scope),)).fetchone()
+        if indexed:
+            from approval.write_approval import _pending_path
+
+            if not _pending_path(subsystem, proposal).is_file():
+                return False
+        elif not discard_pending(subsystem, proposal):
             return False
         conn.execute("DELETE FROM reviews WHERE profile=? AND subsystem=? AND proposal=?", scope)
-    return True
+        if row is None:
+            _task_decision(conn, scope, "denied")
+    # Persist an indexed refusal before removing the proposal. A crash between
+    # the two leaves a discardable file, but no review can authorize it again.
+    return discard_pending(subsystem, proposal) if indexed else True

@@ -20,7 +20,7 @@ def build_approvals_parser(subparsers, *, cmd_approvals: Callable) -> None:
         dest="approvals_command", metavar="<subcommand>")
 
     task_parser = approvals_subparsers.add_parser(
-        "task", help="Inspect the current profile's exact tool approvals and dispatch receipts for a task")
+        "task", help="Inspect the current profile's tool approvals, staged write decisions and task receipts")
     task_parser.add_argument("task_id", help="Runtime task ID, or Kanban card ID when --board is supplied")
     task_parser.add_argument("--board", help="Canonical Kanban board slug of the originating worker")
     task_parser.add_argument("--limit", type=int, default=50, help="Page size from 1 to 200 (default 50)")
