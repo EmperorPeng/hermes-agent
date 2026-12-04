@@ -536,7 +536,8 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     operateAdeleRun: (action: RunAction, selection: RunSelection) =>
       ipcRenderer.invoke('hermes:adele:card-run-control', action, selection),
     compareAdeleTaskApproval: (board: string, taskId: string) => ipcRenderer.invoke('hermes:adele:task-approval-receipt', board, taskId),
-    readAdeleStopReceipt: () => ipcRenderer.invoke('hermes:adele:stop-receipt')
+    readAdeleStopReceipt: () => ipcRenderer.invoke('hermes:adele:stop-receipt'),
+    submitAdeleEmergencyStop: (language: 'ko' | 'en') => ipcRenderer.invoke('hermes:adele:submit-emergency-stop', language)
   } : {}),
   getRecentLogs: () => ipcRenderer.invoke('hermes:logs:recent'),
   // Fire-and-forget: persists a renderer error-boundary catch (with component

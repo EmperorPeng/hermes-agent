@@ -1,4 +1,6 @@
 import { lazy, Suspense, useState } from 'react'
+import { LOCAL_CONNECTION_ID } from '@hermes/shared'
+import { useStore } from '@nanostores/react'
 
 import { composerPanelCard } from '@/components/chat/composer-dock'
 import { Button } from '@/components/ui/button'
@@ -18,12 +20,15 @@ import { useI18n } from '@/i18n'
 import { Activity, Clipboard, FileText, FolderOpen, type IconComponent, ImageIcon, Link, MessageSquareText } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import { isMainWindow } from '@/store/windows'
+import { $activeConnectionId } from '@/store/connections'
 
 import { useComposerAttachmentProviders } from './contrib'
 import { GHOST_ICON_BTN } from './controls'
 import type { ChatBarState } from './types'
 
 const SNIPPET_KEYS = ['codeReview', 'implementationPlan', 'explainThis']
+const AdeleFleetControls = lazy(() => import('@/app/settings/adele-fleet-controls')
+  .then(module => ({ default: module.AdeleFleetControls })))
 const AdeleChatTaskPanel = lazy(() => import('@/app/settings/adele-task-status-row')
   .then(module => ({ default: module.AdeleChatTaskPanel })))
 
@@ -48,9 +53,14 @@ export function ContextMenu({
   // easier to grow with search / descriptions, and no positioning math.
   const [snippetsOpen, setSnippetsOpen] = useState(false)
   const [tasksOpen, setTasksOpen] = useState(false)
+  const [fleetOpen, setFleetOpen] = useState(false)
+  const activeConnection = useStore($activeConnectionId)
+  const showFleet = (ownerConnection ?? activeConnection) === LOCAL_CONNECTION_ID && isMainWindow() &&
+    Boolean(window.hermesDesktop?.submitAdeleEmergencyStop)
   const showTasks = Boolean(window.hermesDesktop?.readAdeleTaskStatus) && isMainWindow()
   const korean = locale.startsWith('ko')
   const tasksTitle = korean ? '아델 작업 상태' : 'Adele task status'
+  const fleetTitle = korean ? '플릿 긴급 중지 및 상태' : 'Fleet emergency stop and status'
   // `composer.attachments` contributions — plugin/core-registered rows that
   // extend this menu through the same registry as every other surface.
   const attachmentProviders = useComposerAttachmentProviders()
@@ -105,6 +115,7 @@ export function ContextMenu({
             {c.promptSnippets}
           </ContextMenuItem>
           {showTasks && <ContextMenuItem icon={Activity} onSelect={() => setTasksOpen(true)}>{tasksTitle}</ContextMenuItem>}
+          {showFleet && <ContextMenuItem icon={Activity} onSelect={() => setFleetOpen(true)}>{fleetTitle}</ContextMenuItem>}
 
           {attachmentProviders.length > 0 && <DropdownMenuSeparator />}
           {attachmentProviders.map(provider => (
@@ -129,6 +140,18 @@ export function ContextMenu({
       </DropdownMenu>
 
       <PromptSnippetsDialog onInsertText={onInsertText} onOpenChange={setSnippetsOpen} open={snippetsOpen} />
+      {showFleet && fleetOpen && <Dialog open onOpenChange={setFleetOpen}>
+        <DialogContent blurBackdrop={false} className="sm:max-w-2xl" onCloseAutoFocus={event => {
+          if (onReturnToDraft) { event.preventDefault(); onReturnToDraft() }
+        }}>
+          <DialogHeader>
+            <DialogTitle>{fleetTitle}</DialogTitle>
+            <DialogDescription>{korean ? '이 PC에 설정된 WSL 플릿의 모든 프로필에 적용됩니다.' :
+              'Fleet-wide controls apply to every profile in the WSL fleet configured on this PC.'}</DialogDescription>
+          </DialogHeader>
+          <Suspense fallback={<p role="status">{t.common.loading}</p>}><AdeleFleetControls /></Suspense>
+        </DialogContent>
+      </Dialog>}
       {showTasks && tasksOpen && <Dialog open onOpenChange={setTasksOpen}>
         <DialogContent blurBackdrop={false} className="sm:max-w-2xl" onCloseAutoFocus={event => {
           if (onReturnToDraft) { event.preventDefault(); onReturnToDraft() }
