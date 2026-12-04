@@ -398,6 +398,8 @@ When producing the Word document, include that attribution in the quote paragrap
 paragraph. Review checks the signed source version and the actual Word text. `document-status`
 reports the current state of each citation. A changed source or a withdrawn approval requires
 review before publishing a new copy.
+`document-dependents` on the source card lists signed plans and outputs using its selected paragraphs,
+including the approval and paragraph number even when the source file has no registered external copy.
 
 Run `hermes kanban prepare-project-search CUSTOMER PROJECT --tenant TENANT` to prepare
 that project's signed Word files for repeated substring searches. The command processes one
