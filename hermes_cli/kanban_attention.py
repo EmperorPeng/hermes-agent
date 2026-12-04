@@ -64,17 +64,26 @@ def _deferred_by(recorded, suggestion, mode, gap_active, now):
     return "minimum_interval" if gap_active else None
 
 
-def feed(conn, tenant, hours, gap_minutes):
+def presence_snapshot(conn, scope, now):
+    """Read the effective intervention mode without fetching personal work or a calendar."""
     from hermes_cli.kanban_attention_calendar import calendar_presence
-    now = int(time.time())
-    if not 0 <= gap_minutes <= 1440:
-        raise ValueError("Choose a notification interval between 0 and 1440 minutes")
-    scope = (_owner(), tenant or "")
+
     pref = conn.execute("SELECT mode,until_at FROM work_attention_presence WHERE owner=? AND tenant=?", scope).fetchone()
     if pref and pref["mode"] != "auto" and (pref["until_at"] is None or pref["until_at"] > now):
         mode, origin, transition = pref["mode"], "operator", pref["until_at"]
     else:
         mode, origin, transition = calendar_presence(conn, scope, now)
+    return {"mode": mode, "source": origin, "as_of": now, "next_change": transition,
+            "configured": pref["mode"] if pref else "auto", "configured_until": pref["until_at"] if pref else None}
+
+
+def feed(conn, tenant, hours, gap_minutes):
+    now = int(time.time())
+    if not 0 <= gap_minutes <= 1440:
+        raise ValueError("Choose a notification interval between 0 and 1440 minutes")
+    scope = (_owner(), tenant or "")
+    presence = presence_snapshot(conn, scope, now)
+    mode, origin, transition = presence["mode"], presence["source"], presence["next_change"]
     last = conn.execute("SELECT MAX(shown_at) FROM work_attention_responses WHERE owner=? AND tenant=?", scope).fetchone()[0]
     changes = [transition] if transition is not None else []
     if last is not None:

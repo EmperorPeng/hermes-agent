@@ -8,6 +8,8 @@ import json
 import os
 import sqlite3
 import stat
+import time
+from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
 
@@ -31,6 +33,7 @@ STATUS_VERB = "adele-stop-status"
 STOP_RECEIPT_VERB = "adele-stop-receipt"
 TASK_STATUS_VERB = "adele-task-status"
 TASK_RUNS_VERB = "adele-task-runs"
+PRESENCE_VERB = "adele-personal-presence"
 TASK_REVIEW_VERB = "adele-task-review"
 RUN_STOP_INSPECT_VERB = "adele-kanban-run-stop-inspect"
 RUN_CANCEL_VERB = "adele-kanban-run-cancel"
@@ -206,6 +209,37 @@ def register_control_verbs(server, home: Path) -> None:
                 "gateway_work": asdict(gateway_work_observation(state, observations, required_homes)),
                 "observations_digest": gateway_observation_digest(observations) if observations else None}
 
+    def presence(params, _peer):
+        from hermes_cli.adele_control import valid_board, valid_status_request_id
+        from hermes_cli.kanban_attention import presence_snapshot
+        from hermes_cli.kanban_commitments import _owner
+        from hermes_cli.kanban_operator_review import fleet_board_path
+
+        if (set(params) != {"fleet_id", "request_id", "profile"} or not valid_status_request_id(params["request_id"])
+                or not isinstance(params["profile"], str) or not params["profile"].isprintable()
+                or not 0 < len(params["profile"]) <= 256):
+            raise ValueError("Invalid personal presence query")
+        root = fleet_root()
+        policy = _trusted_policy(root)
+        if params["fleet_id"] != policy["fleet_id"]:
+            return {"state": "unavailable", "code": "target_unverified"}
+        unavailable = {"state": "unavailable", "code": "presence_unavailable", **params}
+        scope = policy.get("personal_presence")
+        if (not isinstance(scope, dict) or scope.get("gateway_home") != str(home.resolve())
+                or scope.get("profile") != params["profile"] or params["profile"] != _owner()
+                or not valid_board(scope.get("board")) or not isinstance(scope.get("tenant"), str)
+                or len(scope["tenant"]) > 256 or (scope["tenant"] and not scope["tenant"].isprintable())):
+            return unavailable
+        try:
+            path = fleet_board_path(root, scope["board"])
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as conn:
+                conn.row_factory = sqlite3.Row
+                conn.execute("BEGIN")
+                observed = presence_snapshot(conn, (params["profile"], scope["tenant"]), int(time.time()))
+        except (OSError, ValueError, RuntimeError, TypeError, sqlite3.Error):
+            return unavailable
+        return {"state": "available", **params, "board": scope["board"], "tenant": scope["tenant"], "presence": observed}
+
     def stop_receipt(params, _peer):
         from hermes_cli.adele_control import valid_receipt_query
 
@@ -373,6 +407,7 @@ def register_control_verbs(server, home: Path) -> None:
         STOP_RECEIPT_VERB: stop_receipt,
         TASK_STATUS_VERB: lambda params, _peer: task_query(params),
         TASK_RUNS_VERB: lambda params, _peer: task_query(params, history=True),
+        PRESENCE_VERB: presence,
         TASK_REVIEW_VERB: lambda params, _peer: task_query(params, review=True),
         KANBAN_APPROVE_VERB: lambda params, _peer: signed_control(KANBAN_APPROVE_VERB, params),
         RUN_STOP_INSPECT_VERB: lambda params, _peer: signed_control(RUN_STOP_INSPECT_VERB, params),
