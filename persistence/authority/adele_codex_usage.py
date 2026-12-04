@@ -8,9 +8,11 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 from uuid import uuid4
 
 from hermes_cli.home_data_layout import ADELE_RUNTIME_DIR
+from persistence.authority import adele_codex_receipts as receipts
 from persistence.authority.adele_worker_lifetime import _open_lock
 
 _RECORD_LIMIT = 16 * 1024
@@ -63,6 +65,14 @@ class CodexUsageSlot:
                     record["turn_id"] = turn_id
                     pending_end += len(line) + 1
                 elif entry.get("state") == "resolved":
+                    stamp = entry.get("resolved_at")
+                    if (not isinstance(stamp, str) or not stamp.endswith("+00:00")
+                            or datetime.fromisoformat(stamp).tzinfo is None):
+                        raise ValueError("Invalid Codex resolution time")
+                    if "decision" in entry or "scope" in entry:
+                        for key in ("decision", "scope"):
+                            if not isinstance(entry.get(key), str) or not re.fullmatch(r"[0-9a-f]{64}", entry[key]):
+                                raise ValueError("Invalid Codex receipt identity")
                     record.update(entry)
                 else:
                     raise ValueError("Invalid Codex usage record state")
@@ -89,8 +99,17 @@ class CodexUsageSlot:
             raise CodexUsageUnavailable("Adèle could not save the Codex usage reservation") from exc
 
     def require_available(self) -> None:
-        if self.read()["state"] == "pending":
+        record = self.read()
+        if record["state"] == "pending":
             raise CodexUsageUnavailable("Adèle is holding Codex usage until an earlier operation is reconciled")
+        if record["state"] == "resolved" and "decision" in record:
+            self._archive_resolution(record)
+
+    def _archive_resolution(self, record):
+        try:
+            receipts.save_receipt(self._root, record)
+        except (OSError, sqlite3.Error) as exc:
+            raise CodexUsageUnavailable("Adèle could not preserve the Codex reconciliation receipt") from exc
 
     def begin(self, operation: str, thread_id: str) -> None:
         """Persist uncertainty before the RPC can leave this process."""
@@ -127,16 +146,25 @@ class CodexUsageSlot:
         """Release after a proven terminal response or a known pre-dispatch refusal."""
         self._write(None)
 
-    def reconcile(self, hold_id: str, *, subject: str, request_id: str, evidence_ref: str) -> bool:
+    def reconcile(self, hold_id: str, *, subject: str, request_id: str, evidence_ref: str,
+                  scope: str, decision: str) -> bool:
         record, pending_end = self._read()
+        if record["state"] == "resolved" and record.get("hold_id") == hold_id and record.get("decision") == decision:
+            if record["scope"] != scope or record["resolved_at"] <= receipts.cutoff():
+                raise CodexUsageConflict("Adele reconciliation is outside this receipt's scope or retention period")
+            self._archive_resolution(record)
+            return True
+        # Older resolutions had no issuing Gateway identity. Do not attribute them to a profile retroactively.
         if (record["state"] == "resolved" and record.get("hold_id") == hold_id
                 and record.get("subject") == subject and record.get("request_id") == request_id
-                and record.get("evidence_ref") == evidence_ref):
+                and record.get("evidence_ref") == evidence_ref and record.get("resolved_at", "") > receipts.cutoff()):
             return True
         if record["state"] != "pending" or record.get("hold_id") != hold_id:
             raise CodexUsageConflict("Adele reconciliation refers to a different Codex usage hold")
-        self._write({"hold_id": hold_id, "state": "resolved", "subject": subject, "request_id": request_id,
-                     "evidence_ref": evidence_ref, "resolved_at": datetime.now(UTC).isoformat()}, offset=pending_end)
+        resolved = {"hold_id": hold_id, "state": "resolved", "scope": scope, "decision": decision,
+                    "resolved_at": datetime.now(UTC).isoformat()}
+        self._write(resolved, offset=pending_end)
+        self._archive_resolution({**record, **resolved})
         return False
 
 
@@ -171,6 +199,11 @@ def read_codex_usage_hold(root: Path) -> dict:
     try:
         with codex_usage_slot(root, create=False) as slot:
             record = slot.read()
+            if record["state"] == "resolved":
+                if record.get("resolved_at", "") <= receipts.cutoff():
+                    return {"state": "idle"}
+                if "scope" in record:
+                    return {"state": "resolved"}  # Historical details require the issuing operator's signed request.
             fields = {"state", "hold_id", "operation", "recorded_at"}
             status = {name: record[name] for name in fields if name in record}
             if record["state"] == "pending":
@@ -185,3 +218,36 @@ def read_codex_usage_hold(root: Path) -> dict:
         return {"state": "active"}
     except CodexUsageUnavailable:
         return {"state": "unavailable"}
+
+
+def read_codex_resolution(root: Path, scope: str, decision: str) -> dict | None:
+    archived = receipts.read_receipt(root, scope, decision)
+    if archived is not None:
+        return archived
+    # A crash may have persisted the resolution but not yet copied it into the archive.
+    # The next dispatch archives this exact slot record before replacing it.
+    try:
+        with codex_usage_slot(root, create=False) as slot:
+            record = slot.read()
+            if (record["state"] == "resolved" and record.get("scope") == scope
+                    and record.get("decision") == decision and record["resolved_at"] > receipts.cutoff()):
+                return {key: record[key] for key in ("hold_id", "operation", "resolved_at")}
+    except (FileNotFoundError, CodexUsageBusy):
+        pass
+    return None
+
+
+def prune_codex_receipts():
+    from hermes_constants import get_default_hermes_root
+
+    if os.name != "posix":
+        return
+    root = get_default_hermes_root().resolve()
+    receipts.prune_receipts(root)
+    try:
+        with codex_usage_slot(root, create=False) as slot:
+            record = slot.read()
+            if record["state"] == "resolved" and record.get("resolved_at", "") <= receipts.cutoff():
+                slot.finish()
+    except (FileNotFoundError, CodexUsageBusy):
+        pass

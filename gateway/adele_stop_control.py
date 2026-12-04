@@ -15,7 +15,7 @@ from pathlib import Path
 
 from hermes_constants import get_default_hermes_root
 from persistence.authority.adele_codex_usage import (
-    CodexUsageBusy, CodexUsageConflict, CodexUsageUnavailable, codex_usage_slot, read_codex_usage_hold,
+    CodexUsageBusy, CodexUsageConflict, CodexUsageUnavailable, codex_usage_slot, read_codex_resolution, read_codex_usage_hold,
 )
 from persistence.authority.adele_stop import (
     StopControlConflict,
@@ -420,7 +420,7 @@ def register_control_verbs(server, home: Path) -> None:
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
             return {"state": "unavailable", "code": "document_unconfirmed", **identity}
 
-    def signed_control(verb, params):
+    def signed_control(verb, params, *, receipt_only=False):
         root = fleet_root()
         try:
             subject, request, policy = _authorize(root, verb, params)
@@ -520,12 +520,26 @@ def register_control_verbs(server, home: Path) -> None:
                 result["exit_observation_id"] = request["exit_observation_id"]
             return result
         if verb == CODEX_RECONCILE_VERB:
+            from hermes_cli.kanban_operator_review import review_digest
+            from persistence.authority.adele_codex_receipts import read_receipt
+
+            decision = review_digest(params)
+            scope = review_digest([policy["fleet_id"], str(home.resolve()), subject])
             try:
+                if receipt_only:
+                    archived = read_codex_resolution(root, scope, decision)
+                    if archived is None:
+                        return {"state": "unavailable", "code": "codex_receipt_unavailable", **identity}
+                    return {"state": "available", "resolution": "operator_reconciled",
+                            "decision_sha256": decision, **archived, **identity}
+                archived = read_receipt(root, scope, decision)
+                if archived is not None:
+                    return {"status": "accepted", "replayed": True, "hold_id": archived["hold_id"], **identity}
                 with codex_usage_slot(root, create=False) as slot:
-                    replayed = slot.reconcile(subject=subject, **request)
+                    replayed = slot.reconcile(subject=subject, scope=scope, decision=decision, **request)
             except (FileNotFoundError, CodexUsageBusy, CodexUsageConflict):
                 return {"status": "rejected", "code": "control_conflict", **identity}
-            except CodexUsageUnavailable:
+            except (CodexUsageUnavailable, OSError, sqlite3.Error):
                 return {"status": "unconfirmed", "code": "codex_usage_unavailable", **identity}
             return {"status": "accepted", "replayed": replayed, "hold_id": request["hold_id"], **identity}
         review_id = None
@@ -576,6 +590,7 @@ def register_control_verbs(server, home: Path) -> None:
         REVIEW_VERB: lambda params, _peer: signed_control(REVIEW_VERB, params),
         REARM_VERB: lambda params, _peer: signed_control(REARM_VERB, params),
         CODEX_RECONCILE_VERB: lambda params, _peer: signed_control(CODEX_RECONCILE_VERB, params),
+        "adele-codex-usage-receipt": lambda params, _peer: signed_control(CODEX_RECONCILE_VERB, params, receipt_only=True),
         TOOL_RECONCILE_VERB: lambda params, _peer: signed_control(TOOL_RECONCILE_VERB, params),
         TOOL_EXIT_VERB: lambda params, _peer: signed_control(TOOL_EXIT_VERB, params),
     })
