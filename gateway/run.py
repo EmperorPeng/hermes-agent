@@ -4243,6 +4243,7 @@ def _start_gateway_housekeeping(
     from cron.usage_audit import prune_usage_audit
     from hermes_cli.dashboard_auth.audit import prune_dashboard_audit
     from persistence.authority.adele_codex_usage import prune_codex_receipts
+    from approval.preference_formation import prune_observations
     from hermes_cli.plugins_idle_tasks import IdleTaskFence
     chores: list[tuple[int, str, Any]] = [
         # First every tick: re-stamp ``updated_at`` in gateway_state.json so it is a real heartbeat.
@@ -4261,6 +4262,7 @@ def _start_gateway_housekeeping(
         (60, "Cron usage audit retention", profile_scoped_chore(runner, prune_usage_audit)),
         (60, "Dashboard auth audit retention", profile_scoped_chore(runner, prune_dashboard_audit)),
         (60, "Fleet Codex reconciliation receipt retention", prune_codex_receipts),
+        (60, "Preference observation retention", prune_observations),
         (60, "Paste sweep", _housekeeping_paste_sweep)]
     # Low disk + auto-prune undecided: ask on the home channel (two syscalls; snoozed per post).
     chores.append((1, "Auto-prune low-disk prompt", lambda: maybe_post_auto_prune_prompt(runner, loop)))

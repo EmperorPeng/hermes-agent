@@ -82,7 +82,22 @@ def stage_write(subsystem: str, payload: dict[str, Any], *, summary: str, origin
         from agent.redaction.memory import MEMORY_PRIVACY_ERROR, MemoryPrivacyError, contains_protected_memory
         if contains_protected_memory([payload, summary, origin]):
             raise MemoryPrivacyError(MEMORY_PRIVACY_ERROR)
+        if origin == "background_review" and payload.get("formation"):
+            from approval.dispatch_journal import current_tool_identity
+            from approval.staged_intent import digest
+            from tools.memory_tool_store import MemoryStore
+            identity = current_tool_identity("memory")
+            pid = digest([get_hermes_home().resolve().as_posix(), payload, identity.task if identity else ""])[:32]
+            with MemoryStore._file_lock(_pending_path(MEMORY, "profile-suggestions").with_suffix(".index")):
+                current = get_pending(MEMORY, pid)
+                if current is not None:
+                    return current
+                return _save_pending(subsystem, pid, payload, summary, origin)
     pid = uuid.uuid4().hex
+    return _save_pending(subsystem, pid, payload, summary, origin)
+
+
+def _save_pending(subsystem, pid, payload, summary, origin):
     record = {
         "id": pid, "subsystem": subsystem, "action": payload.get("action", ""),
         "summary": (summary or "").strip(), "origin": origin or "foreground",

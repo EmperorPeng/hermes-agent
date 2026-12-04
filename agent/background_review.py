@@ -1332,6 +1332,10 @@ def _run_review_fork(
         from tools.skill_manager_guards import _reset_background_review_read_marks
 
         _reset_background_review_read_marks()
+    from approval.preference_formation import review_conversation
+    has_user_turn = any(isinstance(message, dict) and message.get("role") == "user" and message.get("content")
+                        for message in messages_snapshot)
+    observation = review_conversation.set(st.accounting_session_id if not explicit and review_memory and has_user_turn else None)
     try:
         if review_run is None or review_run.begin_request(st.review_agent):
             # Routed -> digest (cache cold anyway); same model -> full snapshot (warm cache reads).
@@ -1344,6 +1348,7 @@ def _run_review_fork(
                 conversation_history=_digest_history(messages_snapshot) if _routed else messages_snapshot,
             )
     finally:
+        review_conversation.reset(observation)
         clear_thread_tool_whitelist()
         # Attribute usage to the PARENT session. Snapshot BEFORE unregister/close so counters
         # survive teardown, and in this finally so a fork that consumed tokens then raised is

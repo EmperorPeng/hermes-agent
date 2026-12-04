@@ -23,6 +23,7 @@ class ReviewedWrite:
     base: str
     fleet_version: str | None
     expires_at: float
+    observations: dict | None = None
 
     def require_current(self) -> None:
         from agent.estop import FleetExecutionBlocked, require_fleet_execution_version
@@ -45,6 +46,8 @@ def _connect():
 
 
 def _schema(conn):
+    from approval.preference_formation import schema as preference_schema
+    preference_schema(conn)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS staged_task_states (
             approval_key TEXT PRIMARY KEY, proposal TEXT NOT NULL, fingerprint TEXT NOT NULL,
@@ -126,6 +129,7 @@ def issue(subsystem: str, record: dict, reviewer: str, base: str, fleet_version:
     token = secrets.token_hex(16)
     with transaction(_connect(), immediate=True) as conn:
         _check_unclaimed(conn, scope)
+        _require_formed(conn, scope, record, base)
         if read_pending(subsystem, record["id"]) != record:
             raise StagedIntentError("The proposal changed while being reviewed. Open it again.")
         indexed = conn.execute("SELECT fingerprint,state FROM staged_task_states WHERE approval_key=?",
@@ -163,6 +167,10 @@ def claim(subsystem: str, reference: str, reviewer: str, *, read_pending) -> tup
         record = read_pending(subsystem, proposal)
         if record is None or digest(record) != review["digest"]:
             raise StagedIntentError("The reviewed proposal changed or was removed. Open a new review.")
+        observations = _require_formed(conn, scope, record, review["base"])
+        if observations:
+            conn.executemany("INSERT INTO preference_claims(profile, entry, proposal) VALUES (?,?,?)",
+                             [(scope[0], entry, proposal) for entry in observations])
         conn.execute(
             """INSERT INTO attempts (profile, subsystem, proposal, reviewer, digest, state, updated_at)
                VALUES (?, ?, ?, ?, ?, 'applying', ?)""",
@@ -170,7 +178,7 @@ def claim(subsystem: str, reference: str, reviewer: str, *, read_pending) -> tup
         )
         conn.execute("DELETE FROM reviews WHERE profile=? AND subsystem=? AND proposal=?", scope)
         _task_decision(conn, scope, "applying")
-    return record, ReviewedWrite(review["base"], review["fleet_version"], review["expires_at"])
+    return record, ReviewedWrite(review["base"], review["fleet_version"], review["expires_at"], observations)
 
 
 def finish(subsystem: str, proposal: str, *, applied: bool) -> None:
@@ -184,6 +192,26 @@ def finish(subsystem: str, proposal: str, *, applied: bool) -> None:
         )
         if changed.rowcount:
             _task_decision(conn, scope, state)
+            if subsystem == "memory":
+                conn.execute("DELETE FROM preference_claims WHERE profile=? AND proposal=?", (scope[0], proposal))
+
+
+def _formation(subsystem, record):
+    if subsystem == "memory" and record and record.get("origin") == "background_review":
+        payload = record["payload"]
+        if payload.get("target") == "user":
+            return payload.get("formation")
+    return None
+
+
+def _require_formed(conn, scope, record, base):
+    from approval.preference_formation import assess
+    formation = _formation(scope[1], record)
+    if formation:
+        ready, detail, observations = assess(conn, scope[0], base, formation)
+        if not ready:
+            raise StagedIntentError(f"Waiting for repeated observations before profile promotion.\n{detail}")
+        return observations
 
 
 def reject(subsystem: str, proposal: str, *, discard_pending) -> bool:
@@ -194,7 +222,9 @@ def reject(subsystem: str, proposal: str, *, discard_pending) -> bool:
             _check_unclaimed(conn, scope)
         indexed = conn.execute("SELECT 1 FROM staged_task_states WHERE approval_key=?",
                                (digest(scope),)).fetchone()
-        if indexed:
+        from approval.write_approval import get_pending
+        formation = _formation(subsystem, get_pending(subsystem, proposal))
+        if indexed or formation:
             from approval.write_approval import _pending_path
 
             if not _pending_path(subsystem, proposal).is_file():
@@ -204,6 +234,9 @@ def reject(subsystem: str, proposal: str, *, discard_pending) -> bool:
         conn.execute("DELETE FROM reviews WHERE profile=? AND subsystem=? AND proposal=?", scope)
         if row is None:
             _task_decision(conn, scope, "denied")
+        if formation and (row is None or row["state"] == "refused"):
+            from approval.preference_formation import reject as reject_preference
+            reject_preference(conn, scope[0], formation)
     # Persist an indexed refusal before removing the proposal. A crash between
     # the two leaves a discardable file, but no review can authorize it again.
-    return discard_pending(subsystem, proposal) if indexed else True
+    return discard_pending(subsystem, proposal) if indexed or formation else True

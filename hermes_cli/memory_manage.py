@@ -60,6 +60,9 @@ def _show_history(home, events):
         print(f"{event['at']}  {event['action']}  {labels[event['source']]}")
         if event.get("proposed_by"):
             print(f"    Proposed by: {labels[event['proposed_by']]}")
+        if evidence := event.get("formation"):
+            print(f"    Observed in {evidence['conversations']} distinct conversations, "
+                  f"{evidence['first_day']} to {evidence['last_day']} UTC.")
         for key in ("proposal", "receipt", "session"):
             if key in event:
                 print(f"    {key}: {event[key]}")

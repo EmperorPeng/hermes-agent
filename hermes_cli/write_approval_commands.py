@@ -127,7 +127,10 @@ def _apply_one(subsystem: str, rec, memory_store, intent: staged_intent.Reviewed
     if subsystem == wa.MEMORY:
         from tools.memory_tool import apply_memory_pending
         from tools.memory_history import proposal_source, write_source
-        with memory_store.apply_review(payload.get("target"), intent), write_source(proposal_source(rec)):
+        source = proposal_source(rec)
+        if intent.observations:
+            source["observations"] = intent.observations
+        with memory_store.apply_review(payload.get("target"), intent), write_source(source):
             return apply_memory_pending(payload, memory_store)
     from tools.skill_manager_tool import apply_skill_pending, staged_skill_scope
     with staged_skill_scope(payload) as (base, _):
@@ -167,6 +170,7 @@ def _review(subsystem, rest, memory_store, reviewer, review_limit):
     if rec.get("privacy_blocked"):
         return rec["summary"]
     payload = rec["payload"]
+    ready = True
     try:
         fleet_version = open_fleet_execution_version()
         ttl = _get_approval_timeout()
@@ -181,14 +185,21 @@ def _review(subsystem, rest, memory_store, reviewer, review_limit):
             if target == "user" and rec.get("origin") == "background_review":
                 preview = ("\n\nThis conversation review proposes a change to your standing profile. "
                            f"If it applies only to the original task, use /memory reject {rec['id']}.")
+                if formation := payload.get("formation"):
+                    from approval.preference_formation import review_summary
+                    from hermes_constants import get_hermes_home
+                    ready, evidence = review_summary(str(get_hermes_home().resolve()), base, formation)
+                    preview += "\n" + evidence
         else:
             from tools.skill_manager_tool import staged_skill_scope
             with staged_skill_scope(payload) as (base, paths):
                 preview = "\n\n" + wa.skill_pending_diff(rec)
-        details = json.dumps(payload, indent=2, ensure_ascii=False)
+        details = json.dumps({k: v for k, v in payload.items() if k != "formation"}, indent=2, ensure_ascii=False)
         body = "\n".join([f"Pending {subsystem} write {rec['id']}", *paths, "", details]) + preview
         if review_limit is not None and len(body) + 200 > review_limit:
             return f"Open the full proposal from the local Hermes CLI with /{subsystem} review {rec['id']}."
+        if subsystem == wa.MEMORY and payload.get("formation") and not ready:
+            return body + "\nWaiting for repeated observations. You can make an explicit correction with hermes memory manage --target user."
         reference = staged_intent.issue(
             subsystem, rec, reviewer, base, fleet_version, ttl, read_pending=wa.get_pending)
         return f"{body}\n\nApprove within {format_approval_window(ttl)} with /{subsystem} approve {reference}"
