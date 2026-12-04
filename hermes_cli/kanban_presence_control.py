@@ -1,5 +1,6 @@
 """An operator-signed correction bound to a single board and personal preference revision."""
 
+import os
 import re
 import sqlite3
 import time
@@ -18,7 +19,11 @@ class PresenceConflict(ValueError):
 
 def revision(conn, profile, tenant):
     # Old boards remain readable until normal Kanban initialization installs revision tracking.
-    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_presence_revisions'").fetchone():
+    installed = conn.execute("""SELECT COUNT(*) FROM sqlite_master WHERE
+        (type='table' AND name IN ('work_presence_revisions','work_presence_decisions')) OR
+        (type='trigger' AND tbl_name='work_attention_presence' AND name IN
+            ('work_presence_insert_revision','work_presence_update_revision','work_presence_delete_revision'))""").fetchone()[0]
+    if installed != 5:
         return None
     row = conn.execute("SELECT revision FROM work_presence_revisions WHERE owner=? AND tenant=?", (profile, tenant)).fetchone()
     return row[0] if row else "initial"
@@ -43,7 +48,8 @@ def valid(params):
 
 def permitted(policy, home, params):
     scope = policy["keys"][params["key_id"]].get("personal_presence_write")
-    return (isinstance(scope, dict) and scope.get("gateway_home") == str(home.resolve()) and _owner() == params["profile"]
+    return (not os.environ.get("HERMES_KANBAN_TASK") and isinstance(scope, dict)
+            and scope.get("gateway_home") == str(home.resolve()) and _owner() == params["profile"]
             and all(scope.get(k) == params[k] for k in ("board", "tenant", "profile")))
 
 

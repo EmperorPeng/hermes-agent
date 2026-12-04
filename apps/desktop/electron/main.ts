@@ -45,6 +45,7 @@ import type { Session } from 'electron'
 
 import { type ActiveRuntimeState, classifyActiveRuntime } from './active-runtime-state'
 import { currentAdeleTaskScope, readAdeleFleetStatus, readAdelePresence, readAdeleRunHistory, readAdeleStopReceipt, readAdeleTaskStatus } from './adele-fleet-status'
+import { submitPresence } from './adele-presence-change'
 import { operateAdeleRun } from './adele-run-cancel'
 import { HERMES_API_EXPECTED_404 } from './api-expected-404'
 import {
@@ -13954,6 +13955,11 @@ ipcMain.handle('hermes:adele:task-scope', event => {
 ipcMain.handle('hermes:adele:personal-presence', (event, profile) => {
   adeleOperatorWindow(event)
   return readAdelePresence(app.getPath('userData'), profile)
+})
+
+ipcMain.handle('hermes:adele:personal-presence-set', (event, scope, decision, language) => {
+  adeleOperatorWindow(event)
+  return submitPresence(app.getPath('userData'), () => adeleOperatorWindow(event), scope, decision, language)
 })
 
 ipcMain.handle('hermes:adele:task-status', (event, board, taskId, expectedScope) => {

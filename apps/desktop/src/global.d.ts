@@ -4,6 +4,7 @@ import type { TranslucencyState } from '@hermes/shared/translucency'
 
 import type { ChallengeOutcome } from '../electron/challenge-window'
 import type { AdeleFleetStatus, AdelePresence, AdeleRunHistory, AdeleStopReceipt, AdeleTaskStatus } from '../electron/adele-fleet-status'
+import type { PresenceChange, PresenceDecision } from '../electron/adele-presence-change'
 import type { RunAction, RunControlResult, RunSelection } from '../electron/adele-run-cancel'
 import type { ScreenshotApi } from '../electron/command-screenshot-types'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
@@ -534,6 +535,7 @@ declare global {
       readAdeleFleetStatus?: () => Promise<AdeleFleetStatus>
       currentAdeleTaskScope?: () => Promise<string | null>
       readAdelePresence?: (profile: string) => Promise<AdelePresence>
+      submitAdelePresence?: (scope: string, decision: PresenceDecision, language: 'ko' | 'en') => Promise<PresenceChange>
       readAdeleTaskStatus?: (board: string, taskId: string, expectedScope?: string) => Promise<AdeleTaskStatus>
       readAdeleRunHistory?: (fleet: string, board: string, taskId: string, cursor: string) => Promise<AdeleRunHistory>
       operateAdeleRun?: (action: RunAction, selection: RunSelection) => Promise<RunControlResult>
