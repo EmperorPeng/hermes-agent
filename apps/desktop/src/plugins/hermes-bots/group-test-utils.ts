@@ -388,6 +388,10 @@ export function createGroupGateway(options: GatewayOptions = {}): ScriptedGatewa
       return {}
     }
 
+    if (method === 'approval.respond') {
+      return { status: 'resolved', prompt_id: params.request_id }
+    }
+
     return {}
   }
 
@@ -479,7 +483,7 @@ export async function pluginSdkMock(host: Record<string, unknown>) {
   const nanostores = await import('nanostores')
   const { Textarea } = await import('@/components/ui/textarea')
   const { cn } = await import('@/lib/utils')
-  const { randomUuid } = await import('@hermes/shared')
+  const { approvalReceiptStatus, randomUuid } = await import('@hermes/shared')
   const { LruCache } = await import('@/lib/lru-cache')
 
   // The gateway Group Chat row's right-click menu (#143571) renders the real one.
@@ -496,6 +500,7 @@ export async function pluginSdkMock(host: Record<string, unknown>) {
     cn,
     // Real value: approval.respond forwards it as its client deadline (#60654).
     APPROVAL_RESPOND_TIMEOUT_MS: 300_000,
+    approvalReceiptStatus,
     atom: nanostores.atom,
     // Feature-detected SDK members: the modules read them off the namespace
     // and fall back when absent, but vitest rejects a namespace access with

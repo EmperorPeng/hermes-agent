@@ -107,6 +107,7 @@ export {
   type WebSocketLike
 } from './json-rpc-gateway'
 export { modelSearchText } from './model-search-text'
+export { approvalReceiptStatus } from './approval-receipt'
 export {
   formatUsageMultiplier,
   gaugeScope,

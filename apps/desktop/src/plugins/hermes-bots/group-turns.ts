@@ -6,7 +6,7 @@
  * Room-level sequencing lives in group-rounds.ts, which drives these.
  */
 
-import { APPROVAL_RESPOND_TIMEOUT_MS, host, randomUuid } from '@hermes/plugin-sdk'
+import { approvalReceiptStatus, APPROVAL_RESPOND_TIMEOUT_MS, host, randomUuid } from '@hermes/plugin-sdk'
 
 import { noteBotAttention } from './data'
 import { groupFailureReason, recordGroupActivity } from './group-activity'
@@ -822,7 +822,7 @@ export async function answerGroupClarify(
     if (entry.kind === 'approval') {
       // Ride the backend's approvals.timeout (300s default), not the generic
       // request timeout — the user owns the full approval window (#60654).
-      await requestForBot(
+      const receipt = await requestForBot(
         member,
         'approval.respond',
         {
@@ -832,6 +832,7 @@ export async function answerGroupClarify(
         },
         { timeoutMs: APPROVAL_RESPOND_TIMEOUT_MS }
       )
+      approvalReceiptStatus(receipt, entry.requestId)
     } else {
       for (const question of entry.questions) {
         await requestForBot(member, 'clarify.lock', {
