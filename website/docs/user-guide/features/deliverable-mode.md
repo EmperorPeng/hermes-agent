@@ -390,6 +390,26 @@ the recipe records that tool and its host requirement. The production card inher
 signed selection. Inspect `document-status` for the planned tools and reasons and the
 separate render receipt for the submitted result.
 
+To review an existing Word document, import it onto a plan and run
+`hermes kanban document-paragraphs PLAN_ID ATTACHMENT_ID`. It lists paragraph numbers in
+Word main-body XML order (including tables), styles and the source hash. Add `--excerpts`
+to read short local excerpts. Use `--sha256 HASH` on subsequent pages to pin the version.
+Submit `metadata.document.source_review` in this form:
+
+```json
+{"source_attachment_id": 17, "source_sha256": "<source SHA-256>", "findings": [
+  {"category": "omission", "paragraph": 5, "observation": "The renewal date is missing.",
+   "requested_change": "Add the date agreed in the signed amendment."}
+]}
+```
+
+Categories are accuracy, omission, structure and design. Use a null paragraph for a
+document-wide finding. Approval binds the numbered findings to the source revision.
+On the production card, submit `metadata.document.revision_review.output_sha256` and
+a `responses` list. For every finding include its `number`, a `decision` of applied,
+retained or unresolved, and a `note` giving the resulting location or reason. The operator
+can read these responses in `document-status` before signing the final DOCX.
+
 For a reproducible handoff, set `metadata.document.require_authoring_receipt` to `true` on
 the plan. Run the selected script with `--authoring-receipt` and save its JSON stdout.
 The receipt lists the generator's SHA-256, python-docx version and the hashes and sizes

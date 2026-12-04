@@ -22,8 +22,8 @@ _WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _STRICT_WORD = "{http://purl.oclc.org/ooxml/wordprocessingml/main}"
 
 
-def _read_docx(data: bytes, *, form_policy=None, template=False) -> None:
-    """Check the Word main part and body. Visual layout is a separate review."""
+def _read_docx(data: bytes, *, form_policy=None, template=False) -> tuple[ElementTree.Element, str]:
+    """Read the Word main body and its namespace. Visual layout is a separate review."""
     from hermes_cli.kanban_db import KANBAN_ATTACHMENT_MAX_BYTES
 
     try:
@@ -69,6 +69,7 @@ def _read_docx(data: bytes, *, form_policy=None, template=False) -> None:
             if form_policy:
                 from hermes_cli.kanban_document_form import check_form_elements
                 check_form_elements(body, ns, form_policy["required_elements"], main, xml)
+            return body, ns
     except (BadZipFile, LookupError, ElementTree.ParseError, RuntimeError, OSError, zlib.error) as exc:
         raise ValueError("The saved Word document could not be reopened") from exc
 
@@ -201,6 +202,10 @@ def start_document(conn, plan_id: str, *, assignee: str | None, author: str) -> 
             body += (" Reopen this DOCX and report your own observations in metadata.document.self_review. "
                      "Include output_sha256 and lists of checks, changes since the prior handoff, and "
                      "remaining_issues. Use empty lists for changes or remaining_issues when applicable.")
+        if inputs.get("source_review"):
+            body += (" Read the numbered source_review findings in the signed plan's document-status. "
+                     "Address them in a new output. In metadata.document.revision_review include the output_sha256 "
+                     "and responses with number, decision (applied, retained or unresolved), and note for each finding.")
         form_policy = inputs.get("form_policy", {})
         if form_policy.get("kind") == "official":
             body += (
@@ -341,10 +346,15 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
     if "design_review" in spec and (contract != CONTRACT or not purpose_designed):
         raise ValueError("Submit design_review on the production card for a signed purpose-designed plan")
     official = form_policy if form_policy and form_policy["kind"] == "official" else None
+    review_spec = spec.get("source_review")
+    if "source_review" in spec and (contract != PLAN_CONTRACT or not isinstance(review_spec, dict)
+            or type(review_spec.get("source_attachment_id")) is not int or review_spec["source_attachment_id"] not in sources):
+        raise ValueError("Choose a DOCX from the plan's source_attachment_ids for its source_review")
+    source_review = approved.get("source_review") if binding else None
     versions = {}
     for attachment_id in dict.fromkeys(ids):
         is_output = attachment_id == output
-        version, stored_size, _ = _attachment_version(
+        version, stored_size, data = _attachment_version(
             conn, directory if is_output else input_directory, attachment_id, output=is_output,
             form_policy=official if is_output or attachment_id == template else None,
         )
@@ -353,10 +363,20 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
         if "origin" in version and version["sha256"] != version["origin"]["sha256"]:
             raise ValueError(f"Attachment {attachment_id} differs from the source version captured at import")
         versions[attachment_id] = version
+        if review_spec and attachment_id == review_spec["source_attachment_id"]:
+            from hermes_cli.kanban_document_findings import source_findings
+            source_review = source_findings(review_spec, version, data)
     manifest = {"output": versions.get(output), "sources": [versions[i] for i in sources],
                 "template": versions.get(template)}
     if filing:
         manifest["filing"] = filing
+    if source_review:
+        manifest["source_review"] = source_review
+    if binding and source_review:
+        from hermes_cli.kanban_document_findings import revision_responses
+        manifest["revision_review"] = revision_responses(spec.get("revision_review"), source_review, manifest["output"])
+    elif "revision_review" in spec:
+        raise ValueError("Revision responses require a production card linked to a signed source review")
     if reviewer:
         manifest["independent_reviewer"] = reviewer
     if form_policy:
@@ -458,6 +478,6 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
             "saved_copies": [{**json.loads(row[1]), "save_event_id": row[0]} for row in saved],
             **({"production_recipe": versions["production_recipe"]} if "production_recipe" in versions else {}),
             **{key: versions[key] for key in ("producer_review_required", "self_review", "authoring_receipt_required",
-                                              "authoring") if key in versions},
+                                              "authoring", "source_review", "revision_review") if key in versions},
             **({"filing": versions["filing"]} if "filing" in versions else {}),
             "independent_review": quality_status(conn, task_id, review["id"]) if plan and versions.get("independent_reviewer") else None}

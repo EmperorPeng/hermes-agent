@@ -1311,6 +1311,15 @@ def _cmd_find_project_documents(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_document_paragraphs(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_document_findings import paragraph_page
+
+    with _document_board_snapshot() as conn:
+        page = paragraph_page(conn, args.task_id, args.attachment_id, args.start, args.limit, args.sha256, args.excerpts)
+    _print_json(page, ascii=True)
+    return 0
+
+
 def _cmd_document_dependents(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_document_library import dependents
 
@@ -1847,6 +1856,7 @@ _HANDLERS = {
     "complete": _cmd_complete, "edit": _cmd_edit, "block": _cmd_block,
     "completion-review": _cmd_completion_review, "approve-completion": _cmd_approve_completion,
     "document-status": _cmd_document_status,
+    "document-paragraphs": _cmd_document_paragraphs,
     "document-history": _cmd_document_status,
     "find-project-documents": _cmd_find_project_documents,
     "document-dependents": _cmd_document_dependents,
