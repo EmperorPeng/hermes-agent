@@ -142,6 +142,15 @@ the second entry, or `delete 2` to remove it. Use `delete 2 4` to remove both di
 in one write. Finish adding or editing with a period on a line
 by itself. To enter a line starting with a period, add an extra period at its start.
 
+With `--target user`, enter `policy 2` to see the effective observation requirements
+for the second preference, which values come from its own override, and its latest
+recorded direct correction. Use `policy 2 min_conversations 4` to require four
+distinct source conversations for a proposed change to that entry. The other
+settings are `min_days` and `prior_age_fraction`. Use `policy 2 min_conversations
+inherit` to remove that field's override. These commands use the same settings
+as promotion review. Policies identify exact entry text, so an edited entry has
+a new policy key.
+
 The numbers apply to the list on screen. If another session changes the selected text,
 Hermes refuses the write and refreshes the list. Successful changes update the active file
 for future sessions. An existing conversation retains the memory it loaded at startup.
