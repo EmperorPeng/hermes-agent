@@ -212,7 +212,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "record-document-draft",
     "import-document-source",
-    "import-drive-source", "import-outlook-source", "track-work", "update-work", "correct-work-source", "support-log",
+    "import-drive-source", "import-outlook-source", "track-work", "track-todo", "update-work", "correct-work-source", "support-log",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
 })
@@ -966,6 +966,19 @@ def _cmd_todo_lists(args):
 def _cmd_todo_tasks(args):
     from hermes_cli.kanban_todo import ToDoSources
     _print_json(ToDoSources(_graph_file_session()).tasks(args.user_id, args.list_id, args.limit), ascii=True)
+    return 0
+
+
+def _cmd_track_todo(args):
+    from hermes_cli.kanban_todo import ToDoSources, track_selection
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Personal work intake requires an orchestrator or an operator session")
+    todo = ToDoSources(_graph_file_session())
+    selected = todo.selection(args.user_id, args.list_id, args.item_id, args.revision)
+    with kbc.connect_closing() as conn:
+        result = track_selection(conn, args.user_id, args.list_id, selected, tenant=args.tenant,
+                                 disposition=args.disposition, category=args.category, link=args.task_id)
+    _print_json(result, ascii=True)
     return 0
 
 
@@ -1786,6 +1799,7 @@ _HANDLERS = {
     "find-outlook-mail": _cmd_find_outlook_mail,
     "todo-lists": _cmd_todo_lists,
     "todo-tasks": _cmd_todo_tasks,
+    "track-todo": _cmd_track_todo,
     "find-outlook-meetings": _cmd_find_outlook_meetings,
     "find-teams-transcripts": _cmd_find_teams_transcripts,
     "import-teams-transcript": _cmd_import_teams_transcript,
