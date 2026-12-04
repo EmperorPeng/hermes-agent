@@ -175,6 +175,13 @@ in a separate tab; explicit URL previews use a sandboxed iframe that cannot open
 in browser** for sites that refuse embedding. Native-only features stay in Electron: global shortcuts,
 always-on-top overlays, OS-window inspection, external-terminal launch and the updater.
 
+In an existing chat on a touch device, open **+ → Add location to this request** and enter the purpose.
+**Check device location once** asks the browser for a single reading through its normal permission
+prompt on a secure connection. Preview the latitude and longitude rounded to two decimal places and
+the observation time. **Add to this chat draft** inserts the preview and purpose into the current
+conversation's editable draft. Use the ordinary Send button when ready. Closing the dialog or
+switching conversations discards the preview. The Webapp does not monitor location in the background.
+
 Chats written before the gateway owned sessions show their history but cannot be continued from the
 browser until they are adopted: run `hermes sessions adopt` once on the host (`hermes -p <profile>
 sessions adopt` for another profile), or open them once in the native Desktop, TUI or CLI. That
