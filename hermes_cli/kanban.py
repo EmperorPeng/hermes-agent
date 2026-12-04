@@ -1119,9 +1119,14 @@ def _cmd_support_sync_replies(args):
 
 
 def _cmd_support_crm_deliver(args):
-    from hermes_cli.kanban_crm_delivery import deliver, route_for
+    from hermes_cli.kanban_crm_delivery import deliver, preview, route_for
     if os.environ.get("HERMES_KANBAN_TASK"):
         raise ValueError("Run CRM delivery from the operator session")
+    if getattr(args, "preview", False):
+        with kbc.connect_closing() as conn:
+            conn.execute("BEGIN")
+            _print_json(preview(conn, args.task_id, args.tenant), ascii=True)
+        return 0
     route = route_for(args.tenant)
     if not route:
         raise ValueError("Configure a CRM bridge for the selected tenant first")

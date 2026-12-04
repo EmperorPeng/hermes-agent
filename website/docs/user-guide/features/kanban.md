@@ -264,6 +264,13 @@ for the same CRM case. Use `support-status` to inspect pending registrations.
 
 ### Delivering support updates to CRM
 
+Run `hermes kanban support-crm-deliver TASK_ID --preview [--tenant TENANT]` to inspect
+the pending bridge requests locally, in delivery order. Each request shows its stable operation ID,
+payload hash, sent-reply reference, case version, original human effort estimate, rounded CRM
+minutes and estimate basis. Preview works before a bridge is configured. The queue stays pending
+and the first actual delivery still binds the case to its bridge. An empty `pending_requests`
+array means there are currently no queued changes for this case.
+
 Configure `kanban.support_crm_routes` in the operator profile to enable delivery after
 a reply sync. Each route specifies an exact `tenant` (empty string for unscoped cards),
 an HTTPS `url`, and a `token_env` credential variable. See `cli-config.yaml.example`.

@@ -37,23 +37,34 @@ def route_for(tenant):
     return url, name
 
 
+def _pending_requests(conn, task_id, tenant):
+    case = customer_case(conn, task_id, tenant)
+    config = _configuration(conn, task_id)
+    rows = conn.execute("SELECT operation_id,payload FROM task_support_crm_updates "
+                        "WHERE task_id=? AND state='pending' ORDER BY version", (task_id,))
+    for row in rows:
+        _require_source(case, config["mailbox_id"], config["inquiry_id"])
+        payload = json.loads(row["payload"])
+        encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        yield {"operation_id": row["operation_id"], "case_key": config["case_key"], "tenant": tenant or "",
+               "payload_sha256": hashlib.sha256(encoded).hexdigest(), "payload": payload}
+
+
+def preview(conn, task_id, tenant):
+    """Read the pending bridge requests under the caller's single board snapshot."""
+    return {"task_id": task_id, "pending_requests": list(_pending_requests(conn, task_id, tenant))}
+
+
 def _prepare(conn, task_id, tenant, url):
     with kb.write_txn(conn):
-        case = customer_case(conn, task_id, tenant)
-        config = _configuration(conn, task_id)
-        row = conn.execute("SELECT operation_id,payload FROM task_support_crm_updates "
-                           "WHERE task_id=? AND state='pending' ORDER BY version LIMIT 1", (task_id,)).fetchone()
-        if not row:
+        request = next(_pending_requests(conn, task_id, tenant), None)
+        if request is None:
             return None
-        _require_source(case, config["mailbox_id"], config["inquiry_id"])
         conn.execute("INSERT OR IGNORE INTO task_support_crm_routes(task_id,url) VALUES (?,?)", (task_id, url))
         bound = conn.execute("SELECT url FROM task_support_crm_routes WHERE task_id=?", (task_id,)).fetchone()[0]
         if bound != url:
             raise ValueError("This CRM case is already bound to a different bridge URL")
-        payload = json.loads(row["payload"])
-        encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        return {"operation_id": row["operation_id"], "case_key": config["case_key"], "tenant": tenant or "",
-                "payload_sha256": hashlib.sha256(encoded).hexdigest(), "payload": payload}
+        return request
 
 
 def _send(route, request):
