@@ -161,7 +161,8 @@ export async function currentAdeleTaskScope(userData: string): Promise<string | 
   return 'state' in target ? null : targetScope(target)
 }
 
-type ControlAction = 'status' | 'stop-receipt' | 'task-status' | 'task-runs' | 'task-cancel-prepare' | 'task-stop-prepare' |
+type ReadAction = 'status' | 'stop-receipt' | 'task-status' | 'task-runs' | 'presence-status'
+type ControlAction = ReadAction | 'task-cancel-prepare' | 'task-stop-prepare' |
   'task-cancel' | 'task-stop-check'
 
 export async function invokeAdeleControl(target: Target, action: ControlAction, args: string[], requestId: string, signed?: string) {
@@ -185,7 +186,7 @@ export async function invokeAdeleControl(target: Target, action: ControlAction, 
   return { code, envelope }
 }
 
-async function readControl(target: Target, action: 'status' | 'stop-receipt' | 'task-status' | 'task-runs', args: string[]) {
+async function readControl(target: Target, action: ReadAction, args: string[]) {
   const requestId = randomUUID()
   const { code, envelope } = await invokeAdeleControl(target, action, args, requestId)
   if (envelope.outcome !== (code === 0 ? 'available' : 'unconfirmed')) { throw new Error('Unconfirmed response') }
@@ -194,6 +195,43 @@ async function readControl(target: Target, action: 'status' | 'stop-receipt' | '
     throw new Error('Unconfirmed result')
   }
   return envelope
+}
+
+type ManualPresence = 'available' | 'focus' | 'meeting' | 'away'
+export type AdelePresence =
+  | Extract<AdeleFleetStatus, { state: 'unconfigured' }>
+  | { state: 'unconfirmed'; code: 'invalid_target' | 'gateway_unconfirmed' | 'presence_unavailable' }
+  | { state: 'available'; fleet: string; profile: string; board: string; tenant: string;
+      mode: ManualPresence | 'busy'; source: 'operator' | 'outlook' | 'default'; asOf: number;
+      configured: ManualPresence | 'auto'; configuredUntil: number | null; nextChange: number | null }
+
+export async function readAdelePresence(userData: string, profile: unknown): Promise<AdelePresence> {
+  if (!targetName(profile)) { return { state: 'unconfirmed', code: 'presence_unavailable' } }
+  const target = await selectedTarget(userData)
+  if ('state' in target) { return target }
+  try {
+    const { outcome, code, result } = await readControl(target, 'presence-status', [`--presence-profile=${profile}`])
+    if (outcome !== 'available') {
+      return { state: 'unconfirmed', code: code === 'presence_unavailable' ? code : 'gateway_unconfirmed' }
+    }
+    if (result.profile !== profile || typeof result.board !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(result.board) ||
+        typeof result.tenant !== 'string' || result.tenant.length > 256 || /[\p{C}\p{Zl}\p{Zp}]/u.test(result.tenant)) {
+      throw new Error('Invalid presence scope')
+    }
+    const { mode, source, as_of: asOf, next_change: nextChange, configured, configured_until: configuredUntil } = result.presence
+    if (!instant(asOf) || !(nextChange === null || (instant(nextChange) && nextChange > asOf)) ||
+        !(configuredUntil === null || instant(configuredUntil)) || !['auto', 'available', 'focus', 'meeting', 'away'].includes(configured) ||
+        (configured === 'auto' && configuredUntil !== null)) { throw new Error('Invalid presence snapshot') }
+    const manual = configured !== 'auto' && (configuredUntil === null || configuredUntil > asOf)
+    const consistent = manual ? source === 'operator' && mode === configured && nextChange === configuredUntil :
+      (source === 'default' && mode === 'available' && nextChange === null) ||
+      (source === 'outlook' && ['available', 'busy', 'meeting', 'away'].includes(mode) && nextChange !== null)
+    if (!consistent) { throw new Error('Unconfirmed presence') }
+    return { state: 'available', fleet: target.fleet_id, profile, board: result.board, tenant: result.tenant,
+      mode, source, asOf, nextChange, configured, configuredUntil }
+  } catch {
+    return { state: 'unconfirmed', code: 'gateway_unconfirmed' }
+  }
 }
 
 export async function readSignedFields(file: string, fields: readonly string[]): Promise<Record<string, string>> {

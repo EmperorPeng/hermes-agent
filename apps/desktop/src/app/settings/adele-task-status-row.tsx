@@ -1,3 +1,4 @@
+import { LOCAL_CONNECTION_ID } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
@@ -8,6 +9,7 @@ import { $activeConnectionId } from '@/store/connections'
 import { $activeGatewayProfile } from '@/store/profile'
 import type { AdeleTaskStatus } from '../../../electron/adele-fleet-status'
 import { AdeleRunHistory } from './adele-run-history'
+import { AdelePresencePanel } from './adele-presence-panel'
 import { ListRow } from './primitives'
 
 const words = {
@@ -86,7 +88,10 @@ export function AdeleChatTaskPanel({ sessionId, ownerConnection, ownerProfile }:
   const connection = ownerConnection ?? activeConnection
   const profile = ownerProfile ?? activeProfile
   const identity = JSON.stringify([connection, profile, sessionId])
-  return <AdeleTaskStatusPanel key={identity} chat={connection && profile && sessionId ? identity : undefined} />
+  return <div key={identity} className="grid gap-3">
+    <AdeleTaskStatusPanel chat={connection && profile && sessionId ? identity : undefined} />
+    {connection === LOCAL_CONNECTION_ID && profile && <AdelePresencePanel profile={profile} />}
+  </div>
 }
 
 function AdeleTaskStatusPanel({ operatorControls = false, chat }: { operatorControls?: boolean; chat?: string }) {

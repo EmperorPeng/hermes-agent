@@ -3,7 +3,7 @@ import type { HermesSkin } from '@hermes/shared/skin'
 import type { TranslucencyState } from '@hermes/shared/translucency'
 
 import type { ChallengeOutcome } from '../electron/challenge-window'
-import type { AdeleFleetStatus, AdeleRunHistory, AdeleStopReceipt, AdeleTaskStatus } from '../electron/adele-fleet-status'
+import type { AdeleFleetStatus, AdelePresence, AdeleRunHistory, AdeleStopReceipt, AdeleTaskStatus } from '../electron/adele-fleet-status'
 import type { RunAction, RunControlResult, RunSelection } from '../electron/adele-run-cancel'
 import type { ScreenshotApi } from '../electron/command-screenshot-types'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
@@ -533,6 +533,7 @@ declare global {
       revealLogs: () => Promise<{ ok: boolean; path: string; error?: string }>
       readAdeleFleetStatus?: () => Promise<AdeleFleetStatus>
       currentAdeleTaskScope?: () => Promise<string | null>
+      readAdelePresence?: (profile: string) => Promise<AdelePresence>
       readAdeleTaskStatus?: (board: string, taskId: string, expectedScope?: string) => Promise<AdeleTaskStatus>
       readAdeleRunHistory?: (fleet: string, board: string, taskId: string, cursor: string) => Promise<AdeleRunHistory>
       operateAdeleRun?: (action: RunAction, selection: RunSelection) => Promise<RunControlResult>

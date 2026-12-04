@@ -135,8 +135,8 @@ export function ContextMenu({
         }}>
           <DialogHeader>
             <DialogTitle>{tasksTitle}</DialogTitle>
-            <DialogDescription>{korean ? 'Windows에 설정한 아델 플릿의 보드와 작업 ID를 입력하세요.' :
-              'Enter the board and task ID for the Adele fleet configured on this PC.'}</DialogDescription>
+            <DialogDescription>{korean ? '이 PC에 설정한 아델 플릿에서 조회합니다. 카드 조회에는 보드와 작업 ID가 필요합니다.' :
+              'Look up information from the Adele fleet configured on this PC. For a card, enter the board and task ID.'}</DialogDescription>
           </DialogHeader>
           <Suspense fallback={<p role="status">{t.common.loading}</p>}>
             <AdeleChatTaskPanel sessionId={sessionId} ownerConnection={ownerConnection} ownerProfile={ownerProfile} />
