@@ -4,6 +4,7 @@ from hermes_cli.kanban_support import DOCUMENTED_PRECEDENCE, customer_case, hist
 
 
 def prepare_brief(conn, task_id, tenant, evidence_keys):
+    from hermes_cli.kanban_evidence_applicability import assess
     from hermes_cli.kanban_service_health_followup import case_followups
     from hermes_cli.kanban_support_conflicts import comparisons
     case = customer_case(conn, task_id, tenant)
@@ -25,6 +26,7 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
     relevant_keys = {row["key"] for row in evidence + selected}
     if draft:
         relevant_keys.update(draft.get("evidence_keys", []))
+    applicability = assess(entries, episode, relevant_keys, case["tenant"])
     citations = {row["key"] for row in selected}
     if draft:
         citations.update(draft.get("evidence_keys", []))
@@ -58,12 +60,15 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
         "service_health_followup": list(case_followups(entries).values()),
         "hypotheses": [row["summary"] for row in episode if row["kind"] == "hypothesis"],
         "evidence_conflicts": conflicts,
+        "evidence_applicability": applicability,
         "evidence_by_claim": [{"claim": claim, "sources": rows} for claim, rows in by_claim.items()],
         "latest_learn_reviews": latest_reviews,
         "attempts": [{"method": row["method"], "outcome": row["summary"]} for row in episode if row["kind"] == "attempt"],
         "decisions": [{"kind": row["kind"], "summary": row["summary"]} for row in episode
                       if row["kind"] in ("missing-information", "risk", "resume", "resolution", "reopen")],
         "reply": {"body": "\n\n".join(paragraphs) or None, "draft_key": draft["key"] if draft else None,
+                  "scope_review": {k: applicability["sources"][k]["state"] for k in sorted(citations)
+                                   if k in applicability["sources"] and applicability["sources"][k]["state"] != "matches_recorded_scope"},
                   "disputed_evidence": [{"comparison_key": c["key"], "claim": c["claim"],
                                          "evidence_keys": c["used_by_draft_or_selection"]}
                                         for c in conflicts if c["used_by_draft_or_selection"]],

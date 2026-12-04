@@ -11,7 +11,8 @@ from hermes_cli.kanban_commitments import _identity, _text, detail
 SOURCES = ("microsoft", "internal", "test", "community", "customer-environment", "past-case")
 DOCUMENTED_PRECEDENCE = {"microsoft": 1, "internal": 2, "test": 3}
 KINDS = ("inquiry", "hypothesis", "evidence", "attempt", "missing-information", "risk",
-         "resume", "resolution", "reopen", "reply-draft", "customer-reply", "field-recovery-check", "evidence-conflict")
+         "resume", "resolution", "reopen", "reply-draft", "customer-reply", "field-recovery-check", "evidence-conflict",
+         "case-environment", "evidence-scope")
 
 
 def customer_case(conn, task_id, tenant, *, writable=False):
@@ -35,6 +36,9 @@ def _payload(data):
         raise ValueError("Choose a supported investigation entry kind")
     kind = data["kind"]
     payload = {"kind": kind, "summary": kb.redact_review_value(_text(data.get("summary"), "summary", 4000))}
+    if kind in ("case-environment", "evidence-scope"):
+        from hermes_cli.kanban_evidence_applicability import metadata
+        return {**payload, **metadata(data)}
     allowed = {"key", "kind", "summary"}
     if kind == "evidence":
         allowed.update(("source_type", "reference", "claim"))
@@ -106,6 +110,9 @@ def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_revie
         if case["status"] in ("done", "archived"):
             raise ValueError("This support case is closed")
         entries = history(conn, task_id)
+        if payload["kind"] in ("case-environment", "evidence-scope"):
+            from hermes_cli.kanban_evidence_applicability import validate
+            validate(payload, entries, case["tenant"])
         if payload["kind"] == "evidence-conflict":
             from hermes_cli.kanban_support_conflicts import validate_evidence
             validate_evidence(payload, entries)
