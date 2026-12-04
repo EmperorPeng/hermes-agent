@@ -410,6 +410,7 @@ def _cmd_create(args: argparse.Namespace) -> int:
 
 
 def _cmd_swarm(args: argparse.Namespace) -> int:
+    from agent.delegation_context import is_dispatcher_owned_worker_context
     try:
         workers = [ks.parse_worker_arg(raw) for raw in (args.worker or [])]
     except ValueError as exc:
@@ -419,7 +420,8 @@ def _cmd_swarm(args: argparse.Namespace) -> int:
     with kbc.connect_closing() as conn:
         created = ks.create_swarm(
             conn, goal=args.goal, workers=workers, verifier_assignee=args.verifier,
-            synthesizer_assignee=args.synthesizer, tenant=args.tenant,
+            synthesizer_assignee=args.synthesizer, tenant=_document_query_tenant(args), max_parallel=args.max_parallel,
+            creator_task_id=os.environ.get("HERMES_KANBAN_TASK") if is_dispatcher_owned_worker_context() else None,
             created_by=args.created_by or _profile_author(), priority=args.priority,
             idempotency_key=getattr(args, "idempotency_key", None),
         )

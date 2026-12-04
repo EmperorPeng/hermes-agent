@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from hermes_cli import kanban_db as kb
-from hermes_cli.kanban_db_graph import DecompositionBudgetExceeded, decompose_triage_task
+from hermes_cli.kanban_db_graph import DecompositionBudgetExceeded, configured_limits, decompose_triage_task
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import profiles as profiles_mod
 from hermes_cli.kanban_specify import (
@@ -219,10 +219,7 @@ def _load_routing(*, root_assignee: Optional[str] = None) -> _Routing:
     except Exception as exc:
         raise ValueError("Unable to read Kanban routing settings") from exc
     kanban_cfg = cfg.get("kanban", {}) if isinstance(cfg, dict) else {}
-    for key in ("decomposition_max_cards", "decomposition_max_parallel"):
-        limit = kanban_cfg.get(key)
-        if limit is not None and (type(limit) is not int or not 1 <= limit <= 2147483647):
-            raise ValueError(f"kanban.{key} must be a positive integer or null")
+    max_cards, max_parallel = configured_limits(kanban_cfg)
     roster, valid_names = _build_roster()
     from hermes_cli.kanban_db_dispatch import resolve_max_in_progress
     configured = kanban_cfg.get("max_in_progress")
@@ -233,7 +230,7 @@ def _load_routing(*, root_assignee: Optional[str] = None) -> _Routing:
         auto_promote=bool(kanban_cfg.get("auto_promote_children", True)),
         roster=roster,
         valid_names=valid_names,
-        max_cards=kanban_cfg.get("decomposition_max_cards"), max_parallel=kanban_cfg.get("decomposition_max_parallel"),
+        max_cards=max_cards, max_parallel=max_parallel,
         host_cap=host_cap,
     )
 

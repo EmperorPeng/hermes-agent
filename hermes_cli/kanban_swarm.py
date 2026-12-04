@@ -120,20 +120,40 @@ def create_swarm(
     workspace_path: Optional[str] = None,
     priority: int = 0,
     idempotency_key: Optional[str] = None,
+    max_parallel: Optional[int] = None, creator_task_id: Optional[str] = None,
 ) -> SwarmCreated:
     """Atomically create a durable, immediately dispatchable Kanban swarm."""
     activation_summary = "Swarm topology planned; root remains the shared blackboard."
     activated = False
+    from hermes_cli.config import load_config_readonly
+    from hermes_cli.kanban_db_graph import configured_limits
+    max_cards, configured_parallel = configured_limits(load_config_readonly().get("kanban", {}))
+    if max_parallel is not None and (type(max_parallel) is not int or max_parallel < 1):
+        raise ValueError("Choose a positive swarm parallelism limit")
+    ceilings = [n for n in (configured_parallel, max_parallel) if n is not None]
     with kb.write_txn(conn):
+        prior = conn.execute(
+            "SELECT id,tenant FROM tasks WHERE idempotency_key=? AND status!='archived' ORDER BY created_at DESC LIMIT 1",
+            (idempotency_key,)).fetchone() if idempotency_key else None
+        if prior:
+            swarm = conn.execute(
+                "SELECT 1 FROM task_events WHERE task_id=? AND kind='swarm_routed' UNION ALL "
+                "SELECT 1 FROM task_runs WHERE task_id=? AND CASE WHEN json_valid(metadata) "
+                "THEN json_extract(metadata,'$.kind')='kanban_swarm_v1' END LIMIT 1", (prior["id"], prior["id"])
+            ).fetchone()
+            if prior["tenant"] != tenant or not swarm:
+                raise ValueError("Choose an idempotency key belonging to this swarm and tenant")
         created = _create_swarm_uncommitted(
             conn, goal=goal, workers=workers, verifier_assignee=verifier_assignee,
             synthesizer_assignee=synthesizer_assignee, root_title=root_title,
             verifier_title=verifier_title, synthesizer_title=synthesizer_title, tenant=tenant,
             created_by=created_by, workspace_kind=workspace_kind, workspace_path=workspace_path,
             priority=priority, idempotency_key=idempotency_key,
+            max_cards=max_cards, max_parallel=min(ceilings) if ceilings else None, creator_task_id=creator_task_id,
+            replay=prior is not None,
         )
         root = kb.get_task(conn, created.root_id)
-        if root is not None and root.status == "blocked":
+        if prior is None and root is not None and root.status == "blocked":
             if not _activate_root_inline(
                 conn,
                 created.root_id,
@@ -168,6 +188,8 @@ def _create_swarm_uncommitted(
     verifier_assignee: str, synthesizer_assignee: str, root_title: Optional[str],
     verifier_title: str, synthesizer_title: str, tenant: Optional[str], created_by: str,
     workspace_kind: Optional[str], workspace_path: Optional[str], priority: int, idempotency_key: Optional[str],
+    max_cards: Optional[int] = None, max_parallel: Optional[int] = None, creator_task_id: Optional[str] = None,
+    replay: bool = False,
 ) -> SwarmCreated:
     """Create the swarm graph inside the caller's transaction: planning root
     (``blocked`` until the caller activates it), parallel workers, a verifier
@@ -196,19 +218,32 @@ def _create_swarm_uncommitted(
         priority=priority,
         idempotency_key=idempotency_key,
         initial_status="blocked",
+        creator_task_id=creator_task_id,
         **common,
     )
 
     # Idempotency may return an existing root: recover its topology from the
     # blackboard instead of duplicating the graph.
-    existing = latest_blackboard(conn, root).get("topology")
-    if isinstance(existing, dict):
+    record = conn.execute("SELECT tenant FROM tasks WHERE id=?", (root,)).fetchone()
+    if record["tenant"] != tenant:
+        raise ValueError("The swarm idempotency key belongs to a different tenant")
+    if replay:
+        receipt = conn.execute("SELECT payload FROM task_events WHERE task_id=? AND kind='swarm_routed' ORDER BY id LIMIT 1",
+                               (root,)).fetchone()
+        existing = json.loads(receipt[0])["topology"] if receipt else latest_blackboard(conn, root).get("topology")
+        if not isinstance(existing, dict):
+            raise ValueError("The existing swarm's topology is unavailable")
         worker_ids = [str(x) for x in existing.get("worker_ids", []) if x]
         verifier_id = existing.get("verifier_id")
         synthesizer_id = existing.get("synthesizer_id")
         if worker_ids and verifier_id and synthesizer_id:
             return SwarmCreated(root, worker_ids, str(verifier_id), str(synthesizer_id))
+        raise ValueError("The existing swarm's topology is incomplete")
 
+    from hermes_cli.kanban_db_graph import _reserve_children
+    # Each subsequent worker/verifier/synthesizer consumes one card through create_task.
+    _reserve_children(conn, root, 0, max_cards, max_parallel)
+    common["creator_task_id"] = root
     context_suffix = _swarm_context(root, goal)
     worker_ids = [
         kb.create_task(
@@ -255,6 +290,12 @@ def _create_swarm_uncommitted(
     )
 
     created = SwarmCreated(root, worker_ids, verifier, synthesizer)
+    kb._append_event(conn, root, "swarm_routed", {
+        "mode": "parallel_eligible" if len(worker_ids) > 1 and max_parallel != 1 else "sequential",
+        "child_ids": [*worker_ids, verifier, synthesizer], "topology": created.as_dict(),
+        "roles": {**dict.fromkeys(worker_ids, "worker"), verifier: "verifier", synthesizer: "synthesizer"},
+        "dependencies": {**{w: [] for w in worker_ids}, verifier: worker_ids, synthesizer: [verifier]},
+    })
     post_blackboard_update(conn, root, author=created_by, key="topology", value=created.as_dict() | {"goal": goal})
     return created
 

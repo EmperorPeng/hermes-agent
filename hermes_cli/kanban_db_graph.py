@@ -99,6 +99,16 @@ class DecompositionBudgetExceeded(ValueError):
     pass
 
 
+def configured_limits(settings):
+    limits = []
+    for key in ("decomposition_max_cards", "decomposition_max_parallel"):
+        limit = settings.get(key)
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 2147483647):
+            raise ValueError(f"kanban.{key} must be a positive integer or null")
+        limits.append(limit)
+    return tuple(limits)
+
+
 def saturated_groups(conn, task_id, additional=None):
     """Groups with no slot for this claim, including simulated claims in a dry-run tick."""
     rows = conn.execute(
@@ -277,7 +287,7 @@ def routing_status(conn, task_id, tenant):
     result = {"task_id": task_id, "status": task["status"], "assignee": task["assignee"],
               "current_run_id": task["current_run_id"], "limits": []}
     for row in conn.execute(
-        "SELECT kind,payload,id FROM task_events WHERE task_id=? AND kind IN ('decomposed','specified','created') "
+        "SELECT kind,payload,id FROM task_events WHERE task_id=? AND kind IN ('decomposed','swarm_routed','specified','created') "
         "AND json_valid(payload) ORDER BY id", (task_id,)
     ):
         data = json.loads(row["payload"])
@@ -287,7 +297,7 @@ def routing_status(conn, task_id, tenant):
             result["original_assignment"] = data["assignment"]
         if row["kind"] == "specified" and data.get("routing_decision"):
             result["decision"] = {**data["routing_decision"], "event_id": row["id"]}
-        if row["kind"] == "decomposed":
+        if row["kind"] in ("decomposed", "swarm_routed"):
             result["decision"] = {"event_id": row["id"], "mode": data.get("mode", "graph"),
                                   "worker_cards": len(data["child_ids"]), "inputs": data.get("planning_inputs")}
             children = conn.execute(
@@ -301,6 +311,9 @@ def routing_status(conn, task_id, tenant):
             if "dependencies" in data:
                 for child in result["children"]:
                     child["planned_parents"] = [p for p in data["dependencies"].get(child["id"], []) if p in visible]
+                    if role := data.get("roles", {}).get(child["id"]):
+                        child["role"] = role
+                        child["assignment_basis"] = "explicit_swarm_assignment"
     for row in conn.execute(
         "SELECT l.root_id,l.max_cards,l.allocated,l.max_parallel,(SELECT count(*) FROM task_decomposition_members m "
         "JOIN tasks t ON t.id=m.task_id WHERE m.root_id=l.root_id AND t.status='running') AS running "
