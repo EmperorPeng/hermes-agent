@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useI18n } from '@/i18n'
 import type { AdelePresence } from '../../../electron/adele-fleet-status'
+import { AdelePresenceCorrection } from './adele-presence-correction'
 
 const words = {
   ko: {
@@ -64,6 +65,8 @@ export function AdelePresencePanel({ profile }: { profile: string }) {
           <p>{copy.expired} · {copy.modes[result.configured]} · {date(result.configuredUntil)}</p>}
       </>}
     </div>
+    {result?.state === 'available' && result.correctionRevision && window.hermesDesktop?.submitAdelePresence &&
+      <AdelePresenceCorrection snapshot={result} revision={result.correctionRevision} />}
     {result?.state === 'available' && <details>
       <summary>{copy.guide}</summary>
       <p>{copy.cli}</p>

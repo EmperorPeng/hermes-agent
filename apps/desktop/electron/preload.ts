@@ -511,6 +511,8 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     readAdeleFleetStatus: () => ipcRenderer.invoke('hermes:adele:fleet-status'),
     currentAdeleTaskScope: () => ipcRenderer.invoke('hermes:adele:task-scope'),
     readAdelePresence: (profile: string) => ipcRenderer.invoke('hermes:adele:personal-presence', profile),
+    submitAdelePresence: (scope: string, decision: import('./adele-presence-change').PresenceDecision, language: 'ko' | 'en') =>
+      ipcRenderer.invoke('hermes:adele:personal-presence-set', scope, decision, language),
     readAdeleTaskStatus: (board: string, taskId: string, expectedScope?: string) =>
       ipcRenderer.invoke('hermes:adele:task-status', board, taskId, expectedScope),
     readAdeleRunHistory: (fleet: string, board: string, taskId: string, cursor: string) =>

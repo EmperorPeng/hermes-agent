@@ -152,7 +152,7 @@ export async function selectedTarget(userData: string): Promise<Target | Extract
   }
 }
 
-function targetScope(target: Target) {
+export function targetScope(target: Target) {
   return createHash('sha256').update(JSON.stringify(target)).digest('hex')
 }
 
@@ -162,7 +162,7 @@ export async function currentAdeleTaskScope(userData: string): Promise<string | 
 }
 
 type ReadAction = 'status' | 'stop-receipt' | 'task-status' | 'task-runs' | 'presence-status'
-type ControlAction = ReadAction | 'task-cancel-prepare' | 'task-stop-prepare' |
+type ControlAction = ReadAction | 'presence-set' | 'task-cancel-prepare' | 'task-stop-prepare' |
   'task-cancel' | 'task-stop-check'
 
 export async function invokeAdeleControl(target: Target, action: ControlAction, args: string[], requestId: string, signed?: string) {
@@ -203,7 +203,8 @@ export type AdelePresence =
   | { state: 'unconfirmed'; code: 'invalid_target' | 'gateway_unconfirmed' | 'presence_unavailable' }
   | { state: 'available'; fleet: string; profile: string; board: string; tenant: string;
       mode: ManualPresence | 'busy'; source: 'operator' | 'outlook' | 'default'; asOf: number;
-      configured: ManualPresence | 'auto'; configuredUntil: number | null; nextChange: number | null }
+      configured: ManualPresence | 'auto'; configuredUntil: number | null; nextChange: number | null;
+      correctionRevision: string | null; targetScope: string }
 
 export async function readAdelePresence(userData: string, profile: unknown): Promise<AdelePresence> {
   if (!targetName(profile)) { return { state: 'unconfirmed', code: 'presence_unavailable' } }
@@ -228,7 +229,9 @@ export async function readAdelePresence(userData: string, profile: unknown): Pro
       (source === 'outlook' && ['available', 'busy', 'meeting', 'away'].includes(mode) && nextChange !== null)
     if (!consistent) { throw new Error('Unconfirmed presence') }
     return { state: 'available', fleet: target.fleet_id, profile, board: result.board, tenant: result.tenant,
-      mode, source, asOf, nextChange, configured, configuredUntil }
+      mode, source, asOf, nextChange, configured, configuredUntil, targetScope: targetScope(target),
+      correctionRevision: typeof result.correction_revision === 'string' && /^(?:initial|[0-9a-f]{32})$/.test(result.correction_revision)
+        ? result.correction_revision : null }
   } catch {
     return { state: 'unconfirmed', code: 'gateway_unconfirmed' }
   }
