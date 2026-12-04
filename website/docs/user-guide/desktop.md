@@ -192,9 +192,13 @@ On a touch device with a secure browser connection, **Offline work request** app
 chat on the serving gateway loses its connection. Enter one plain-text request and choose a 15-minute
 or one-hour delivery window. The Webapp encrypts the request in this tab's session storage for the
 current gateway, profile, chat and signed-in identity. Return to the same chat in this tab before the
-deadline to deliver it. You can cancel before submission. If the connection drops during submission,
-retry the original request ID to check its admission. Forgetting that retry record or letting it
-expire cannot cancel work the gateway already admitted. Approval cards are answered separately.
+deadline to deliver it. The gateway checks its own clock when it first writes the request to its queue.
+An exact retry of an admitted request returns its original receipt, including after the deadline.
+You can cancel before submission. If the connection drops during submission, retry the original
+request ID before the delivery window closes. At expiry the tab removes the stored message text
+and keeps the request ID, deadline and whether delivery was attempted. A suspended tab cleans up
+on wake. You can forget this record. Work already admitted by the gateway can continue after expiry.
+Approval cards are answered separately.
 
 Chats written before the gateway owned sessions show their history but cannot be continued from the
 browser until they are adopted: run `hermes sessions adopt` once on the host (`hermes -p <profile>

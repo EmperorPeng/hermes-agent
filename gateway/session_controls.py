@@ -2,7 +2,7 @@
 import asyncio
 import logging
 import re
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
 import sqlite3
@@ -845,13 +845,23 @@ class AuthorityConnection:
         return {**replay, 'open_requests': open_requests(stream, ref.session_id)}
 
     async def submit(self, ref, params):
-        if self._voice_stop_replay(ref, params) or await self._typed_voice_stop(ref, params):
+        params = dict(params)
+        deadline = params.pop('admit_before_ms', None)
+        if deadline is not None:
+            if type(deadline) is not int or not 0 < deadline <= 2**53 - 1 or params.get('queued') is not True:
+                raise AuthorityRefusal('invalid_params', field='admit_before_ms')
+        elif self._voice_stop_replay(ref, params) or await self._typed_voice_stop(ref, params):
             self._record_voice_stop(ref, params)
             return {'voice_stopped': True}
-        submission = self.submission(ref, params)  # an attached viewer's well-formed input only
+        submission = self.submission(ref, params)
         self.authority.authorize(self.actor, ref, 'session:submit')
-        from gateway.session_inbox import continue_if_inbox
-        await continue_if_inbox(self, ref)  # a finished inbox run becomes this client's chat, once
+        if deadline is None:
+            from gateway.session_inbox import continue_if_inbox
+            await continue_if_inbox(self, ref)  # a finished inbox run becomes this client's chat, once
+        else:
+            # A timed queue admission cannot change voice mode or convert a cron session before
+            # the writer decides whether its admission window is still open.
+            submission = replace(submission, admit_before_ms=deadline)
         # The interactive WS is the one surface a restart's after-turn wait admits (#139041).
         receipt = await self.authority.submit(self.actor, submission,
                                               queue_while_restarting=self._operator is True)
