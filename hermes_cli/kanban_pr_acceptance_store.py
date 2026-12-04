@@ -10,7 +10,7 @@ def _snapshot(conn, task_id):
     return tuple(row) if row else None
 
 
-def prepare_acceptance(conn, task_id, expected_run_id, metadata):
+def prepare_acceptance(conn, task_id, expected_run_id, metadata, *, bind_publication=True):
     snapshot = _snapshot(conn, task_id)
     if snapshot is None:
         return False
@@ -22,7 +22,7 @@ def prepare_acceptance(conn, task_id, expected_run_id, metadata):
     published_pr = metadata.get("published_pr") if isinstance(metadata, dict) else None
     match = _PR.fullmatch(published_pr) if isinstance(published_pr, str) else None
     # Publication binds once. Retrying cannot replace the task's PR with a green sibling.
-    if match and contract == match[1]:
+    if bind_publication and match and contract == match[1]:
         with write_txn(conn):
             if _snapshot(conn, task_id) != snapshot:
                 return False

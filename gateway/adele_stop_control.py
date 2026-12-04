@@ -33,6 +33,7 @@ REVIEW_VERB = "adele-recovery-review"
 CODEX_RECONCILE_VERB = "adele-codex-usage-reconcile"
 TOOL_RECONCILE_VERB = "adele-tool-dispatch-reconcile"
 TOOL_EXIT_VERB = "adele-tool-exit-observe"
+KANBAN_APPROVE_VERB = "adele-kanban-completion-approve"
 _TRUST_DIRECTORY = Path("/etc/adele")
 _TRUST_FILENAME = "fleet-operators.json"
 _MAX_TRUST_BYTES = 64 * 1024
@@ -43,6 +44,7 @@ _FIELDS = {
     CODEX_RECONCILE_VERB: {"request_id", "hold_id", "evidence_ref"},
     TOOL_RECONCILE_VERB: {"request_id", "receipt_id", "outcome", "evidence_ref"},
     TOOL_EXIT_VERB: {"request_id", "receipt_id"},
+    KANBAN_APPROVE_VERB: {"request_id", "task_id", "review_digest", "valid_until"},
 }
 
 

@@ -798,6 +798,14 @@ def connect(db_path: Optional[Path] = None, *, board: Optional[str] = None) -> s
             if resolved not in _INITIALIZED_PATHS:
                 conn.executescript(_kb.SCHEMA_SQL)
                 _migrate_add_optional_columns(conn)
+                # Older processes sharing a migrated board also have to stop at human review.
+                conn.execute("""CREATE TRIGGER IF NOT EXISTS operator_review_completion
+                    BEFORE UPDATE OF status ON tasks
+                    WHEN OLD.operator_review = 1 AND NEW.status = 'done' AND OLD.status != 'done'
+                      AND (OLD.status != 'review' OR COALESCE((
+                        SELECT kind FROM task_events WHERE task_id = OLD.id ORDER BY id DESC LIMIT 1
+                      ), '') != 'operator_completion_approved')
+                    BEGIN SELECT RAISE(ABORT, 'signed operator completion required'); END""")
                 identity = _file_identity(path, conn)
                 if identity is not None:
                     _INITIALIZED_FILES[resolved] = identity
@@ -904,6 +912,7 @@ _LATER_TASK_COLUMNS = (
     ("goal_mode", "goal_mode INTEGER NOT NULL DEFAULT 0"),
     ("goal_max_turns", "goal_max_turns INTEGER"),
     ("completion_contract", "completion_contract TEXT"),
+    ("operator_review", "operator_review INTEGER NOT NULL DEFAULT 0"),
     ("session_id", "session_id TEXT"),
     # Typed block reason (VALID_BLOCK_KINDS); NULL = generic human blocker.
     ("block_kind", "block_kind TEXT"),

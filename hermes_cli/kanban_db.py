@@ -639,6 +639,7 @@ class Task:
     block_kind: Optional[str] = None
     block_recurrences: int = 0               # unblock-loop counter, see BLOCK_RECURRENCE_LIMIT
     completion_contract: Optional[str] = None
+    operator_review: bool = False
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Task:
@@ -656,6 +657,7 @@ class Task:
             last_failure_error=g("last_failure_error", g("last_spawn_error")),
             skills=skills_value,
             goal_mode=bool(g("goal_mode")),
+            operator_review=bool(g("operator_review")),
             block_recurrences=int(g("block_recurrences") or 0),
         )
 
@@ -853,6 +855,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     -- or ``goal_max_turns`` is exhausted. NULL/0 = classic single-shot
     -- worker (the default).
     goal_mode            INTEGER NOT NULL DEFAULT 0,
+    operator_review      INTEGER NOT NULL DEFAULT 0,
     -- Goal-loop turn budget for ``goal_mode`` workers. NULL = use the
     -- goals-engine default.
     goal_max_turns       INTEGER,
@@ -1127,6 +1130,7 @@ def create_task(
     project_source_task_id: Optional[str] = None,
     creator_task_id: Optional[str] = None,
     completion_contract: Optional[str] = None,
+    operator_review: bool = False,
 ) -> str:
     """Create a task (optionally under ``parents``); returns its id.
 
@@ -1147,6 +1151,8 @@ def create_task(
     from hermes_cli.kanban_pr_acceptance import validate_contract
 
     completion_contract = validate_contract(completion_contract)
+    if type(operator_review) is not bool:
+        raise ValueError("operator_review must be a boolean")
     model_override, provider_override = _validate_model_override(model_override, provider_override)
     reasoning_effort = normalize_reasoning_effort(reasoning_effort)
     assignee = _canonical_assignee(assignee)
@@ -1185,11 +1191,13 @@ def create_task(
     # race may insert twice, the next lookup stabilises on the newest.
     if idempotency_key:
         row = conn.execute(
-            "SELECT id FROM tasks WHERE idempotency_key = ? "
+            "SELECT id, operator_review FROM tasks WHERE idempotency_key = ? "
             "AND status != 'archived' "
             "ORDER BY created_at DESC LIMIT 1", (idempotency_key,),
         ).fetchone()
         if row:
+            if operator_review and not row["operator_review"]:
+                raise ValueError("The existing card for this idempotency key does not require operator review")
             return row["id"]
 
     now = int(time.time())
@@ -1226,8 +1234,8 @@ def create_task(
                         max_runtime_seconds,
                         skills, max_retries, model_override, provider_override,
                         reasoning_effort,
-                        goal_mode, goal_max_turns, session_id, completion_contract
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        goal_mode, goal_max_turns, session_id, completion_contract, operator_review
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         task_id, title.strip(), body, assignee, task_status, priority,
@@ -1237,6 +1245,7 @@ def create_task(
                         json.dumps(skills_list) if skills_list is not None else None,
                         _opt_int(max_retries), model_override, provider_override, reasoning_effort,
                         1 if goal_mode else 0, _opt_int(goal_max_turns), session_id, completion_contract,
+                        int(operator_review),
                     ),
                 )
                 for pid in parents:
@@ -1257,6 +1266,7 @@ def create_task(
                         "project_id": project_id,
                         "skills": list(skills_list) if skills_list else None,
                         "goal_mode": bool(goal_mode) or None,
+                        "operator_review": bool(operator_review),
                         "model_override": model_override,
                         "provider_override": provider_override,
                     },
@@ -1303,6 +1313,9 @@ def _project_branch_name(project_obj: Any, task_id: str, title: Optional[str]) -
 
 
 def _link(conn: sqlite3.Connection, parent_id: str, child_id: str) -> None:
+    if conn.execute("SELECT 1 FROM tasks WHERE id=? AND operator_review=1 AND status='archived' "
+                    "AND completed_at IS NULL", (parent_id,)).fetchone():
+        raise ValueError("An archived card without operator approval cannot satisfy a dependency.")
     conn.execute(
         "INSERT OR IGNORE INTO task_links (parent_id, child_id) VALUES (?, ?)",
         (parent_id, child_id),
@@ -2266,6 +2279,9 @@ def claim_review_task(
     lock = claimer or _claimer_id()
     expires = now + _resolve_claim_ttl_seconds(ttl_seconds)
     with write_txn(conn):
+        policy = conn.execute("SELECT operator_review FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if policy and policy[0]:
+            return None
         if not _parents_satisfied(conn, task_id):
             demoted = conn.execute(
                 "UPDATE tasks SET status = 'todo' "
@@ -2694,6 +2710,7 @@ def complete_task(
     summary: Optional[str] = None, metadata: Optional[dict] = None,
     created_cards: Optional[Iterable[str]] = None, expected_run_id: Optional[int] = None,
     fire_lifecycle_hook: bool = True, force: bool = False,
+    signed_completion: Optional[dict] = None,
 ) -> bool:
     """``running|ready|blocked|review -> done``; records ``result``.
 
@@ -2714,16 +2731,35 @@ def complete_task(
     """
     now = int(time.time())
     # Cheap pre-check; re-checked inside the txn to close the parent-reopen race.
+    from hermes_cli import kanban_operator_review as operator
+    if signed_completion is not None and operator.already_approved(conn, task_id, signed_completion):
+        return True
     if not _parents_satisfied(conn, task_id):
         return False
+    policy = conn.execute("SELECT operator_review FROM tasks WHERE id=?", (task_id,)).fetchone()
+    reviewed = bool(policy and policy[0])
+    if reviewed:
+        if signed_completion is None:
+            raise operator.OperatorReviewRequired("Submit with kanban request-review, then use a signed "
+                                                  "operator decision with kanban approve-completion.")
+        if not isinstance(signed_completion, dict):
+            raise operator.OperatorReviewRequired("Expected signed decision fields.")
+        signed_completion = dict(signed_completion)
+        if any(x is not None for x in (result, summary, metadata, created_cards, expected_run_id)) or force:
+            raise operator.OperatorReviewRequired("Signed completion uses only the submitted handoff.")
+        review = operator.snapshot(conn, task_id)
+        operator.authorize(review, signed_completion)
+        summary = result = review["run"]["summary"]
+        metadata = _json_dict(review["run"]["metadata"])
+    elif signed_completion is not None:
+        raise operator.OperatorReviewRequired("This card does not require signed completion.")
     from hermes_cli.kanban_pr_acceptance_store import prepare_acceptance, record_acceptance
     verified_cards = _gate_created_cards(conn, task_id, created_cards, summary or result)
     _gate_empty_completion(conn, task_id, result=result, summary=summary)
-    metadata = _merge_completion_prose_artifacts(
-        conn, task_id, metadata, summary=summary, result=result,
-    )
+    if not reviewed:
+        metadata = _merge_completion_prose_artifacts(conn, task_id, metadata, summary=summary, result=result)
     handoff_summary = summary if summary is not None else result
-    acceptance = prepare_acceptance(conn, task_id, expected_run_id, metadata)
+    acceptance = prepare_acceptance(conn, task_id, expected_run_id, metadata, bind_publication=not reviewed)
     if acceptance is False:
         return False
     with write_txn(conn):
@@ -2731,6 +2767,13 @@ def complete_task(
         # reopened while this task waited.
         if not _parents_satisfied(conn, task_id):
             return False
+        current = conn.execute("SELECT operator_review FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not current or bool(current[0]) != reviewed:
+            return False
+        if reviewed:
+            if operator.already_approved(conn, task_id, signed_completion):
+                return True
+            subject = operator.authorize(operator.snapshot(conn, task_id), signed_completion)
         if acceptance is not None and not record_acceptance(conn, task_id, acceptance):
             return False
         trow = conn.execute(
@@ -2760,9 +2803,15 @@ def complete_task(
         if expected_run_id is not None:
             sql += " AND current_run_id = ?"
             params = (*params, int(expected_run_id))
+        if reviewed:
+            _append_event(conn, task_id, "operator_completion_approved",
+                          {"subject": subject, "decision": signed_completion, "review_event": review["review_event"]["id"]},
+                          run_id=review["run"]["id"])
         if conn.execute(sql, params).rowcount != 1:
+            if reviewed:
+                raise operator.OperatorReviewRequired("The reviewed card could not be closed.")
             return False
-        if isinstance(metadata, dict):
+        if isinstance(metadata, dict) and not reviewed:
             _stage_completion_artifacts(conn, task_id, metadata, now)
         run_id = _end_run(
             conn, task_id, outcome="completed", status="done", summary=handoff_summary,
@@ -3109,8 +3158,11 @@ def edit_task(
         if value is not None
     ]
     with write_txn(conn):
-        status = _task_status(conn, task_id)
-        if status is None or (result is not None and status != "done"):
+        card = conn.execute("SELECT status, operator_review, completed_at FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not card or (card["operator_review"] and card["completed_at"] is not None):
+            return False
+        status = card["status"]
+        if result is not None and status != "done":
             return False
         assignments = []
         params = []
@@ -3350,10 +3402,12 @@ def request_review(
                 return _ret(False, "parent dependencies are not satisfied")
             trow = conn.execute(
                 "SELECT assignee, status, claim_lock, current_run_id, worker_pid, "
-                "worker_started_at FROM tasks WHERE id = ?", (task_id,),
+                "worker_started_at, operator_review FROM tasks WHERE id = ?", (task_id,),
             ).fetchone()
             if trow is None:
                 return _ret(False, "task not found")
+            if trow["operator_review"] and not (summary or "").strip():
+                return _ret(False, "operator-reviewed cards require a nonempty review summary")
             # Refuse to clear a live worker's claim without proof of ownership
             # (expected_run_id) or an explicit human override (force=True);
             # the same fence as complete_task (_claim_is_live).
@@ -3854,11 +3908,15 @@ def archive_task(conn: sqlite3.Connection, task_id: str, *, signal_fn=None) -> b
     """
     with write_txn(conn):
         row = conn.execute(
-            "SELECT status, claim_lock, worker_pid, worker_started_at FROM tasks WHERE id = ?",
+            "SELECT status, claim_lock, worker_pid, worker_started_at, operator_review FROM tasks WHERE id = ?",
             (task_id,),
         ).fetchone()
         if not row:
             return False
+        if row["operator_review"] and row["status"] not in ("done", "archived") and conn.execute(
+            "SELECT 1 FROM task_links WHERE parent_id=? LIMIT 1", (task_id,),
+        ).fetchone():
+            raise ValueError("Approve this card or remove its dependencies before archiving it.")
         was_running = row["status"] == "running"
         prev_pid, prev_lock, prev_started = row["worker_pid"], row["claim_lock"], row["worker_started_at"]
         cur = conn.execute(
@@ -4071,7 +4129,7 @@ def gc_events(conn: sqlite3.Connection, *, older_than_seconds: int = 30 * 24 * 3
     cutoff = int(time.time()) - _retention_seconds(older_than_seconds)
     with write_txn(conn):
         cur = conn.execute(
-            "DELETE FROM task_events WHERE created_at < ? AND kind != 'decomposed' AND task_id IN "
+            "DELETE FROM task_events WHERE created_at < ? AND kind NOT IN ('decomposed','operator_completion_approved') AND task_id IN "
             "(SELECT id FROM tasks WHERE status IN ('done', 'archived'))", (cutoff,),
         )
     return int(cur.rowcount or 0)

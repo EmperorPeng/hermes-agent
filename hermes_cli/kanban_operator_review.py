@@ -1,0 +1,86 @@
+"""Bind operator acceptance to the card and review handoff stored on one board."""
+
+import hashlib
+import json
+from pathlib import Path
+import time
+import uuid
+
+from hermes_constants import get_default_hermes_root
+
+
+class OperatorReviewRequired(ValueError):
+    pass
+
+
+def snapshot(conn, task_id):
+    task = conn.execute("SELECT id,title,body,status,priority,assignee,created_at,created_by,result,tenant,"
+                        "current_run_id,claim_lock IS NOT NULL AS claimed,"
+                        "workspace_kind,workspace_path,branch_name,project_id,operator_review,completion_contract "
+                        "FROM tasks WHERE id=?", (task_id,)).fetchone()
+    if not task or not task["operator_review"] or task["status"] != "review":
+        raise OperatorReviewRequired("Submit this operator-reviewed card with kanban request-review first.")
+    if task["claimed"] or task["current_run_id"] is not None:
+        raise OperatorReviewRequired("A worker still holds the review card.")
+    event = conn.execute("SELECT * FROM task_events WHERE task_id=? AND kind='review_requested' "
+                         "ORDER BY id DESC LIMIT 1", (task_id,)).fetchone()
+    run = event and conn.execute("SELECT id,task_id,profile,summary,metadata,started_at,ended_at,outcome "
+                                 "FROM task_runs WHERE task_id=? AND id=? AND outcome='review_requested'",
+                                 (task_id, event["run_id"])).fetchone()
+    if not run or not (run["summary"] or "").strip():
+        raise OperatorReviewRequired("A submitted review with a nonempty handoff summary is required.")
+    board = next((row[2] for row in conn.execute("PRAGMA database_list") if row[1] == "main"), "")
+    root = get_default_hermes_root().resolve()
+    if not board or not Path(board).resolve().is_relative_to(root):
+        raise OperatorReviewRequired("Signed completion requires a board inside the configured fleet home.")
+    return {
+        "board": str(Path(board).resolve()), "card": dict(task), "review_event": dict(event), "run": dict(run),
+        "last_event": conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=?", (task_id,)).fetchone()[0],
+        "parents": [r[0] for r in conn.execute("SELECT parent_id FROM task_links WHERE child_id=? ORDER BY parent_id",
+                                                (task_id,))],
+        "attachments": [dict(r) for r in conn.execute("SELECT * FROM task_attachments WHERE task_id=? ORDER BY id",
+                                                       (task_id,))],
+        "comments": [dict(r) for r in conn.execute("SELECT * FROM task_comments WHERE task_id=? ORDER BY id",
+                                                    (task_id,))],
+    }
+
+
+def review_digest(review):
+    data = json.dumps(review, ensure_ascii=True, separators=(",", ":"), sort_keys=True).encode("ascii")
+    return hashlib.sha256(data).hexdigest()
+
+
+def proposal(review, fleet_id, key_id):
+    from gateway.adele_stop_control import KANBAN_APPROVE_VERB
+    params = {"request_id": uuid.uuid4().hex, "fleet_id": fleet_id, "key_id": key_id,
+              "task_id": review["card"]["id"], "review_digest": review_digest(review),
+              "valid_until": str(int(time.time()) + 900)}
+    return {"review": review, "sign": {"protocol": "adele-stop-v1", "verb": KANBAN_APPROVE_VERB, "params": params}}
+
+
+def require_current(review, params):
+    now = int(time.time())
+    if (params["task_id"] != review["card"]["id"] or params["review_digest"] != review_digest(review)
+            or not now < int(params["valid_until"]) <= now + 900):
+        raise OperatorReviewRequired("The review changed or the signature expired. Open a new completion review.")
+
+
+def authorize(review, params):
+    from gateway.adele_stop_control import KANBAN_APPROVE_VERB, _authorize
+    if not isinstance(params, dict):
+        raise OperatorReviewRequired("Complete this card with kanban approve-completion and a signed decision.")
+    try:
+        subject, _, _ = _authorize(get_default_hermes_root().resolve(), KANBAN_APPROVE_VERB, params)
+        require_current(review, params)
+    except ImportError as exc:
+        raise OperatorReviewRequired("Ed25519 verification requires the cryptography package.") from exc
+    except (PermissionError, ValueError, TypeError) as exc:
+        raise OperatorReviewRequired("The signature, review, or expiration is invalid. Open a new review.") from exc
+    return subject
+
+
+def already_approved(conn, task_id, decision):
+    row = conn.execute("SELECT e.payload FROM task_events e JOIN tasks t ON t.id=e.task_id "
+                       "WHERE t.id=? AND t.status='done' AND e.kind='operator_completion_approved' "
+                       "ORDER BY e.id DESC LIMIT 1", (task_id,)).fetchone()
+    return bool(row and isinstance(decision, dict) and json.loads(row[0]).get("decision") == decision)

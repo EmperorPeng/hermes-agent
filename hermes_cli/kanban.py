@@ -374,6 +374,7 @@ def _cmd_create(args: argparse.Namespace) -> int:
             goal_mode=bool(getattr(args, "goal_mode", False)),
             goal_max_turns=getattr(args, "goal_max_turns", None),
             completion_contract=getattr(args, "completion_contract", None),
+            operator_review=getattr(args, "operator_review", False),
             initial_status=getattr(args, "initial_status", "running"),
             creator_task_id=(os.environ.get("HERMES_KANBAN_TASK")
                              if is_dispatcher_owned_worker_context() else None),
@@ -892,6 +893,31 @@ def _goal_gate_error(conn, tid: str, evidence: str, handoff: str, blocked_hint: 
     return None
 
 
+def _cmd_completion_review(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_operator_review import proposal, snapshot
+    with kbc.connect_closing() as conn, kbc.write_txn(conn):
+        review = snapshot(conn, args.task_id)
+    _print_json(proposal(review, args.fleet_id, args.key_id), ascii=True)
+    return 0
+
+
+def _cmd_approve_completion(args: argparse.Namespace) -> int:
+    from hermes_cli.adele_control import _json_object
+    if sys.stdin.isatty():
+        return _err("Supply the signed decision as JSON on stdin.", 2)
+    data = sys.stdin.buffer.read(16385)
+    if len(data) > 16384:
+        return _err("Signed decision exceeds 16 KiB.", 2)
+    decision = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_json_object)
+    if not isinstance(decision, dict):
+        return _err("Expected a signed decision object.", 2)
+    with kbc.connect_closing() as conn:
+        if not kb.complete_task(conn, args.task_id, signed_completion=decision):
+            return _err("The card could not complete. Check its dependencies and completion contract.")
+    print(f"Approved completion of {args.task_id}")
+    return 0
+
+
 def _cmd_complete(args: argparse.Namespace) -> int:
     """Mark one or more tasks done. Supports a single id or a list."""
     ids, rc = _require_ids(args)
@@ -1348,6 +1374,7 @@ _HANDLERS = {
     "comment": _cmd_comment, "attach": _cmd_attach,
     "attachments": _cmd_attachments, "attach-rm": _cmd_attach_rm,
     "complete": _cmd_complete, "edit": _cmd_edit, "block": _cmd_block,
+    "completion-review": _cmd_completion_review, "approve-completion": _cmd_approve_completion,
     "schedule": _cmd_schedule, "unblock": _cmd_unblock,
     "request-review": _cmd_request_review, "request-changes": _cmd_request_changes,
     "reopen-review": _cmd_reopen_review, "promote": _cmd_promote,
@@ -1442,6 +1469,9 @@ def run_slash(rest: str) -> str:
         return f"⚠ /kanban usage error\n{body}" if body else "⚠ /kanban usage error"
     except argparse.ArgumentError as exc:
         return f"⚠ /kanban usage error\n{_usage_for_error()}\n{exc}"
+
+    if getattr(args, "kanban_action", None) in {"completion-review", "approve-completion"}:
+        return "Open the operator review in a local terminal with hermes kanban."
 
     with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
         try:

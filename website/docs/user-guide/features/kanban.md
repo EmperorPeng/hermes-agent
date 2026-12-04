@@ -94,6 +94,39 @@ guard, not OS isolation against arbitrary direct database writes. GitHub Enterpr
 is not covered. Related publication/lifecycle work: #91230, #84254, #52311; local
 verification and publication alone are not remote acceptance.
 
+## Operator-approved completion
+
+Create a card with `hermes kanban create "Release handoff" --operator-review` when its result
+needs an operator's decision. The worker submits a summary using `kanban_request_review` or
+`hermes kanban request-review TASK_ID --summary "..."`. The card stays in review until an
+operator accepts it or reopens it for changes. Ordinary completion and `complete --force`
+cannot close this card.
+
+From the same board on the Adele WSL host, export the review:
+
+```sh
+hermes kanban completion-review TASK_ID --fleet-id FLEET --key-id KEY > review.json
+```
+
+The `review` object includes the board path, card, submitted run, comments, parent IDs and
+attachment records. Attachment records identify the stored files. Inspect file contents
+separately if your decision depends on them. On the operator's signing device, inspect this
+object and verify that its SHA-256 equals `sign.params.review_digest`. For both hashing the
+review and signing the `sign` object, use the ASCII bytes produced by
+`json.dumps(obj, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")`.
+Verify the verb, fleet, card and expiry. Sign the canonical `sign` bytes with Ed25519.
+Save the fields of `sign.params` plus the base64-encoded signature in `signed.json`.
+
+```sh
+hermes kanban approve-completion TASK_ID < signed.json
+```
+
+The operator's key must have `adele-kanban-completion-approve` permission for the fleet in
+the root-owned `/etc/adele/fleet-operators.json`. Decisions expire after 15 minutes.
+A change to the reviewed handoff requires a new signature. A successful approval records
+the signer and decision on the card and preserves the submitted summary for downstream work.
+Use `hermes kanban reopen-review TASK_ID` to return the card to its implementer.
+
 ## Kanban vs. `delegate_task`
 
 They look similar; they are not the same primitive.
