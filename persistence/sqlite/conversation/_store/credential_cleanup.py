@@ -175,7 +175,7 @@ def scrub_session_metadata(holder, *, apply: bool, session_id: str | None) -> tu
             if "title" in changes:
                 changes["title"] = _available_title(conn, row["id"], changes["title"])
             if "shared_prompt" in changes:
-                changes["system_prompt_hash"] = holder._store_system_prompt(conn, changes.pop("shared_prompt"))
+                changes["system_prompt_hash"] = holder._intern_session_text(conn, changes.pop("shared_prompt"))
             assignments = ", ".join(f"{field} = ?" for field in changes)
             conn.execute(f"UPDATE sessions SET {assignments}, runtime_revision = runtime_revision + 1 WHERE id = ?",
                          (*changes.values(), row["id"]))

@@ -682,7 +682,7 @@ def update_session_tool_names(holder: StoreHolder, session_id: str, pin: Any) ->
     payload = json.dumps(pin) if pin is not None else None
     def _do(conn):
         conn.execute("UPDATE sessions SET tool_names = ? WHERE id = ?",
-                     (holder._store_system_prompt(conn, payload), session_id))
+                     (holder._intern_session_text(conn, payload), session_id))
         _delete_unreferenced_system_prompts(conn)
     holder._execute_write(_do)
 

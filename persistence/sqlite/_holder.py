@@ -270,12 +270,18 @@ class StoreHolder:
 
     @staticmethod
     def _store_system_prompt(conn, system_prompt: Optional[str]) -> Optional[str]:
-        if system_prompt is None:
+        from agent.redaction.transcript import transcript_value
+        return StoreHolder._intern_session_text(conn, transcript_value(system_prompt))
+
+    @staticmethod
+    def _intern_session_text(conn, text: Optional[str]) -> Optional[str]:
+        """Intern a prepared prompt or an exact serialized tool list and return its content hash."""
+        if text is None:
             return None
-        prompt_hash = hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()
+        prompt_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
         conn.execute(
             "INSERT OR IGNORE INTO system_prompts (hash, prompt) VALUES (?, ?)",
-            (prompt_hash, system_prompt),
+            (prompt_hash, text),
         )
         return prompt_hash
 

@@ -438,6 +438,8 @@ class SQLiteSessionRepository:
     ) -> SessionRecord:
         holder = self._store.holder()
         model_config = dict(model_config) if model_config else None
+        from agent.redaction.transcript import transcript_value
+        stored_prompt = transcript_value(system_prompt)
 
         def _atomic(conn):
             if conflict := create_conflict(conn, session_id):  # one BEGIN IMMEDIATE write: a racing create sees the row
@@ -447,7 +449,7 @@ class SQLiteSessionRepository:
                    id, source, model, model_config, system_prompt, started_at
                 ) VALUES (?, ?, ?, ?, ?, ?)""",
                 (session_id, source, model, json.dumps(model_config) if model_config else None,
-                 system_prompt, time.time()))
+                 stored_prompt, time.time()))
             if title is not None:
                 clean_title = sanitize_title(str(title))
                 if clean_title:

@@ -66,7 +66,7 @@ def worker_tool_names(holder, conn, session_id, payload):
     if encoded is not None and len(encoded) > 4 * 1024 * 1024:
         raise AuthorityRefusal('invalid_params')
     conn.execute('UPDATE sessions SET tool_names=? WHERE id=?',
-                 (holder._store_system_prompt(conn, encoded), session_id))
+                 (holder._intern_session_text(conn, encoded), session_id))
     from ..conversation._store.core import _delete_unreferenced_system_prompts
     _delete_unreferenced_system_prompts(conn)
     return {'value': None}
