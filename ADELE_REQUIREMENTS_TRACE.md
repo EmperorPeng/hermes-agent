@@ -4,7 +4,7 @@
 
 원본은 `Adele_Technical_Design_v0.2.html`이며 SHA-256은 `4580bf3b3be84947dd917346f065a61c8742d7923bc177f0f84087ebc946e7a7`이다. 작업 계획서의 사용자 요구 510개는 별도 집계다. 인수 기준 후보는 설계의 질문 단위에 연결했다.
 
-아래의 **소스 대조** 표에서 커밋 링크를 열면 해당 시점의 구현을 읽을 수 있다. 이번 대조에 포함된 항목은 27개다. **개별 근거 미기입**은 이 색인에서 해당 항목을 아직 소스까지 대조하지 않았다는 뜻이다. 이번 작업의 인수 시험은 보류 중이다. 과거 시험의 실행 범위와 결과는 [세부 작업 계획](ADELE_DETAILED_WORK_PLAN.md)에서 확인할 수 있다.
+아래의 **소스 대조** 표에서 커밋 링크를 열면 해당 시점의 구현을 읽을 수 있다. 소스를 대조한 항목은 39개다. **개별 근거 미기입**은 이 색인에서 해당 항목을 아직 소스까지 대조하지 않았다는 뜻이다. 이번 작업의 인수 시험은 보류 중이다. 과거 시험의 실행 범위와 결과는 [세부 작업 계획](ADELE_DETAILED_WORK_PLAN.md)에서 확인할 수 있다.
 
 ## Q.001 존재 목적과 역할
 
@@ -349,7 +349,13 @@
 
 ## Q.051 상주 방식
 
-**개별 근거 미기입** `ADE-051-01`, `ADE-051-02`, `ADE-051-03`, `ADE-051-04`, `ADE-051-05`
+**소스 대조**
+
+| 원자 항목 | 구현 근거 | 남은 확인 |
+| --- | --- | --- |
+| `ADE-051-02` Windows 시작 시 백그라운드 상주를 지원한다. | MSIX 시작 작업을 사용자가 켜면 로그인 시 트레이로 시작한다. [4ce688a763](https://github.com/EmperorPeng/hermes-agent/blob/4ce688a763913a523c86c992d9268c7d6f40b66e/apps/desktop/electron/main.ts) | Windows 설치·재로그인 |
+
+**개별 근거 미기입** `ADE-051-01`, `ADE-051-03`, `ADE-051-04`, `ADE-051-05`
 
 **인수 기준 후보** `AC-051-01`, `AC-051-02`
 
@@ -361,7 +367,14 @@
 
 ## Q.053 동적 워크스페이스
 
-**개별 근거 미기입** `ADE-053-01`, `ADE-053-02`, `ADE-053-03`
+**소스 대조**
+
+| 원자 항목 | 구현 근거 | 남은 확인 |
+| --- | --- | --- |
+| `ADE-053-02` 업무 유형에 따라 관련 작업 패널을 표시한다. | 선택한 카드와 프로필이 지원하는 업무 상세만 열 수 있다. [e3945aafa1](https://github.com/EmperorPeng/hermes-agent/blob/e3945aafa19f9cebd523023fba1cdcd54822395e/apps/desktop/src/app/settings/adele-card-work-panels.tsx) | 문서·프로젝트·회의별 실화면 |
+| `ADE-053-03` 작업 종료 후 불필요한 패널을 정리할 수 있게 한다. | 완료 카드는 접힌 상태로 열리고 선택한 상세를 독립적으로 닫을 수 있다. [e3945aafa1](https://github.com/EmperorPeng/hermes-agent/blob/e3945aafa19f9cebd523023fba1cdcd54822395e/apps/desktop/src/app/settings/adele-card-work-panels.tsx) | 대화 및 초안 유지 |
+
+**개별 근거 미기입** `ADE-053-01`
 
 **인수 기준 후보** `AC-053-01`
 
@@ -373,7 +386,14 @@
 
 ## Q.055 실행 과정 가시성
 
-**개별 근거 미기입** `ADE-055-01`, `ADE-055-02`, `ADE-055-03`
+**소스 대조**
+
+| 원자 항목 | 구현 근거 | 남은 확인 |
+| --- | --- | --- |
+| `ADE-055-01` 간결한 기본 진행 상태를 표시한다. | 조회한 카드의 실행 요약에 대상 지문을 연결했다. [d2d3beeeef](https://github.com/EmperorPeng/hermes-agent/blob/d2d3beeeef6ca1dc781b71b00ee73ea55e2bb770/apps/desktop/src/app/settings/adele-task-status-row.tsx) | 실제 상태 전환과 화면 표시 |
+| `ADE-055-02` 상세 실행 기록을 선택적으로 펼친다. | 선택한 대상의 이력만 펼치고 요약 이후 새로 시작된 실행을 과거 목록에서 제외한다. [d2d3beeeef](https://github.com/EmperorPeng/hermes-agent/blob/d2d3beeeef6ca1dc781b71b00ee73ea55e2bb770/apps/desktop/src/app/settings/adele-run-history.tsx) | 대상이 바뀌는 동안의 조회 |
+
+**개별 근거 미기입** `ADE-055-03`
 
 **인수 기준 후보** `AC-055-01`, `AC-055-02`
 
@@ -391,7 +411,13 @@
 
 ## Q.058 능동적 인터페이스
 
-**개별 근거 미기입** `ADE-058-01`, `ADE-058-02`, `ADE-058-03`, `ADE-058-04`
+**소스 대조**
+
+| 원자 항목 | 구현 근거 | 남은 확인 |
+| --- | --- | --- |
+| `ADE-058-04` 목적·중요도로 표시 형태를 선택한다. | 승인 알림에서 원래 대화와 요청 ID에 해당하는 승인 카드를 연다. [98c11f3528](https://github.com/EmperorPeng/hermes-agent/blob/98c11f35286333eb0cecec151fdc60af44f09f57/apps/desktop/src/app/contrib/hooks/use-desktop-integrations.ts) | 다른 중요도별 표시 방식 |
+
+**개별 근거 미기입** `ADE-058-01`, `ADE-058-02`, `ADE-058-03`
 
 **인수 기준 후보** `AC-058-01`, `AC-058-02`
 
@@ -433,7 +459,16 @@
 
 ## Q.063 보고와 알림
 
-**개별 근거 미기입** `ADE-063-01`, `ADE-063-02`, `ADE-063-03`, `ADE-063-04`, `ADE-063-05`, `ADE-063-06`
+**소스 대조**
+
+| 원자 항목 | 구현 근거 | 남은 확인 |
+| --- | --- | --- |
+| `ADE-063-01` 정해진 시간의 업무 브리핑을 제공한다. | 프로필 시간대의 지정 시각 이후 가용 상태에서 하루 한 번 로컬 브리핑을 전달한다. [41b75a160d](https://github.com/EmperorPeng/hermes-agent/blob/41b75a160de9981dc9d17bd9077b673804dd7c1a/hermes_cli/kanban_attention_digest.py) | 실제 시간 경과·기기 전달 |
+| `ADE-063-02` 긴급·승인 사항은 즉시 전달한다. | 개인 약속의 승인 대기와 최상위 중요도 마감 위험을 감시 주기 안에서 개별 출력한다. [41b75a160d](https://github.com/EmperorPeng/hermes-agent/blob/41b75a160de9981dc9d17bd9077b673804dd7c1a/hermes_cli/kanban_attention_digest.py) | 운영자 터미널 외 전달 |
+| `ADE-063-03` 일반 보고는 모아 전달한다. | 같은 보드·프로필·테넌트의 일반 업무를 한 브리핑으로 묶는다. [41b75a160d](https://github.com/EmperorPeng/hermes-agent/blob/41b75a160de9981dc9d17bd9077b673804dd7c1a/hermes_cli/kanban_attention_digest.py) | 기기별 수신 |
+| `ADE-063-04` 회의·집중·휴식·퇴근과 기기 상태로 전달 시점을 조절한다. | 현재 일정과 운영자 상태에 맞춰 집중·회의·자리 비움 중의 개입을 조절한다. [41b75a160d](https://github.com/EmperorPeng/hermes-agent/blob/41b75a160de9981dc9d17bd9077b673804dd7c1a/hermes_cli/kanban_attention.py) | 휴식·퇴근·기기 사용 상태 |
+| `ADE-063-05` 대화형 결과 설명을 제공한다. | 대화에서 선택한 카드의 현재 마감 위험과 마지막 알림의 시각·사유를 따로 설명한다. [b448ade4ed](https://github.com/EmperorPeng/hermes-agent/blob/b448ade4ed95042684188c1cda22aa5d2bdb9ce1/tools/kanban_tools.py) | 실제 대화로 확인 |
+| `ADE-063-06` 중요 미확인 보고와 승인을 다시 알린다. | 운영자가 정한 주기에만 미확인 긴급 알림을 반복하고 확인·보류·종료 상태를 반영한다. [41b75a160d](https://github.com/EmperorPeng/hermes-agent/blob/41b75a160de9981dc9d17bd9077b673804dd7c1a/hermes_cli/kanban_attention.py) | 실제 알림과 다른 보고 채널 |
 
 **인수 기준 후보** `AC-063-01`, `AC-063-02`
 
