@@ -301,6 +301,7 @@ export function resolvePortalAgentAvatar(
   profileColors: Readonly<Record<string, string>>,
   overrides?: {
     color?: null | string
+    defaultPortrait?: string
     image?: null | string
     index?: number
     inverted?: boolean
@@ -315,7 +316,12 @@ export function resolvePortalAgentAvatar(
     overrides?.index ?? parsedShape?.index ?? stored?.index ?? defaultAvatarIndexFor(key)
   )
   const inverted = overrides?.inverted ?? parsedShape?.inverted ?? stored?.inverted ?? false
-  const image = overrides && 'image' in overrides ? (overrides.image ?? null) : (stored?.image ?? null)
+  const customImage = overrides && 'image' in overrides ? (overrides.image ?? null) : (stored?.image ?? null)
+  const showDefaultPortrait = profile?.trim().toLowerCase() === 'default' &&
+    stored?.index === undefined && stored?.inverted === undefined && !stored?.color &&
+    !profileColors[key] && !overrides?.color && !overrides?.shape &&
+    overrides?.index === undefined && overrides?.inverted === undefined
+  const image = customImage ?? (showDefaultPortrait ? overrides?.defaultPortrait ?? null : null)
   const resolvedColor =
     overrides?.color !== undefined && overrides.color !== null
       ? overrides.color

@@ -3,6 +3,7 @@ import './agent-orb.css'
 import { useStore } from '@nanostores/react'
 import type { CSSProperties } from 'react'
 
+import adelePortrait from '@/assets/adele-portrait.jpg'
 import avatarSheet from '@/assets/agent-avatars-sheet.avif'
 import { cn } from '@/lib/utils'
 import {
@@ -53,6 +54,7 @@ export function AgentOrb({
     storedAvatars,
     profileColors,
     {
+      defaultPortrait: adelePortrait,
       ...(color !== undefined ? { color } : {}),
       ...(image !== undefined ? { image } : {}),
       ...(index !== undefined ? { index } : {}),

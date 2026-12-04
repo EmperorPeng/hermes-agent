@@ -10,11 +10,21 @@ import * as sdk from '@hermes/plugin-sdk'
 import { profileColor } from '@hermes/plugin-sdk'
 
 import { isBackfilledFacePng } from './avatar-image'
-import type { AvatarAppearance, AvatarShape, BotMeta, FaceMood } from './types'
+import type { AvatarAppearance, AvatarShape, BotMeta, FaceMood, RosterRow } from './types'
 
 // Deterministic blob avatars (name → face). Feature-detected: older SDKs
 // without the export fall back to the legacy math-face shapes below.
 export const blobatarSvg = typeof sdk === 'undefined' ? undefined : sdk.blobatarSvg
+
+/** Display-only fallback. A bundled image must never be submitted as a profile asset. */
+export function botDisplayPhoto(bot: RosterRow, meta: BotMeta | null | undefined, image?: null | string) {
+  if (image && !isBackfilledFacePng(image)) { return image }
+  if (bot.name === 'default' && !bot.remoteSource && !meta?.custom &&
+      typeof sdk !== 'undefined' && 'adeleDefaultPortrait' in sdk && typeof sdk.adeleDefaultPortrait === 'string') {
+    return sdk.adeleDefaultPortrait
+  }
+  return null
+}
 // Budgeted render loop (fps cap + observability pause + dormancy + teardown).
 // Feature-detected: older desktops fall back to the hand-rolled clock below.
 const createBudgetedLoop = typeof sdk === 'undefined' ? undefined : sdk.createBudgetedLoop

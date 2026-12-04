@@ -3,6 +3,7 @@ import { useStore } from '@nanostores/react'
 import { type FC, type ReactNode, useEffect, useMemo, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
+import adeleActivity from '@/assets/adele-activity.jpg'
 import { activitySignature, toolNarratesWait, TURN_QUIET_S } from '@/components/assistant-ui/thread/turn-activity'
 import { toolPresentVerb } from '@/components/assistant-ui/tool/run-summary'
 import { useElapsedSeconds } from '@/components/chat/activity-timer'
@@ -21,6 +22,7 @@ import { sessionAwaitingInput } from '@/store/prompts'
 import { parseModelLoadWait, sessionProviderWait } from '@/store/provider-wait'
 import { $showReasoning } from '@/store/reasoning-disclosure'
 import { $currentModel, $currentProvider } from '@/store/session'
+import { knownOwnerForSession } from '@/store/session-states'
 import { type DraftingTool, sessionDraftingTool } from '@/store/tool-drafting'
 import type { LocalModelLoadProgress } from '@/types/hermes'
 
@@ -161,6 +163,8 @@ const ProgressHint: FC<{ label: string; percent: null | number }> = ({ label, pe
 function useThreadSessionStatus() {
   const view = useSessionView()
   const sessionId = useStore(view.$runtimeId)
+  const owner = knownOwnerForSession(sessionId)
+  const profile = typeof owner === 'string' ? owner : owner?.targetProfile ?? owner?.profile
   // The same turn-busy the composer's arc border and Stop button read. The
   // message-level `running` flag is a weaker signal: it goes false in the gaps
   // between bubbles (a sealed interim row, a settled turn the backend hasn't
@@ -178,6 +182,7 @@ function useThreadSessionStatus() {
 
   return {
     awaitingInput,
+    isAdele: profile === 'default',
     busy,
     compacting,
     drafting,
@@ -246,9 +251,15 @@ export const CenteredThreadSpinner: FC = () => {
   )
 }
 
+function ActivityMark({ isAdele }: { isAdele: boolean }) {
+  return isAdele
+    ? <img alt="" aria-hidden="true" className="size-5 shrink-0 rounded-full" src={adeleActivity} />
+    : <StatusPulse aria-hidden="true" className="dither inline-block size-3 rounded-[2px] text-midground/80" kind="opacity" />
+}
+
 export const ResponseLoadingIndicator: FC = () => {
   const { t } = useI18n()
-  const { compacting, drafting, providerWait, turnStartedAt } = useThreadSessionStatus()
+  const { compacting, drafting, isAdele, providerWait, turnStartedAt } = useThreadSessionStatus()
   const elapsed = useElapsedSeconds(true, undefined, turnStartedAt)
   const hint = useStatusHint(compacting, drafting, providerWait)
   // Renderer-synthesized load bar: covers loads the backend's wait loop
@@ -258,11 +269,7 @@ export const ResponseLoadingIndicator: FC = () => {
 
   return (
     <StatusRow data-slot="aui_response-loading" label={hint || t.assistant.thread.loadingResponse}>
-      <StatusPulse
-        aria-hidden="true"
-        className="dither inline-block size-3 rounded-[2px] text-midground/80"
-        kind="opacity"
-      />
+      <ActivityMark isAdele={isAdele} />
       {hint ? (
         <WaitHint hint={hint} />
       ) : localLoad ? (
@@ -317,12 +324,13 @@ function useHandBackQuiet(
 
 interface TurnActivityRowProps {
   active: boolean
+  isAdele: boolean
   elapsed: number
   hint: string
   localLoad: ReturnType<typeof useLocalModelLoad>
 }
 
-const TurnActivityRow: FC<TurnActivityRowProps> = ({ active, elapsed, hint, localLoad }) => {
+const TurnActivityRow: FC<TurnActivityRowProps> = ({ active, elapsed, hint, isAdele, localLoad }) => {
   const { t } = useI18n()
 
   return (
@@ -330,15 +338,11 @@ const TurnActivityRow: FC<TurnActivityRowProps> = ({ active, elapsed, hint, loca
       className={cn(!active && 'sr-only')}
       data-slot="aui_turn-activity"
       data-state={active ? 'active' : 'idle'}
-      label={active ? hint || 'Hermes is working' : ''}
+      label={active ? hint || t.assistant.thread.loadingResponse : ''}
     >
       {active && (
         <>
-          <StatusPulse
-            aria-hidden="true"
-            className="dither inline-block size-3 rounded-[2px] text-midground/80"
-            kind="opacity"
-          />
+          <ActivityMark isAdele={isAdele} />
           {hint ? (
             <WaitHint hint={hint} />
           ) : localLoad ? (
@@ -376,7 +380,7 @@ export const TurnActivityIndicator: FC<{ thinking?: boolean }> = ({ thinking = f
   // timer read "quiet for 12s" rather than the age of this component, which is
   // the whole turn so far.
   const [quietSince, setQuietSince] = useState<number | undefined>(undefined)
-  const { awaitingInput, busy, compacting, drafting, providerWait, turnStartedAt } = useThreadSessionStatus()
+  const { awaitingInput, busy, compacting, drafting, isAdele, providerWait, turnStartedAt } = useThreadSessionStatus()
   const hint = useStatusHint(compacting, drafting, providerWait)
 
   // A tool run at the tail already narrates the wait — its summary counts the
@@ -451,5 +455,5 @@ export const TurnActivityIndicator: FC<{ thinking?: boolean }> = ({ thinking = f
     return null
   }
 
-  return <TurnActivityRow active={active} elapsed={elapsed} hint={hint} localLoad={localLoad} />
+  return <TurnActivityRow active={active} elapsed={elapsed} hint={hint} isAdele={isAdele} localLoad={localLoad} />
 }

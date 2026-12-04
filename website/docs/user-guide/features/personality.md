@@ -6,6 +6,12 @@ description: "Customize Hermes Agent's personality with a global SOUL.md, built-
 
 # Personality & SOUL.md
 
+This fork starts the default profile as **아델 (Adèle)**, a work partner who normally
+speaks polite Korean and follows your preference for language and formality.
+Desktop and mobile web chat include a default portrait and a separate penguin
+mark for active response waits. You can give your profile a custom name or photo.
+Profile routing continues to use the identifier `default`.
+
 Hermes Agent's personality is fully customizable. `SOUL.md` is the **primary identity** — it's the first thing in the system prompt and defines who the agent is.
 
 - `SOUL.md` — a durable persona file that lives in `HERMES_HOME` and serves as the agent's identity (slot #1 in the system prompt)
