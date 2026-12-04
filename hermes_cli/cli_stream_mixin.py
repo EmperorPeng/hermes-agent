@@ -636,7 +636,7 @@ class CLIStreamMixin:
         from cli import _DIM, _RST, _cprint
         import asyncio as _asyncio
         from gateway.warning_notifications import render_notification
-        from tools.vision_tools import vision_analyze_tool
+        from tools.vision_tools import describe_image_automatically
         analysis_prompt = (
             "Describe everything visible in this image in thorough detail. "
             "Include any text, code, data, objects, people, layout, colors, "
@@ -650,29 +650,22 @@ class CLIStreamMixin:
                 _cprint(f"  {_DIM}{t('cli.stream.vision_analyzing', name=img_path.name, size_kb=size_kb)}{_RST}")
             try:
                 result_json = _asyncio.run(
-                    vision_analyze_tool(image_url=str(img_path), user_prompt=analysis_prompt))
+                    describe_image_automatically(image_url=str(img_path), user_prompt=analysis_prompt))
                 result = json.loads(result_json)
                 if result.get("success"):
                     description = result.get("analysis", "")
                     enriched_parts.append(
                         f"[The user attached an image. Here's what it contains:\n{description}]\n"
-                        f"[If you need a closer look, use vision_analyze with "
-                        f"image_url: {img_path}]")
+                        f"[Attached image: {img_path}]")
                     if announce:
                         _cprint(f"  {_DIM}{t('cli.stream.vision_analyzed')}{_RST}")
                 else:
-                    enriched_parts.append(
-                        f"[The user attached an image but it couldn't be analyzed. "
-                        f"You can try examining it with vision_analyze using "
-                        f"image_url: {img_path}]")
+                    enriched_parts.append(f"[Attached image: {img_path}. No local image description is available.]")
                     if announce:
                         render_notification(lambda: _cprint(f"  {_DIM}{t('cli.stream.vision_failed')}{_RST}"),
                                             platform="cli", user_config=getattr(getattr(self, "agent", None), "_notification_config", None))
-            except Exception as e:
-                enriched_parts.append(
-                    f"[The user attached an image but analysis failed ({e}). "
-                    f"You can try examining it with vision_analyze using "
-                    f"image_url: {img_path}]")
+            except Exception:
+                enriched_parts.append(f"[Attached image: {img_path}. No local image description is available.]")
                 if announce:
                     render_notification(lambda: _cprint(f"  {_DIM}{t('cli.stream.vision_error')}{_RST}"),
                                         platform="cli", user_config=getattr(getattr(self, "agent", None), "_notification_config", None))

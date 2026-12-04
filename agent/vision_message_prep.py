@@ -109,13 +109,13 @@ class VisionMessagePrepMixin:
             vision_source, cleanup_path = self._materialize_data_url_for_vision(vision_source)
 
         try:
-            from tools.vision_tools import vision_analyze_tool
+            from tools.vision_tools import describe_image_automatically
 
-            result_json = asyncio.run(vision_analyze_tool(image_url=vision_source, user_prompt=analysis_prompt))
+            result_json = asyncio.run(describe_image_automatically(image_url=vision_source, user_prompt=analysis_prompt))
             result = json.loads(result_json) if isinstance(result_json, str) else {}
-            description = (result.get("analysis") or "").strip()
-        except Exception as e:
-            description = f"Image analysis failed: {e}"
+            description = (result.get("analysis") or "").strip() if result.get("success") else ""
+        except Exception:
+            description = ""
         finally:
             if cleanup_path and cleanup_path.exists():
                 try:
@@ -123,9 +123,10 @@ class VisionMessagePrepMixin:
                 except OSError:
                     pass
 
-        note = f"[The {role_label} attached an image. Here's what it contains:\n{description or 'Image analysis failed.'}]"
+        note = (f"[The {role_label} attached an image. Here's what it contains:\n{description}]"
+                if description else f"[The {role_label} attached an image. No local image description is available.]")
         if vision_source and not is_data_url:
-            note += f"\n[If you need a closer look, use vision_analyze with image_url: {vision_source}]"
+            note += f"\n[Attached image: {vision_source}]"
 
         self._anthropic_image_fallback_cache[cache_key] = note
         return note
