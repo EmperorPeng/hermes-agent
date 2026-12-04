@@ -130,6 +130,19 @@ There is no `replace` action. It overwrote the whole matched entry, and models u
 which wiped the other facts in multi-fact entries. A `replace` call now returns an error pointing at `patch`;
 writes staged for approval before this change still apply as staged.
 
+## Review your saved entries
+
+Run `hermes -p work memory manage` in a local terminal to see the individual notes in the
+`work` profile's `memories/MEMORY.md`. Add `--target user` to manage its `memories/USER.md`.
+Hermes displays the complete entries with line breaks escaped as `\n`. Type `edit 2` to replace
+the second entry, or `delete 2` to remove it. Finish a multiline edit with a period on a line
+by itself. To enter a line starting with a period, add an extra period at its start.
+
+The numbers apply to the list on screen. If another session changes the selected text,
+Hermes refuses the write and refreshes the list. Successful changes update the active file
+for future sessions. An existing conversation retains the memory it loaded at startup.
+Session transcripts, external providers and previously created backups have separate lifecycles.
+
 ## Two Targets Explained
 
 ### `memory` — Agent's Personal Notes

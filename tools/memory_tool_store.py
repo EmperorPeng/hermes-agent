@@ -502,6 +502,24 @@ class MemoryStore:
             return _error("old_text cannot be empty.", "missing_old_text")
         return self._edit(target, old_text.strip(), None, matched_entry)
 
+    def entries_for_review(self, target: str) -> dict[str, Any]:
+        """Return exactly what an operator can select, from one checked, locked read."""
+        return self._mutate(target, lambda entries, _: {"success": True, "entries": list(entries)},
+                            skip_drift=True)
+
+    def change_reviewed_entry(self, target: str, entry: str, replacement: Optional[str]) -> dict[str, Any]:
+        """Edit the exact entry displayed by the local memory manager."""
+        if replacement is not None:
+            replacement = replacement.strip()
+            if not replacement or ENTRY_DELIMITER.strip() in replacement.splitlines():
+                return _error("Enter one non-empty memory entry.", "invalid_content")
+            if scan_error := _scan_memory_content(replacement):
+                return _error(scan_error, "scan_blocked")
+            from agent.redact import redact_sensitive_text
+            if redact_sensitive_text(replacement, force=True) != replacement:
+                return _error("Remove credential material before saving this entry.", "scan_blocked")
+        return self._edit(target, entry, replacement, matched_entry=entry, operator_reviewed=True)
+
     def _locate(self, entries: list[str], old_text: str, verb: str, matched_entry: Optional[str] = None):
         """Index of the entry *old_text* selects, or the error dict the edit returns. A write
         staged for approval carries the FULL entry it was reviewed against (*matched_entry*):
@@ -528,12 +546,14 @@ class MemoryStore:
         return self._mutate(target, _resolve, skip_drift=True)
 
     def _edit(self, target: str, old_text: str, new_content: Optional[str],
-              matched_entry: Optional[str] = None) -> dict[str, Any]:
+              matched_entry: Optional[str] = None, *, operator_reviewed: bool = False) -> dict[str, Any]:
         """Locked replace (``new_content`` set) or remove (None) of the entry matching *old_text*."""
         def _apply(entries, limit):
             idx = self._locate(entries, old_text, "replace" if new_content else "remove", matched_entry)
             if isinstance(idx, dict):
                 return idx
+            if operator_reviewed and new_content != entries[idx] and new_content in entries:
+                return _error("Another entry already contains that text.", "duplicate")
             replaced = entries[:idx] + ([] if new_content is None else [new_content]) + entries[idx + 1:]
             if new_content is None:
                 return replaced, "Entry removed.", {"removed_entry": entries[idx]}
@@ -544,7 +564,9 @@ class MemoryStore:
                     f"'operations' batch with this replace plus removes/shortenings of other stale entries "
                     f"(see current_entries below) — the limit is checked only on the batch result."))
             return replaced, "Entry replaced.", {"replaced_entry": entries[idx]}
-        return self._mutate(target, _apply)
+        # The operator saw the complete entry and selected it by exact content. Preserve all
+        # unrelated entries and avoid creating a drift backup of text deliberately removed.
+        return self._mutate(target, _apply, skip_drift=operator_reviewed)
 
     @staticmethod
     def _apply_batch_op(working: list[str], act: str, content: str, old_text: str, pos: str,

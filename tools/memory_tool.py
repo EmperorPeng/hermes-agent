@@ -44,10 +44,8 @@ from tools.memory_tool_store import (
     ENTRY_DELIMITER, FAILURE_CLASS, MEMORY_BLOCK_HEADERS, PATCH_DROP_HINT, MemoryStore, _scan_memory_content)
 
 
-def load_on_disk_store() -> MemoryStore:
-    """Fresh on-disk MemoryStore with configured limits/flags for contexts with no live
-    agent (gateway, Desktop, ``/memory``) so approvals enforce the SAME caps as
-    ``agent_init``. Falls back to defaults if config can't load; never raises."""
+def configured_memory_store() -> MemoryStore:
+    """Construct the active profile's built-in store without reading its entries."""
     try:
         from hermes_cli.config import load_config
         config = load_config() or {}
@@ -57,6 +55,12 @@ def load_on_disk_store() -> MemoryStore:
                             memory_enabled=memory_enabled, user_profile_enabled=user_profile_enabled)
     except Exception:
         store = MemoryStore()  # config optional — fall back to defaults rather than break /memory
+    return store
+
+
+def load_on_disk_store() -> MemoryStore:
+    """Read both stores for callers that need the agent's prompt snapshots."""
+    store = configured_memory_store()
     store.load_from_disk()
     return store
 

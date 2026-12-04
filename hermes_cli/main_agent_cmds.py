@@ -49,8 +49,11 @@ def _cmd_memory_reset(args):
             print("  Cancelled.\n")
             return
 
+    from tools.memory_tool_store import MemoryStore
     for f, desc in existing:
-        (mem_dir / f).unlink()
+        path = mem_dir / f
+        with MemoryStore._file_lock(path):
+            path.unlink(missing_ok=True)
         print(f"  ✓ Deleted {f} ({desc})")
 
     print("\n  Memory reset complete. New sessions will start with a blank slate.")
@@ -63,6 +66,9 @@ def cmd_memory(args):
         _cmd_memory_off()
     elif sub == "reset":
         _cmd_memory_reset(args)
+    elif sub == "manage":
+        from hermes_cli.memory_manage import manage_entries
+        manage_entries(args.target)
     else:
         from hermes_cli.memory_setup import memory_command
         memory_command(args)
