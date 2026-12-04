@@ -162,15 +162,19 @@ def _queue_token_counts(agent, fail_msg: str, *fail_extra: Any, counts: Callable
         logger.debug(fail_msg, agent.session_id, *fail_extra, exc)
 
 
-def _record_codex_app_server_usage(agent, turn, messages=None) -> dict[str, Any]:
+def _record_codex_app_server_usage(agent, turn, messages=None, *, update_context=True) -> dict[str, Any]:
     """Translate Codex app-server token usage into Hermes accounting. Prompt bucket = uncached + cached
-    + cache-write input; a turn with no usage still counts as one API call.
+    + cache-write input; an attempted dispatch with no usage still counts as one API call.
     ``messages`` (the transcript mirror) lets real usage anchor the next preflight: this runtime bypasses
     the main loop's capture, and the mirror is never compacted natively, so without an anchor the rough
     estimate grows monotonically and hermes-mode fires thread compaction on tiny threads (#100381)."""
+    # Reservation conflicts, preflight refusals and cancellation before the wire all
+    # reach turn finalization. The session ledger must agree with the returned api_calls.
+    if not getattr(turn, "model_dispatch_attempted", True):
+        return {}
     agent.session_api_calls += 1
     usage = getattr(turn, "token_usage_last", None)
-    compressor = getattr(agent, "context_compressor", None)
+    compressor = getattr(agent, "context_compressor", None) if update_context else None
 
     def billing(**extra):
         return dict(model=agent.model, billing_provider=agent.provider, billing_base_url=agent.base_url, api_call_count=1, **extra)
@@ -211,7 +215,7 @@ def _record_codex_app_server_usage(agent, turn, messages=None) -> dict[str, Any]
                 compressor.context_length = context_window
         except Exception:
             logger.debug("codex app-server usage update failed", exc_info=True)
-    if isinstance(messages, list):
+    if update_context and isinstance(messages, list):
         from agent.usage_anchor import capture_usage_anchor, set_usage_anchor
 
         anchor = capture_usage_anchor(prompt_tokens, canonical_usage.output_tokens, messages)
