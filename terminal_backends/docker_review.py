@@ -205,10 +205,16 @@ class DockerReviewTarget:
         """Read receipts or control a tracked process in its original container."""
         if cwd != "/":
             raise DockerReviewUnavailable("Docker process control requires the container root directory.")
+        return self._run_control(command, cwd, timeout=timeout)
+
+    def inspect_script(self, command: str) -> dict:
+        return self._run_control(command, self.cwd, timeout=5)
+
+    def _run_control(self, command: str, cwd: str, *, timeout: int) -> dict:
         # The control script only reads or signals within the verified original
         # process namespace. No user launch grant or shell snapshot is replayed.
         argv = [
-            self.executable, "--host", self.endpoint, "exec", "-w", "/", *_CLEAN_SHELL,
+            self.executable, "--host", self.endpoint, "exec", "-w", cwd, *_CLEAN_SHELL,
             self.container_id, "/bin/bash", "--noprofile", "--norc", "-p", "-c", _CONTROL,
             "hermes-process-control", self.pid_namespace, self.boot_id, self.uid, self.gid, command,
         ]

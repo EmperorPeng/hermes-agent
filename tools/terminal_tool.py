@@ -1457,11 +1457,11 @@ def _run_foreground(
             # internal env.execute() consumers stay unbounded.
             # Only the session's inherited cwd may fall back (the result tells the model); a
             # ``workdir`` the model named is refused, or a typo would run ``rm -f ./*`` a level up.
-            def launch(target_cwd: str, reviewed: bool, docker_target):
+            def launch(target_cwd: str, reviewed: bool, remote_target):
                 return env.execute(
                     command, timeout=effective_timeout, cwd=target_cwd, bounded_capture=True,
                     allow_cwd_fallback=not workdir and not reviewed,
-                    **({"review_target": docker_target} if docker_target is not None else {}),
+                    **({"review_target": remote_target} if remote_target is not None else {}),
                     **_yield_kwargs(command, env_type=env_type, cwd=target_cwd, effective_task_id=eff,
                                     task_id=task_id, session_key=session_key),
                 )
@@ -1690,11 +1690,12 @@ def terminal_tool(
             execution = None
             exact_review = None
             if not _host_local:
-                def verify_review_target(target_cwd: str) -> None:
+                def verify_review_target(target_cwd: str, remote_target) -> None:
                     if refusal := command_execution_floor(command):
                         raise ToolIntentError(refusal.get("message") or "The terminal command is now blocked.")
                     _bounded_pre_exec_block(
-                        command, env=env, env_type=env_type, cwd=target_cwd, workdir=None,
+                        command, env=remote_target if remote_target is not None else env,
+                        env_type=env_type, cwd=target_cwd, workdir=None,
                         session_key="", timeout=plan.effective_timeout,
                     )
 

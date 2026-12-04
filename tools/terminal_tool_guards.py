@@ -531,6 +531,16 @@ def _read_script_for_guard(env: Any, guard_cwd: str, script_path: str, max_bytes
     into bogus paths and crashes the scanner, so it yields None."""
     if env is None:
         return None
+    inspect_script = getattr(type(env), "inspect_script", None)
+    if callable(inspect_script):
+        try:
+            result = inspect_script(env, f"head -c {max_bytes + 1} < {shlex.quote(script_path)}")
+            output = result.get("output") or ""
+            if result.get("returncode", -1) == 0 and "\x00" not in output:
+                return output
+        except Exception:
+            pass
+        return None
     try:
         local_path = Path(script_path).expanduser()
         if not local_path.is_absolute():

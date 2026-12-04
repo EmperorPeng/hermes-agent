@@ -72,8 +72,8 @@ class TerminalExecution:
             "shell_state_version": digest([snapshots, self._env.env]),
         }
 
-    def _target(self, cwd: str):
-        docker_target = None
+    def _target(self, cwd: str, *, prepare: bool = False):
+        remote_target = None
         if self._env_type == "local":
             details = self._local_details(cwd)
         elif self._env_type == "docker":
@@ -83,12 +83,25 @@ class TerminalExecution:
             if not isinstance(self._env, DockerEnvironment):
                 raise ToolIntentError("The Docker terminal session could not be identified.")
             try:
-                docker_target = self._env.review_target(cwd)
+                remote_target = self._env.review_target(cwd)
             except DockerReviewUnavailable as exc:
                 raise ToolIntentError(str(exc)) from exc
             except (OSError, RuntimeError) as exc:
                 raise ToolIntentError("The Docker endpoint or execution target could not be verified.") from exc
-            details = docker_target.details()
+            details = remote_target.details()
+        elif self._env_type == "ssh":
+            from terminal_backends.ssh import SSHEnvironment
+            from terminal_backends.ssh_review import SSHReviewUnavailable
+
+            if not isinstance(self._env, SSHEnvironment):
+                raise ToolIntentError("The SSH terminal session could not be identified.")
+            try:
+                remote_target = self._env.review_target(cwd, prepare=prepare)
+            except SSHReviewUnavailable as exc:
+                raise ToolIntentError(str(exc)) from exc
+            except (OSError, RuntimeError) as exc:
+                raise ToolIntentError("The SSH connection or remote target could not be verified.") from exc
+            details = remote_target.details()
         else:
             raise ToolIntentError("This terminal backend cannot verify an exact target for human approval.")
         return ({
@@ -99,14 +112,14 @@ class TerminalExecution:
             "timeout": None if self._background else self._timeout,
             "pty": self._pty,
             **details,
-        }, docker_target)
+        }, remote_target)
 
     def review(self, cwd: str, description: str, keys: list[str]) -> dict:
         from approval.context import _approval_session_id, _approval_tool_call_id, _approval_turn_id
 
         try:
             self.require_current()
-            details, _ = self._target(cwd)
+            details, _ = self._target(cwd, prepare=True)
             denial = self._approval.review(
                 "terminal", details, description, "|".join(keys),
                 session_id=self._session_id or _approval_session_id.get(),
@@ -125,16 +138,16 @@ class TerminalExecution:
         self.require_current()
         if not self.reviewed:
             return launch(cwd, False, None)
-        details, docker_target = self._target(cwd)
+        details, remote_target = self._target(cwd)
 
         def verify_target():
-            self._verify_review_target(details["working_directory"])
+            self._verify_review_target(details["working_directory"], remote_target)
             self.require_current()
             if self._target(cwd)[0] != details:
                 raise ToolIntentError("The terminal target changed before launch. Request a new review.")
 
         return self._approval.dispatch_verified(
             "terminal", details,
-            lambda approved: launch(approved["working_directory"], True, docker_target),
+            lambda approved: launch(approved["working_directory"], True, remote_target),
             before_execute=verify_target,
         )

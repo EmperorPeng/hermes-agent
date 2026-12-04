@@ -94,7 +94,7 @@ def _stamp_gateway_routing(proc_session, get_session_env) -> None:
 
 def _spawn(process_registry, *, env, env_type, command, cwd, effective_task_id, task_id,
            session_key, effective_pty, persist_on_release: bool = False, allow_cwd_fallback: bool = False,
-           exact_launch: bool = False, docker_target=None):
+           exact_launch: bool = False, remote_target=None):
     common = dict(command=command, cwd=cwd, task_id=effective_task_id,
                   owner_task_id=task_id or effective_task_id, session_key=session_key,
                   persist_on_release=persist_on_release)
@@ -104,7 +104,7 @@ def _spawn(process_registry, *, env, env_type, command, cwd, effective_task_id, 
             restore_login_path=True, **({"exact_launch": True} if exact_launch else {}), **common)
     return process_registry.spawn_via_env(
         env=env, allow_cwd_fallback=allow_cwd_fallback,
-        **({"review_target": docker_target} if docker_target is not None else {}), **common,
+        **({"review_target": remote_target} if remote_target is not None else {}), **common,
     )
 
 
@@ -186,13 +186,13 @@ def spawn_background_process(
         env=env,
     )
     try:
-        def launch(target_cwd: str, reviewed: bool, docker_target):
+        def launch(target_cwd: str, reviewed: bool, remote_target):
             return _spawn(
                 process_registry, env=env, env_type=env_type, command=command, cwd=target_cwd,
                 effective_task_id=effective_task_id, task_id=task_id, session_key=session_key,
                 effective_pty=effective_pty, persist_on_release=persist_on_release,
                 allow_cwd_fallback=not workdir and not reviewed, exact_launch=reviewed,
-                docker_target=docker_target,
+                remote_target=remote_target,
             )
 
         proc_session = execution.launch(effective_cwd, launch) if execution else launch(effective_cwd, False, None)

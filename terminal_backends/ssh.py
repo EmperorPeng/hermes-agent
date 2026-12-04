@@ -168,13 +168,15 @@ class SSHEnvironment(BaseEnvironment):
         flags = [port_flag, str(self.port)] if self.port != 22 else []
         return flags + (["-i", self.key_path] if self.key_path else [])
 
-    def _build_ssh_command(self, extra_args: list | None = None, send_env: Iterable[str] = ()) -> list:
+    def _build_ssh_command(self, extra_args: list | None = None, send_env: Iterable[str] = (),
+                           *, strict_host_key: bool = False) -> list:
         send_env = tuple(sorted(send_env))
         cmd = ["ssh"]
         if _SSH_MULTIPLEX:
             cmd.extend(["-o", f"ControlPath={self._control_socket_for(send_env)}",
                         "-o", "ControlMaster=auto", "-o", "ControlPersist=300"])
-        cmd.extend(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10"])
+        host_key_policy = "yes" if strict_host_key else "accept-new"
+        cmd.extend(["-o", "BatchMode=yes", "-o", f"StrictHostKeyChecking={host_key_policy}", "-o", "ConnectTimeout=10"])
         # Names only; values ride the ssh client's own environment (never the remote command text).
         cmd.extend(arg for name in send_env for arg in ("-o", f"SendEnv={name}"))
         cmd.extend(self._target_flags("-p"))
@@ -343,6 +345,60 @@ class SSHEnvironment(BaseEnvironment):
         cmd = self._build_ssh_command(send_env=values) + bash_argv(shlex.quote(prepend_unset(cmd_string, unset_names)), login)
         client_env = client_env_with(values)
         return _popen_bash(cmd, stdin_data, env=client_env) if client_env is not None else _popen_bash(cmd, stdin_data)
+
+    def review_target(self, cwd: str, *, prepare: bool = False):
+        from terminal_backends.ssh_review import SSHReviewRoute, SSHReviewTarget, SSHReviewUnavailable
+
+        if not _SSH_MULTIPLEX or not self._snapshot_ready:
+            raise SSHReviewUnavailable("SSH review requires an authenticated shared connection with initialized shell state.")
+        executable = shutil.which("ssh")
+        if executable is None:
+            raise SSHReviewUnavailable("OpenSSH client is unavailable.")
+        values, unset_names = resolve_passthrough_env(hermes_env_loader=load_hermes_env_vars)
+        socket = self._control_socket_for(tuple(sorted(values)))
+        SSHReviewRoute.validate(socket, self.host, self.user, self.port)
+        if prepare and not socket.exists() and not socket.is_symlink():
+            # Establish a profile-specific master only before prompting and only
+            # with the previously trusted host key. The launch never reconnects.
+            from terminal_backends.ssh_review import _client_env, _runtime_version
+
+            _runtime_version(values, tuple(sorted(unset_names)))
+            cmd = self._build_ssh_command(extra_args=["-N", "-f"], send_env=values, strict_host_key=True)
+            try:
+                run_capture([executable, *cmd[1:]], timeout=15, check=True, env=_client_env({}))
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise SSHReviewUnavailable("Could not establish a reviewed SSH connection with a trusted host key.") from exc
+        route = SSHReviewRoute.capture(executable, socket, self.host, self.user, self.port)
+        return SSHReviewTarget.capture(
+            route, cwd or self.cwd, tuple(self._shell_state_paths()), values=values, unset=tuple(sorted(unset_names)),
+        )
+
+    def execute(self, command: str, cwd: str = "", *, review_target=None, **kwargs) -> dict:
+        if review_target is None:
+            return super().execute(command, cwd, **kwargs)
+        from terminal_backends.ssh_review import SSHReviewUnavailable
+
+        if cwd != review_target.cwd or kwargs.pop("allow_cwd_fallback", False):
+            raise SSHReviewUnavailable("The launch would change the approved SSH working directory.")
+
+        def spawn(script, *, login, timeout, stdin_data):
+            values, unset_names = resolve_passthrough_env(hermes_env_loader=load_hermes_env_vars)
+            if (login or (self.host, self.user, self.port) != (
+                    review_target.route.host, review_target.route.user, review_target.route.port)
+                    or self._control_socket_for(tuple(sorted(values))) != review_target.route.socket
+                    or tuple(self._shell_state_paths()) != review_target.snapshots):
+                raise SSHReviewUnavailable("The approved SSH connection or shell state changed.")
+            unset = tuple(sorted(unset_names))
+            argv, client_env = review_target.exec_command(prepend_unset(script, unset), values=values, unset=unset)
+            return _popen_bash(argv, stdin_data, env=client_env)
+
+        # The remote guard enters and verifies the physical directory before
+        # invoking the ordinary shell wrapper. Keep that initial directory.
+        result = super().execute(command, ".", _spawn_script=spawn, **kwargs)
+        if ((result.get("returncode") == 255 and not result.get("cwd_observed"))
+                or result.get("hermes_timed_out")):
+            raise SSHReviewUnavailable("The SSH channel ended before a verified command receipt arrived.")
+        return result
 
     def _finalizer_cleanup(self) -> None:
         # The fallback dir goes only after the LAST cleanup() (a poller still reconnects through a

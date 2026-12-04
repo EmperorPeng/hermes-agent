@@ -784,12 +784,15 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
         instead (exit 126), because a file op's relative path would silently resolve against the
         ancestor and read or write a different file.
 
-        A verified backend launch can supply ``_spawn_script`` to bind this invocation's native
-        spawn to its reviewed environment.
+        A verified backend launch can supply ``_spawn_script`` to bind the native spawn to its reviewed
+        environment. That route skips ordinary file synchronization and automatic sudo preparation,
+        which can open another transport or ask for credentials outside the reviewed launch.
         """
-        self._before_execute()
-
-        exec_command, sudo_stdin = self._prepare_command(command)
+        if _spawn_script is None:
+            self._before_execute()
+            exec_command, sudo_stdin = self._prepare_command(command)
+        else:
+            exec_command, sudo_stdin = command, None
         # Guard against the `A && B &` subshell-wait trap by default; callers
         # that already produce shell-safe wrappers (spawn_via_env) pass False.
         if rewrite_compound_background:

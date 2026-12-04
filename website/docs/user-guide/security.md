@@ -171,6 +171,8 @@ When a terminal tool call reaches interactive approval, the review shows the com
 
 Docker reviews support local Docker sockets and Windows named pipes. The approval identifies the running container by its full ID and checks its process namespace again inside `docker exec`. A reviewed command uses that container for one launch. Background log reads and stop requests also use the original container. Backends without a verifiable execution target refuse calls that require this review.
 
+SSH reviews use a private OpenSSH control socket on a POSIX client and a Linux target. The approval records the live connection, remote account, physical working directory, and shell state. A reviewed launch and its background controls use that same connection. Reviewed remote launches use the files already on the target and the account's existing privileges.
+
 ### User-Defined Deny Rules (`approvals.deny`)
 
 The hardline blocklist is fixed and code-shipped. `approvals.deny` is its user-editable counterpart: a list of glob patterns that block matching terminal commands unconditionally — **before** `--yolo`, `/yolo`, and `approvals.mode: off` are consulted. Use it to run yolo-with-exceptions: "let the agent do everything, except these specific things, ever."
