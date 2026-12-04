@@ -41,7 +41,8 @@ def _resolve(conn, scope, source_task_id, approval_event_id, attachment_id, sha2
             if number == paragraph:
                 if excerpt not in text:
                     break
-                attribution = f'{version["filename"]} [approval {approval_event_id}, paragraph {paragraph}]'
+                name = " ".join(kb.redact_review_value(version["filename"]).split())
+                attribution = f'{name} [approval {approval_event_id}, paragraph {paragraph}]'
                 return {"scope": scope, "source_task_id": source_task_id, "review_event_id": binding["review_event_id"],
                         "approval_event_id": approval_event_id, "source_attachment_id": attachment_id,
                         "source_sha256": sha256, "paragraph": paragraph, "excerpt": excerpt, "attribution": attribution}
@@ -91,12 +92,11 @@ def citation_status(conn, citation, filing):
 
 
 def check_output(body, ns, citations):
-    from hermes_cli.kanban_document_search import paragraph_text
+    from hermes_cli.kanban_document_search import word_paragraphs
 
     needed = {(c["excerpt"].strip(), c["attribution"]) for c in citations}
     previous = ""
-    for node in body.iter(ns + "p"):
-        current = paragraph_text(node, ns)
+    for _, current in word_paragraphs(body, ns):
         for quote, attribution in tuple(needed):
             if attribution in current and (quote in previous or quote in current.replace(attribution, "", 1)):
                 needed.remove((quote, attribution))
