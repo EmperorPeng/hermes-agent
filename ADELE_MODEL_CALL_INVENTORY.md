@@ -34,6 +34,7 @@
 | 로컬 전용 작업에서 Codex App Server 턴·압축을 요청하는 경우(Q.067–069) | `run_codex_app_server_turn`·`compact_thread` → `_run_with_usage_slot` → 구독 계정 조회 및 모델 RPC | 로컬 정책이 활성화된 동안에는 서버 시작·재개, 사용량 예약, 계정 조회 및 턴·압축 명령 전에 요청을 보류한다. 건너뛴 압축은 통신 실패 대기시간을 발생시키지 않는다. |
 | App Server 요청 전 보류의 사용량 귀속(B03) | `_request_under_usage_slot`의 `model_dispatch_attempted` → `_finish_codex_turn` → `_record_codex_app_server_usage` → 세션 사용량 저장소 | 예약 충돌·구독 확인 실패·전송 전 중단은 세션 호출 수와 DB 사용량에 더하지 않는다. 전송을 시도한 뒤 응답에서 사용량을 받지 못한 턴은 요청 시도 1회로 기록한다. |
 | 전송 후 실패·중단된 명시적 App Server 압축의 사용량(B03) | `_compress_context_via_codex_app_server` → `compact_thread` → `_record_codex_app_server_usage` | 압축 실패 전 수신한 토큰과 전송 시도를 원래 세션에 기록한다. 토큰 보고가 없으면 시도 횟수만 기록한다. 실패한 압축으로 대화의 토큰 기준점을 갱신하지 않는다. |
+| App Server 승인 대기·중단 중 수신한 회계 이벤트(B03) | `_run_started_turn`의 서버 요청 처리 및 `_drive_turn`의 중단 알림 소비 → 세션 사용량·구독 예약 | 승인 처리 직전에 대기열에서 꺼낸 같은 스레드·턴의 종료를 일반 종료 처리로 보내 예약을 해제한다. 중단 직후 이미 대기하는 토큰 알림은 동일한 스레드·턴의 보고값만 사용한다. 종료 확인이 없으면 불확실 예약을 유지한다. |
 | 기억·스킬 검토 중 부모 세션 교체(B03) | `spawn_background_review_thread` → `_run_review_fork`의 마무리 → 저장소 `record_auxiliary_usage` | 검토를 예약할 때 귀속 세션 ID를 고정한다. 완료 전에 부모 세션이 바뀌어도 기존 세션의 검토 사용량을 기록하며, 부모의 DB 참조가 해제된 경우에도 검토 스레드가 보유한 쓰기 핸들을 사용한다. |
 | 매 턴 이후 자동 기억·스킬 검토(B01·B04) | `spawn_background_review_thread` → 자식 에이전트 생성 → 주 모델 재시도·보조 모델 호출 | 기존의 첫 모델 주소 확인에 이어 자동 검토 스레드 전체에 로컬 정책을 적용한다. 자식 생성 시 원격 Codex 대체 후보를 제외하고 호스트가 관리하는 보조 호출에도 로컬 경로를 요구한다. 사용자가 직접 요청한 `/refine`은 일반 요청 정책을 따른다. |
 
