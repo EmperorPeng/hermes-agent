@@ -540,7 +540,13 @@ export class HermesGateway extends JsonRpcGatewayClient {
     }
 
     if (!this.canonical) {
-      return super.request<T>(method, legacyParams(method, params), remainingRequestBudget(deadline, signal), signal)
+      try {
+        return await super.request<T>(
+          method, legacyParams(method, params), remainingRequestBudget(deadline, signal), signal
+        )
+      } finally {
+        this.requireConnectionGeneration(generation)
+      }
     }
 
     const redirected = this.canonicalRedirect<T>(method, params, timeoutMs, deadline, signal)
@@ -581,13 +587,13 @@ export class HermesGateway extends JsonRpcGatewayClient {
       try {
         result = await super.request<T>(wireMethod, prepared, remainingRequestBudget(deadline, signal), signal)
       } catch (error) {
+        this.requireConnectionGeneration(generation)
         if (!this.protocol.retryableFence(prepared, error)) {
           throw error
         }
 
         // The refusal carried the owner's current fences: one retry at them, never a loop.
         this.protocol.failure(prepared, error)
-        this.requireConnectionGeneration(generation)
         prepared = this.protocol.prepare(method, params)
         result = await super.request<T>(wireMethod, prepared, remainingRequestBudget(deadline, signal), signal)
       }
@@ -623,6 +629,8 @@ export class HermesGateway extends JsonRpcGatewayClient {
 
       return settled
     } catch (error) {
+      // A refusal from the previous connection cannot retire a retry or confirmation on this one.
+      this.requireConnectionGeneration(generation)
       this.protocol.failure(prepared, error)
       throw error
     }
@@ -640,9 +648,11 @@ export class HermesGateway extends JsonRpcGatewayClient {
     const rewind = method === 'prompt.submit' ? splitRewindSubmit(params) : null
 
     if (rewind) {
+      const generation = this.connectionGeneration
       return (async () => {
         if (rewind.rewind) {
           await this.request('session.rewind', rewind.rewind, remainingRequestBudget(deadline, signal), signal)
+          this.requireConnectionGeneration(generation)
         }
 
         return this.request<T>('prompt.submit', rewind.submit, remainingRequestBudget(deadline, signal), signal)
