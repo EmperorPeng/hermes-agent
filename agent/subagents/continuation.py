@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Iterator, Optional
@@ -180,6 +181,19 @@ def _start(
         history = _conversation(db, session_id) if db is not None else []
         if not history:
             return None, f"Subagent '{sid}' has no saved transcript to continue from. Spawn a new task instead."
+        if run_origin == "auto":
+            from agent.replay_cleanup import unresolved_tool_effect
+            from approval.dispatch_journal import session_pending_write
+            from hermes_constants import get_default_hermes_root
+
+            try:
+                unresolved = unresolved_tool_effect(history) or session_pending_write(
+                    get_default_hermes_root().resolve(), db.scope.profile_dir, spec["session_id"], session_id,
+                )
+            except (OSError, sqlite3.Error):
+                return None, "Automatic resume is paused until the tool dispatch journal can be read."
+            if unresolved:
+                return None, "A previous tool write has an unknown outcome. Review its target before continuing manually."
         err = _oneshot_spawn_budget(parent_agent, 1)
         if err:
             return None, err

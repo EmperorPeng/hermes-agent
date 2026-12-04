@@ -78,6 +78,32 @@ def _orphan_recovery(name: str, notices: tuple) -> tuple:
     return "none", notices[1]
 
 
+def unresolved_tool_effect(history: list[dict[str, Any]]) -> str | None:
+    """A write with no conclusive tool result in the latest turn, including partially answered batches."""
+    answered: set[str] = set()
+    for message in reversed(history):
+        if message.get("role") == "user":
+            break
+        if message.get("role") == "tool":
+            name = str(message.get("tool_name") or message.get("name") or "")
+            disposition = message.get("effect_disposition")
+            if disposition == "unknown" or (
+                disposition is None and is_interrupted_tool_result(message.get("content"))
+            ):
+                if tool_may_have_side_effect(name):
+                    return name or "unknown tool"
+            call_id = str(message.get("tool_call_id") or "")
+            if call_id:
+                answered.add(call_id)
+        elif message.get("role") == "assistant":
+            for call in message.get("tool_calls") or ():
+                name = _call_name(call)
+                if tool_may_have_side_effect(name) and _call_id(call) not in answered:
+                    return name or "unknown tool"
+            answered.clear()
+    return None
+
+
 def strip_interrupted_tool_tails(agent_history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Strip interrupted assistant→tool blocks anywhere in history (a queued user message may follow one).
     Read-only blocks are dropped; blocks with a side-effecting call are KEPT with the interrupted results

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from approval.intent_journal import open_intent_journal, read_intent_journal
-from hermes_cli.sqlite_util import transaction
+from hermes_cli.sqlite_util import add_column_if_missing, transaction
 
 TERMINAL_APPROVAL_LANE = "terminal target"
 
@@ -31,11 +31,15 @@ def _schema(conn):
             call_key TEXT PRIMARY KEY, receipt_id TEXT NOT NULL UNIQUE,
             tool_name TEXT NOT NULL, meaning TEXT NOT NULL, state TEXT NOT NULL
                 CHECK (state IN ('dispatching', 'returned', 'outcome_unknown')),
-            updated_at REAL NOT NULL, returned_at REAL
+            updated_at REAL NOT NULL, returned_at REAL, session_key TEXT
         )
     """)
     conn.execute("""CREATE INDEX IF NOT EXISTS tool_dispatches_pending
                      ON tool_dispatches(updated_at DESC) WHERE state != 'returned'""")
+    if not any(column["name"] == "session_key" for column in conn.execute("PRAGMA table_info(tool_dispatches)")):
+        add_column_if_missing(conn, "tool_dispatches", "session_key", "session_key TEXT")
+    conn.execute("""CREATE INDEX IF NOT EXISTS tool_dispatches_pending_session
+                     ON tool_dispatches(session_key) WHERE state != 'returned'""")
 
 
 def tool_journal():
@@ -48,6 +52,10 @@ def encode(value) -> str:
 
 def digest(value: str) -> str:
     return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+
+def _session_key(profile: str, session: str) -> str:
+    return digest(encode([profile, session]))
 
 
 def tool_payload(name: str, args: dict) -> str:
@@ -196,9 +204,9 @@ def _claim(identity: ToolCallIdentity, name: str, meaning: str, approval) -> _Di
 
         receipt_id = uuid.uuid4().hex
         conn.execute(
-            """INSERT INTO tool_dispatches (call_key, receipt_id, tool_name, meaning, state, updated_at)
-               VALUES (?, ?, ?, ?, 'dispatching', ?)""",
-            (call_key, receipt_id, name[:128], meaning, time.time()),
+            """INSERT INTO tool_dispatches (call_key, receipt_id, tool_name, meaning, state, updated_at, session_key)
+               VALUES (?, ?, ?, ?, 'dispatching', ?, ?)""",
+            (call_key, receipt_id, name[:128], meaning, time.time(), _session_key(identity.profile, identity.session)),
         )
     return _Dispatch(identity, name, meaning, receipt_id)
 
@@ -297,3 +305,26 @@ def read_pending_tool_dispatches(root: Path) -> dict:
             return {"state": "available", "count": count, "pending": [dict(row) for row in rows]}
     except (OSError, sqlite3.Error):
         return {"state": "unavailable"}
+
+
+def session_pending_write(root: Path, profile: Path, *session_ids: str) -> str | None:
+    """Find an unobserved side-effecting dispatch in a bound conversation. Storage errors propagate."""
+    from tools.results import tool_may_have_side_effect
+
+    conn = read_intent_journal(root)
+    if conn is None:
+        return None
+    with closing(conn):
+        if not any(column["name"] == "session_key" for column in conn.execute("PRAGMA table_info(tool_dispatches)")):
+            return None
+        profile_key = str(profile.resolve())
+        for session_id in dict.fromkeys(session_ids):
+            rows = conn.execute(
+                """SELECT tool_name FROM tool_dispatches
+                   WHERE session_key=? AND state != 'returned' ORDER BY updated_at DESC""",
+                (_session_key(profile_key, session_id),),
+            )
+            for row in rows:
+                if tool_may_have_side_effect(row["tool_name"]):
+                    return row["tool_name"]
+    return None
