@@ -1973,6 +1973,11 @@ def cmd_backup(args):
     """Back up Hermes home directory to a zip file."""
     from hermes_cli import backup
 
+    if getattr(args, "personal_onedrive", False) and not (getattr(args, "include", None) and getattr(args, "recipient", None)):
+        print("Error: --personal-onedrive requires --include and --recipient.")
+        raise SystemExit(2)
+    if hasattr(args, "keep") and args.keep is None:
+        args.keep = 0 if getattr(args, "personal_onedrive", False) else 3
     if getattr(args, "recipient", None) is not None and not getattr(args, "include", None):
         print("Error: --recipient requires at least one --include group.")
         raise SystemExit(2)

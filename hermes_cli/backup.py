@@ -510,6 +510,11 @@ def run_backup(args) -> bool:
     archive that is missing state.db. Hard failures keep raising ``SystemExit``.
     """
     require_file_tooling("`hermes backup`")
+    personal = getattr(args, "personal_onedrive", False)
+    if personal and (not getattr(args, "include", None) or not getattr(args, "recipient", None)
+                     or getattr(args, "output", None) or getattr(args, "keep", None)):
+        print("Personal OneDrive requires an encrypted selection and retains each published archive.")
+        return False
     if getattr(args, "recipient", None) is not None and not getattr(args, "include", None):
         print("Error: --recipient requires at least one --include group.")
         return False
@@ -521,6 +526,16 @@ def run_backup(args) -> bool:
 
     try:
         with _backup_operation_lock(hermes_root):
+            if personal:
+                import tempfile
+                from hermes_cli.backup_onedrive import personal_backup_scratch
+                try:
+                    scratch, root = personal_backup_scratch()
+                    with tempfile.TemporaryDirectory(prefix="hermes-encrypted-", dir=scratch) as work:
+                        return _backup_selected_profile(args, private_dir=Path(work), personal_root=root)
+                except (OSError, ValueError) as exc:
+                    print(f"Personal OneDrive backup failed: {exc}")
+                    return False
             if getattr(args, "include", None):
                 return _backup_selected_profile(args)
             return _run_backup_locked(args, hermes_root)
@@ -538,7 +553,7 @@ def _selected_profile_path(home: Path, member: str) -> Path:
     return path
 
 
-def _backup_selected_profile(args) -> bool:
+def _backup_selected_profile(args, *, private_dir=None, personal_root=None) -> bool:
     import hashlib
     import tempfile
     from hermes_cli.backup_age import encrypting_stream
@@ -553,7 +568,7 @@ def _backup_selected_profile(args) -> bool:
     if encrypted:
         key_tag = hashlib.sha256(recipient.encode("utf-8")).hexdigest()[:12]
         prefix += f"age-{key_tag}-"
-    output = _resolve_backup_output_path(args.output, prefix=prefix, encrypted=encrypted)
+    output = _resolve_backup_output_path(private_dir or args.output, prefix=prefix, encrypted=encrypted)
     files = []
     try:
         for section in sections:
@@ -579,7 +594,7 @@ def _backup_selected_profile(args) -> bool:
 
         with _atomic_output_path(output) as staged:
             destination = encrypting_stream(staged, recipient) if encrypted else nullcontext(staged)
-            snapshot_dir = Path(tempfile.gettempdir()) if encrypted else output.parent
+            snapshot_dir = private_dir or (Path(tempfile.gettempdir()) if encrypted else output.parent)
             with destination as stream, zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
                 archive.comment = selection_comment(sections)
                 _write_zip_entries(archive, files, snapshot_dir / output.name, on_db_failure=failed_db,
@@ -587,6 +602,11 @@ def _backup_selected_profile(args) -> bool:
     except (OSError, ValueError) as exc:
         print(f"Selected backup failed: {exc}")
         return False
+    if personal_root is not None:
+        from hermes_cli.backup_onedrive import publish_personal_backup
+        published = publish_personal_backup(output, personal_root)
+        print(f"Saved encrypted backup in the personal OneDrive sync folder: {published}")
+        return True
     print(f"Backed up {len(files)} files from {home} to {output}")
     keep = getattr(args, "keep", 0)
     if keep and output.name.startswith(prefix):

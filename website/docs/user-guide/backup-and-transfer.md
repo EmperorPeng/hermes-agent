@@ -36,6 +36,18 @@ hermes -p work import work.zip.age --identity /path/to/hermes-identity.txt
 
 Hermes streams the ZIP into age and publishes the encrypted file after age finishes successfully. When backing up `state.db`, a private staging directory under the operating system's temporary directory holds the plaintext SQLite snapshot. During restore a temporary file holds the decrypted ZIP until the import finishes. Set the system temporary directory to a private local volume with space for these files. Restore begins after age verifies the complete ciphertext. Automatically named encrypted backups rotate separately for each recipient.
 
+### Save an encrypted backup to personal OneDrive
+
+On Windows or WSL, select the personal OneDrive destination explicitly:
+
+```sh
+hermes -p work backup --include memory --include persona --recipient "$AGE_RECIPIENT" --personal-onedrive
+```
+
+Hermes reads the Windows user's OneDrive account registrations. It requires an existing personal sync folder, checks it against the registered business folders, and stops if the destination is unavailable, redirected or ambiguous. WSL uses Windows PowerShell through interop at the standard Windows mount and stages the archive on a local ext4 or tmpfs `/tmp`.
+
+The Windows helper writes the completed ciphertext to a temporary file in the personal sync root, checks its length, then renames it to a new `.zip.age` filename. Success confirms the local file is in place. The OneDrive client handles upload and reports cloud sync status. This destination retains each archive. Restore a locally available copy with `hermes import <archive.zip.age> --identity <key-file>`.
+
 ## Transfer to Hermes Cloud
 
 1. Sign in to Nous Portal if the section asks you to. It then lists your Hermes Cloud agents.

@@ -20,9 +20,12 @@ def build_backup_parser(subparsers, *, cmd_backup: Callable) -> None:
         description="Create a zip archive of your entire Hermes configuration, "
         "skills, sessions, and data (excludes the hermes-agent codebase). "
         "Use --quick for a fast snapshot of just critical state files.")
-    backup_parser.add_argument(
+    destinations = backup_parser.add_mutually_exclusive_group()
+    destinations.add_argument(
         "-o",
         "--output", help="Output path for the zip file (default: ~/hermes-backup-<timestamp>.zip)")
+    destinations.add_argument("--personal-onedrive", action="store_true",
+        help="Write an encrypted selection to the registered Windows personal OneDrive sync folder")
     modes = backup_parser.add_mutually_exclusive_group()
     modes.add_argument(
         "-q", "--quick", action="store_true",
@@ -35,7 +38,7 @@ def build_backup_parser(subparsers, *, cmd_backup: Callable) -> None:
     backup_parser.add_argument(
         "-l", "--label", help="Label for the snapshot (only used with --quick)")
     backup_parser.add_argument(
-        "-k", "--keep", type=_non_negative_keep, default=3, metavar="N",
+        "-k", "--keep", type=_non_negative_keep, metavar="N",
         help="After a full backup, delete older hermes-backup-*.zip files in the output "
-             "directory beyond the newest N (default 3; 0 keeps everything)")
+             "directory beyond the newest N (local default 3; personal OneDrive retains every backup)")
     backup_parser.set_defaults(func=cmd_backup)
