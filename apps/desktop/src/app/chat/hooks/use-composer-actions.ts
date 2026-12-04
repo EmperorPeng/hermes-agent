@@ -650,7 +650,7 @@ export function useComposerActions({
   )
 
   const attachImageBlob = useCallback(
-    async (blob: Blob, isCurrent: () => boolean = () => true) => {
+    async (blob: Blob, isCurrent: () => boolean = () => true, acceptScreenshot?: () => string) => {
       if (blob.size === 0 || !isCurrent()) {
         return false
       }
@@ -660,6 +660,13 @@ export function useComposerActions({
       }
 
       try {
+        if (acceptScreenshot) {
+          // Promote only this gesture's staged file, then add it to this draft
+          // without yielding to a route, focus or permission change.
+          const capturedPath = acceptScreenshot()
+          return capturedPath ? attachImagePath(capturedPath, blob) : false
+        }
+
         const buffer = await blob.arrayBuffer()
 
         if (!isCurrent()) {

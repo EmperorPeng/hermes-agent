@@ -5,6 +5,7 @@ import { app, BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences 
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 
 import { createScreenshotCapture } from './command-screenshot-capture'
+import { createScreenshotDrafts } from './command-screenshot-drafts'
 import { CommandScreenshotMonitor } from './command-screenshot-monitor'
 import type { ScreenshotStatus } from './command-screenshot-types'
 
@@ -24,6 +25,7 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
     getSources: options => desktopCapturer.getSources(options)
   })
 
+  const drafts = createScreenshotDrafts(path.join(app.getPath('userData'), 'composer-images'))
   const recipients = new Map<number, () => void>()
   let lastRecipient: BrowserWindow | null = null
   let enabled = false
@@ -134,6 +136,7 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
         const id = event.sender.id
 
         const onDestroyed = () => {
+          drafts.discard(id)
           recipients.delete(id)
 
           if (lastRecipient === win) {
@@ -149,6 +152,7 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
         lastRecipient = win
       }
     } else if (subscribed === false) {
+      drafts.discard(event.sender.id)
       recipients.get(event.sender.id)?.()
       recipients.delete(event.sender.id)
 
@@ -185,6 +189,7 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
     enabled = value
     generation += 1
     capture.clear()
+    drafts.clear()
     monitor.stop()
 
     if (enabled) {
@@ -207,7 +212,17 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
     return status()
   })
   handle('capture', async (event, requestId) => {
-    const result = await capture.take(event.sender.id, requestId)
+    const owner = event.sender.id
+    const subscription = recipients.get(owner)
+    if (!enabled || !subscription || typeof requestId !== 'string') return { ok: false, reason: 'expired' }
+    const result = await capture.take(owner, requestId, async (png, expires) => {
+      if (recipients.get(owner) !== subscription) throw new Error('Screenshot recipient changed')
+      await drafts.stage(owner, requestId, png, expires)
+    })
+    if (!result.ok || recipients.get(owner) !== subscription) {
+      drafts.discard(owner, requestId)
+      if (recipients.get(owner) !== subscription) return { ok: false, reason: 'expired' }
+    }
 
     if (result.ok === false && result.reason === 'screen-permission') {
       publish()
@@ -224,17 +239,39 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
 
     await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`)
   })
+  const onAccept = (event: IpcMainEvent, requestId: unknown) => {
+    let acceptedPath = ''
+    if (trustedWindow(event) && typeof requestId === 'string') {
+      const owner = event.sender.id
+      if (enabled && recipients.has(owner) && hasScreenPermission()) {
+        acceptedPath = drafts.accept(owner, requestId)
+      } else {
+        drafts.discard(owner, requestId)
+      }
+    }
+    event.returnValue = acceptedPath
+  }
+  const onCancel = (event: IpcMainEvent, requestId: unknown) => {
+    if (!trustedWindow(event) || typeof requestId !== 'string') return
+    capture.cancel(event.sender.id, requestId)
+    drafts.discard(event.sender.id, requestId)
+  }
+  ipcMain.on('hermes:screenshot:cancel', onCancel)
+  ipcMain.on('hermes:screenshot:accept', onAccept)
   ipcMain.on('hermes:screenshot:subscribe', onSubscribe)
   app.on('browser-window-focus', onFocus)
 
   const dispose = () => {
     disposed = true
     capture.clear()
+    drafts.clear()
     monitor.stop()
     recipients.forEach(unsubscribe => unsubscribe())
     recipients.clear()
     lastRecipient = null
     channels.forEach(channel => ipcMain.removeHandler(channel))
+    ipcMain.removeListener('hermes:screenshot:cancel', onCancel)
+    ipcMain.removeListener('hermes:screenshot:accept', onAccept)
     ipcMain.removeListener('hermes:screenshot:subscribe', onSubscribe)
     app.removeListener('browser-window-focus', onFocus)
     app.removeListener('will-quit', dispose)

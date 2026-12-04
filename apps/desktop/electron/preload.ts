@@ -221,6 +221,8 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
           setEnabled: enabled => ipcRenderer.invoke('hermes:screenshot:settings:set', enabled),
           openPermissionSettings: kind => ipcRenderer.invoke('hermes:screenshot:permission', kind),
           capture: requestId => ipcRenderer.invoke('hermes:screenshot:capture', requestId),
+          accept: requestId => ipcRenderer.sendSync('hermes:screenshot:accept', requestId),
+          cancel: requestId => ipcRenderer.send('hermes:screenshot:cancel', requestId),
           onStatus: callback => {
             const listener = (_event, status) => callback(status)
             ipcRenderer.on('hermes:screenshot:status', listener)

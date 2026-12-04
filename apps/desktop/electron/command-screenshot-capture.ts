@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 
 import type { ScreenshotResult, ScreenshotWindow } from './command-screenshot-types'
 
+export const SCREENSHOT_REQUEST_TTL_MS = 5000
+
 interface ScreenshotSource {
   id: string
   thumbnail: { isEmpty(): boolean; toPNG(): Uint8Array }
@@ -20,6 +22,7 @@ interface CaptureDependencies {
 export function createScreenshotCapture({ getSources, hasScreenPermission }: CaptureDependencies) {
   let pending: { id: string; owner: number; window: ScreenshotWindow; expires: number } | null = null
   let generation = 0
+  let active: { id: string; owner: number } | null = null
   let busy = false
 
   return {
@@ -29,15 +32,23 @@ export function createScreenshotCapture({ getSources, hasScreenPermission }: Cap
       }
 
       const id = randomUUID()
-      pending = { id, owner, window, expires: Date.now() + 5000 }
+      pending = { id, owner, window, expires: Date.now() + SCREENSHOT_REQUEST_TTL_MS }
 
       return id
+    },
+    cancel(owner: number, id: string) {
+      if (pending?.owner === owner && pending.id === id) pending = null
+      if (active?.owner === owner && active.id === id) generation += 1
     },
     clear() {
       generation += 1
       pending = null
     },
-    async take(owner: number, id: unknown): Promise<ScreenshotResult> {
+    async take(
+      owner: number,
+      id: unknown,
+      stage?: (png: Uint8Array, expires: number) => Promise<void>
+    ): Promise<ScreenshotResult> {
       if (!pending || pending.id !== id || pending.owner !== owner) {
         return { ok: false, reason: 'expired' }
       }
@@ -48,7 +59,7 @@ export function createScreenshotCapture({ getSources, hasScreenPermission }: Cap
         return { ok: false, reason: 'expired' }
       }
 
-      const { window } = pending
+      const { id: gestureId, window, expires } = pending
       pending = null
 
       if (!hasScreenPermission()) {
@@ -56,6 +67,7 @@ export function createScreenshotCapture({ getSources, hasScreenPermission }: Cap
       }
 
       const capturedGeneration = generation
+      active = { id: gestureId, owner }
       busy = true
 
       try {
@@ -69,8 +81,12 @@ export function createScreenshotCapture({ getSources, hasScreenPermission }: Cap
           fetchWindowIcons: false
         })
 
-        if (capturedGeneration !== generation) {
+        if (capturedGeneration !== generation || expires <= Date.now()) {
           return { ok: false, reason: 'expired' }
+        }
+
+        if (!hasScreenPermission()) {
+          return { ok: false, reason: 'screen-permission' }
         }
 
         const source = sources.find(
@@ -81,10 +97,19 @@ export function createScreenshotCapture({ getSources, hasScreenPermission }: Cap
           return { ok: false, reason: 'unavailable' }
         }
 
-        return { ok: true, png: source.thumbnail.toPNG() }
+        const png = source.thumbnail.toPNG()
+        if (stage) {
+          await stage(png, expires)
+        }
+        if (capturedGeneration !== generation || expires <= Date.now()) {
+          return { ok: false, reason: 'expired' }
+        }
+
+        return hasScreenPermission() ? { ok: true, png } : { ok: false, reason: 'screen-permission' }
       } catch {
         return { ok: false, reason: hasScreenPermission() ? 'unavailable' : 'screen-permission' }
       } finally {
+        active = null
         busy = false
       }
     }

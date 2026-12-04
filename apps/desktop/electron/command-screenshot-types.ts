@@ -19,4 +19,6 @@ export interface ScreenshotApi {
   onStatus(callback: (status: ScreenshotStatus) => void): () => void
   onRequest(callback: (requestId: string) => void): () => void
   capture(requestId: string): Promise<ScreenshotResult>
+  accept(requestId: string): string
+  cancel(requestId: string): void
 }

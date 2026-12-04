@@ -384,6 +384,13 @@ image capture requires inline output. Window captures in accessibility mode
 request only the tree on drivers that advertise this option. For accessibility
 elements on the desktop shell, use `app="desktop"`.
 
+The macOS Desktop screenshot gesture attaches a window to the selected chat draft.
+Its five-second window covers capture, staging and acceptance. Changing the draft
+or gateway, disabling the gesture, or losing screen permission prevents acceptance.
+Desktop removes unaccepted staging files on cancellation or expiry and checks for
+leftover staging files after startup. A successfully attached image follows the
+normal composer attachment lifecycle.
+
 When computer-use output exceeds the per-result or per-turn text budget,
 Hermes shortens the text inline. It does not create a separate tool-output
 file containing the window titles, element labels or vision description.
