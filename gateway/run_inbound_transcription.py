@@ -10,6 +10,7 @@ import threading
 from collections import OrderedDict
 from typing import Optional
 
+from agent.adele_model_policy import local_models_required
 from gateway.run_common import _UNSET
 
 # Log-record parity with the origin module.
@@ -351,7 +352,7 @@ async def transcribe_one_clip(path: str, transcribe_audio=None, transcribe_audio
     if transcribe_audio is None:
         from speech.transcription.transcriber import transcribe_audio, transcribe_audio_local_fallback
     result = await asyncio.to_thread(transcribe_audio, path, None, "gateway")
-    if not result.get("success"):
+    if not result.get("success") and not local_models_required():
         fallback = await asyncio.to_thread(transcribe_audio_local_fallback, path)
         if fallback.get("success"):
             logger.info("Configured STT failed for %s; recovered with local STT", path)

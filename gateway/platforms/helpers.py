@@ -19,6 +19,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Iterator, MutableMapping, Optional
 from urllib.parse import urljoin, urlsplit
+from agent.adele_model_policy import local_model_scope
 from agent.async_utils import consume_detached_task_result
 from gateway.platforms.event import MessageEvent
 from utils import atomic_json_write, publish_new_file
@@ -625,7 +626,7 @@ def convert_table_to_bullets(text: str) -> str:
 
 
 def voice_mention_gate_enabled(extra: Optional[dict]) -> bool:
-    """``voice_mention_patterns``: opt-in, because it sends unaddressed members' voice notes to STT."""
+    """Opt in to checking unaddressed group voice notes with the local transcriber."""
     from utils import is_truthy_value
     return is_truthy_value((extra or {}).get("voice_mention_patterns"), default=False)
 
@@ -682,7 +683,10 @@ async def spoken_mention_clips(paths: list[str], patterns, *, adapter: Any = Non
                 and _sender_may_use_bot(adapter, source) and await asyncio.to_thread(is_stt_enabled)
             for path in paths if enabled else ():
                 try:
-                    results[path] = await transcribe_one_clip(path)
+                    # The member has not addressed the bot yet. Do not expose the clip to
+                    # configured cloud, command, or plugin STT backends while deciding that.
+                    with local_model_scope():
+                        results[path] = await transcribe_one_clip(path)
                 except Exception as exc:  # health: allow BLE001 -- an STT failure is a non-match, never a crash
                     logger.warning("Spoken mention check could not transcribe %s: %s", path, exc)
             if any(text and any(p.search(text) for p in patterns) for text, _note in results.values()):

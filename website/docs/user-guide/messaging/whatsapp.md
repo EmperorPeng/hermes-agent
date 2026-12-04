@@ -248,8 +248,9 @@ needs the participant paired or `WHATSAPP_ALLOW_ALL_USERS=true`. By default the 
 message; set `require_mention: true` / `WHATSAPP_REQUIRE_MENTION=true` to answer only @mentions, replies to the
 bot, or `/commands` (groups in `free_response_chats` are exempt). Regex wake words go in `mention_patterns`.
 A captionless voice note can only match them with `voice_mention_patterns: true`, which transcribes the group
-voice note first (off by default: every unaddressed voice note then goes to your speech-to-text provider; the
-turn reuses that transcript).
+voice note first. In Adèle this optional check uses installed faster-whisper and cached weights for
+`stt.local.model`. If local transcription is unavailable, the bot skips the unaddressed note.
+When the wake word matches, the turn reuses the transcript. Directly addressed notes use the usual STT settings.
 
 Then start the gateway:
 

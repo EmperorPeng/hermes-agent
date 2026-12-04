@@ -18,6 +18,7 @@ import importlib.util as _ilu
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from agent.adele_model_policy import local_models_required
 from speech.transcription.audio import _find_whisper_binary, _prepare_local_audio, _run_quiet
 from speech.transcription.settings import (
     DEFAULT_LOCAL_MODEL, DEFAULT_LOCAL_STT_LANGUAGE, GROQ_MODELS, LOCAL_STT_COMMAND_ENV, RETIRED_GROQ_MODELS,
@@ -182,6 +183,8 @@ def _create_whisper_model(model_name: str, *, device: str, compute_type: str):
         # snapshot_download still returns it and ctranslate2 raises "Unable to open file".
         if isinstance(exc, RuntimeError) and "Unable to open file" not in str(exc):
             raise
+        if local_models_required():
+            raise RuntimeError("Adèle automatic transcription requires an installed local Whisper model") from exc
         logger.info("faster-whisper model '%s' is not cached; downloading it from the Hugging Face Hub", model_name)
 
     # huggingface_hub surfaces every Hub/network failure as an OSError subclass

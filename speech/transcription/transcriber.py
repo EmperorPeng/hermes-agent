@@ -21,6 +21,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional, Dict, Any
 
+from agent.adele_model_policy import local_models_required
 from utils import is_truthy_value
 from speech.transcription.settings import (
     BUILTIN_STT_PROVIDERS, CLOUD_STT_PROVIDERS, DEFAULT_ELEVENLABS_STT_MODEL,
@@ -369,7 +370,7 @@ def _transcribe_local(
     file_path: str, model_name: str, *, language: Optional[str] = None, prompt: Optional[str] = None
 ) -> dict[str, Any]:
     """Transcribe using faster-whisper (local, free)."""
-    if not _HAS_FASTER_WHISPER and not _try_lazy_install_stt():
+    if not _HAS_FASTER_WHISPER and (local_models_required() or not _try_lazy_install_stt()):
         return _error_result("faster-whisper not installed")
     try:
         stt_config = _load_stt_config()
@@ -443,6 +444,13 @@ def _transcribe_prepared_audio(
     stt_config = _load_stt_config()
     if not is_stt_enabled(stt_config):
         return _error_result("STT is disabled in config.yaml (stt.enabled: false).")
+    if local_models_required():
+        # No provider discovery or pre_transcription hook: either can hand the file to
+        # external code before a local backend is selected.
+        name = _normalize_local_model(_builtin_model_name("local", stt_config, model))
+        static_prompt = stt_config.get("prompt")
+        prompt = _enforce_prompt_length_limit(static_prompt, "local") if isinstance(static_prompt, str) else None
+        return _transcribe_local(file_path, name, prompt=prompt)
     provider = _get_provider(stt_config)
     remote = not _is_local_stt_provider(provider)
     with ExitStack() as cleanup:
@@ -594,6 +602,8 @@ def transcribe_audio(
 def transcribe_audio_local_fallback(file_path: str, model: Optional[str] = None) -> dict[str, Any]:
     """Try an already-installed local STT backend without changing config: passive inbound-media
     recovery after the configured provider failed — never lazy-installs or falls through to cloud."""
+    if local_models_required():
+        return transcribe_audio(file_path, model)
     error = _validate_audio_file(file_path, enforce_size_limit=False)
     if error:
         return error
