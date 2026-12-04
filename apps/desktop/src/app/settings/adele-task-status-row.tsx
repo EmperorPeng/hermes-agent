@@ -22,7 +22,10 @@ const words = {
     recorded: 'Signed completion recorded', not_recorded: 'No completion receipt recorded',
     unsupported: 'Gateway does not report completion receipts', checked: 'Checked',
     planned: 'Planned', in_progress: 'In progress', waiting: 'Waiting', awaiting_approval: 'Awaiting approval',
-    completed: 'Completed', archived: 'Archived', unknown: 'Unknown work state'
+    completed: 'Completed', archived: 'Archived', unknown: 'Unknown work state',
+    progress: 'Execution records', attempts: 'Attempts', currentRun: 'Assigned run', latestRun: 'Last recorded run',
+    started: 'Started', ended: 'Ended', heartbeat: 'Last heartbeat', failed: 'Failed', stopped: 'Stopped',
+    unsupportedRun: 'The Gateway does not provide run details.', unknownRun: 'Run details could not be confirmed.'
   },
   ko: {
     title: '아델 작업 카드 상태', board: '보드 식별자', task: '작업 ID', read: '카드 조회', loading: '조회 중…',
@@ -39,7 +42,10 @@ const words = {
     recorded: '서명 완료 승인 기록 있음', not_recorded: '완료 승인 영수증 기록 없음',
     unsupported: 'Gateway에서 완료 영수증을 제공하지 않음', checked: '조회 시각',
     planned: '계획됨', in_progress: '진행 중', waiting: '대기 중', awaiting_approval: '승인 대기',
-    completed: '완료', archived: '보관됨', unknown: '작업 상태 미상'
+    completed: '완료', archived: '보관됨', unknown: '작업 상태 미상',
+    progress: '실행 기록', attempts: '실행 횟수', currentRun: '현재 배정 실행', latestRun: '마지막 기록 실행',
+    started: '시작', ended: '종료', heartbeat: '마지막 활동 보고', failed: '실패', stopped: '중지됨',
+    unsupportedRun: 'Gateway에서 실행 상세를 제공하지 않습니다.', unknownRun: '실행 상세를 확인할 수 없습니다.'
   }
 }
 
@@ -68,6 +74,9 @@ export function AdeleTaskStatusRow() {
   }
   const submit = (event: FormEvent) => { event.preventDefault(); void query(false) }
   let detail = ''
+  const progress = result?.state === 'available' ? result.progress : null
+  const run = progress?.state === 'available' ? progress.run : null
+  const formatTime = (epoch: number) => new Date(epoch * 1000).toLocaleString(locale)
   if (result?.state === 'unconfigured') {
     detail = `${copy.setup} ${result.configPath}`
   } else if (result?.state === 'unconfirmed') {
@@ -97,6 +106,16 @@ export function AdeleTaskStatusRow() {
           onClick={() => void query(true)}>{copy.compare}</Button>}
       </div>
       <span role="status">{detail}</span>
+      {progress && <details>
+        <summary>{copy.progress}{progress.state === 'available' ? ` · ${copy.attempts} ${progress.count}` : ''}</summary>
+        {progress.state !== 'available' ? <p>{progress.state === 'unsupported' ? copy.unsupportedRun : copy.unknownRun}</p> :
+          run && <dl className="grid grid-cols-[auto_1fr] gap-x-3">
+            <dt>{run.current ? copy.currentRun : copy.latestRun}</dt><dd>#{run.id} · {copy[run.workState]}</dd>
+            <dt>{copy.started}</dt><dd>{formatTime(run.startedAt)}</dd>
+            {run.lastHeartbeatAt !== null && <><dt>{copy.heartbeat}</dt><dd>{formatTime(run.lastHeartbeatAt)}</dd></>}
+            {run.endedAt !== null && <><dt>{copy.ended}</dt><dd>{formatTime(run.endedAt)}</dd></>}
+          </dl>}
+      </details>}
     </form>
   } />
 }

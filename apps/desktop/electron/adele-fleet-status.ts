@@ -36,12 +36,33 @@ interface TaskIdentity {
 
 const cardStates = ['planned', 'in_progress', 'waiting', 'awaiting_approval', 'completed', 'archived', 'unknown'] as const
 type CardState = typeof cardStates[number]
+type AttemptState = 'in_progress' | 'waiting' | 'completed' | 'failed' | 'stopped' | 'unknown'
+type RunProgress = { state: 'unsupported' | 'unconfirmed' } |
+  { state: 'available'; count: number; run: null | { id: number; current: boolean; workState: AttemptState;
+    startedAt: number; endedAt: number | null; lastHeartbeatAt: number | null } }
+
+function instant(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000
+}
+
+function runProgress(wire: any): RunProgress {
+  if (wire === undefined || wire?.state === 'unsupported') { return { state: 'unsupported' } }
+  if (wire?.state !== 'available' || !Number.isSafeInteger(wire.count) || wire.count < 0) { return { state: 'unconfirmed' } }
+  const run = wire.run
+  if (!wire.count && run === null) { return { state: 'available', count: 0, run: null } }
+  if (!wire.count || !run || !Number.isSafeInteger(run.id) || run.id < 1 || typeof run.current !== 'boolean' ||
+      !['in_progress', 'waiting', 'completed', 'failed', 'stopped', 'unknown'].includes(run.work_state) ||
+      !instant(run.started_at) || !(run.ended_at === null || instant(run.ended_at)) ||
+      !(run.last_heartbeat_at === null || instant(run.last_heartbeat_at))) { return { state: 'unconfirmed' } }
+  return { state: 'available', count: wire.count, run: { id: run.id, current: run.current, workState: run.work_state,
+    startedAt: run.started_at, endedAt: run.ended_at, lastHeartbeatAt: run.last_heartbeat_at } }
+}
 export type AdeleTaskStatus =
   | { state: 'unconfigured'; configPath: string }
   | { state: 'unconfirmed'; code: 'invalid_target' | 'gateway_unconfirmed' | 'invalid_task_target' | 'task_status_unavailable' |
       'invalid_approval_file' | 'task_receipt_unavailable' | 'approval_not_observed' | 'approval_receipt_mismatch' }
   | ({ state: 'not_found' } & TaskIdentity)
-  | ({ state: 'available'; status: string; workState: CardState; operatorReview: boolean;
+  | ({ state: 'available'; status: string; workState: CardState; operatorReview: boolean; progress: RunProgress;
        approval: 'recorded' | 'not_recorded' | 'unsupported'; approvalEvent?: number; matchedDecision?: true } & TaskIdentity)
 
 const run = promisify(execFile)
@@ -180,7 +201,8 @@ export async function readAdeleTaskStatus(userData: string, board: unknown, task
         !(task.last_event_id === null || (Number.isSafeInteger(task.last_event_id) && task.last_event_id > 0))) {
       throw new Error('Unconfirmed task state')
     }
-    const base = { ...identity, status: task.status, workState: task.work_state, operatorReview: task.operator_review }
+    const base = { ...identity, status: task.status, workState: task.work_state, operatorReview: task.operator_review,
+      progress: runProgress(task.run_progress) }
     if (!Object.hasOwn(task, 'completion_receipt')) {
       return decision ? { state: 'unconfirmed', code: 'task_receipt_unavailable' }
         : { state: 'available', ...base, approval: 'unsupported' }
