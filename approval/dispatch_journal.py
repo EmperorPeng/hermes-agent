@@ -31,6 +31,14 @@ def _schema(conn):
         )
     """)
     conn.execute("""
+        CREATE TABLE IF NOT EXISTS tool_approval_tasks (
+            approval_key TEXT PRIMARY KEY, dispatch_key TEXT NOT NULL, tool TEXT NOT NULL,
+            lane TEXT NOT NULL, task_key TEXT, board_task_key TEXT
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS tool_approval_tasks_runtime ON tool_approval_tasks(task_key)")
+    conn.execute("CREATE INDEX IF NOT EXISTS tool_approval_tasks_card ON tool_approval_tasks(board_task_key)")
+    conn.execute("""
         CREATE TABLE IF NOT EXISTS tool_dispatches (
             call_key TEXT PRIMARY KEY, receipt_id TEXT NOT NULL UNIQUE,
             tool_name TEXT NOT NULL, meaning TEXT NOT NULL, state TEXT NOT NULL

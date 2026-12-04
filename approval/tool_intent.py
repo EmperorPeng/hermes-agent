@@ -74,6 +74,7 @@ def _prepare(name: str, args: dict, rule_key: str, *, session_id: str, turn_id: 
     from agent.estop import open_fleet_execution_version
     from agent.redact import redact_approval_display
     from approval.context import _get_approval_timeout
+    from approval.task_status import record_task
 
     owner = _owner()
     identity = ToolCallIdentity.from_ids(
@@ -109,6 +110,7 @@ def _prepare(name: str, args: dict, rule_key: str, *, session_id: str, turn_id: 
             "INSERT INTO tool_approvals VALUES (?, ?, ?, 'reviewing', ?, ?)",
             (call_key, intent.challenge, meaning, intent.expires_at, time.time()),
         )
+        record_task(conn, identity, lane, name)
     return intent
 
 
@@ -130,12 +132,26 @@ class ToolApprovalSlot:
 
         intent = _prepare(name, args, rule_key, session_id=session_id, turn_id=turn_id,
                           tool_call_id=tool_call_id, task_id=task_id, lane=self._lane)
-        answer = request_exact_tool_approval(
-            intent.payload, redact_approval_display(description, force=True), intent.challenge)
+        context = description
+        if task_id:
+            context += f" (task {json.dumps(task_id, ensure_ascii=True)})"
+        try:
+            answer = request_exact_tool_approval(
+                intent.payload, redact_approval_display(context, force=True), intent.challenge)
+        except Exception:
+            intent.transition("reviewing", "refused")
+            raise
         if not answer.get("approved"):
-            intent.transition("reviewing", "denied")
+            outcome = answer.get("outcome")
+            status = {"timeout": "expired", "denied": "denied", "cancelled": "cancelled"}.get(outcome, "refused")
+            intent.transition("reviewing", status)
             return answer.get("message") or "The tool call was denied."
-        intent.require_current()
+        try:
+            intent.require_current()
+        except ToolIntentError:
+            expired = time.time() >= intent.expires_at or time.monotonic() >= intent.deadline
+            intent.transition("reviewing", "expired" if expired else "refused")
+            raise
         intent.transition("reviewing", "approved")
         self._intent = intent
         return None
