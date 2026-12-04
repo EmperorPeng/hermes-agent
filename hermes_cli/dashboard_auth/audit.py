@@ -100,17 +100,28 @@ def audit_log(event: AuditEvent, **fields: Any) -> None:
     (``_MAX_BYTES`` with ``_BACKUP_COUNT`` backups). Write failures are logged at WARNING
     but never raise — auth must not fail because the audit logger broke."""
     try:
+        from hermes_cli.audit_retention import audit_file_lock
         entry = {
             "ts": _dt.datetime.now(_dt.UTC).isoformat(),
             "event": event.value,
-            **{k: _bounded_value(v) for k, v in fields.items() if k not in _REDACTED_FIELDS}}
+            **{k: _bounded_value(v) for k, v in fields.items() if k not in _REDACTED_FIELDS and k != "ts"}}
         line = json.dumps(entry, separators=(",", ":")) + "\n"
         line_bytes = line.encode("utf-8")
         path = _resolve_log_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        with _write_lock:
+        with _write_lock, audit_file_lock(path):
             _rotate_if_needed(path, len(line_bytes))
             with open(path, "ab") as f:
                 f.write(line_bytes)
     except Exception as e:
         _log.warning("dashboard-auth audit log write failed: %s", e)
+
+
+def prune_dashboard_audit():
+    """Use the event timestamp across the live file and its numbered size-rotation backups."""
+    from hermes_cli.audit_retention import sweep_audit_files
+    from hermes_constants import get_hermes_home
+    path = get_hermes_home().resolve() / "logs" / "dashboard-auth.log"
+    known_events = {event.value for event in AuditEvent}
+    sweep_audit_files(path, lambda row: isinstance(row.get("event"), str) and row["event"] in known_events,
+                      backups=_BACKUP_COUNT, temp_prefix=".dashboard-auth-audit-")
