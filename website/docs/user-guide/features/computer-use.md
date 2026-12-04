@@ -339,8 +339,9 @@ Ask “Send me a screenshot of my screen” to receive it on an attachment-capab
 platform. The CLI can report the path. Set `accessibility_trees` to `true` to
 allow a truncated result to include an `elements_file` with the collected labels.
 The caches rotate on new writes with a target of 20 files of each type. Turning
-a setting off stops new copies. It does not remove existing files or disable
-temporary files used by the capture driver or auxiliary vision processing.
+a setting off stops new copies. Existing cache files keep their previous
+lifecycle. Hermes passes computer-use frames to auxiliary vision in memory.
+The capture driver may still use temporary files for transport.
 
 ### Whole screen vs. desktop surface
 

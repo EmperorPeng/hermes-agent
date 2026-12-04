@@ -49,6 +49,7 @@ from tools.vision_tools_image_prep import (
     _VISION_MAX_VALIDATED_AGGREGATE_PIXELS,
     _VISION_MAX_VALIDATED_FRAME_COUNT,
     _crop_image_region,
+    _detect_image_mime_type_from_bytes,
     _determine_mime_type,
     _image_exceeds_dimension,
     _normalize_to_supported_image,
@@ -345,10 +346,15 @@ async def _download_image(image_url: str, destination: Path, max_retries: int = 
         max_bytes=_VISION_MAX_DOWNLOAD_BYTES, timeout=_VISION_DOWNLOAD_TIMEOUT, retry_all=False)
 
 
-def _image_to_base64_data_url(image_path: Path, mime_type: Optional[str] = None) -> str:
-    """``data:<mime>;base64,...`` for a file (MIME from extension when not given)."""
-    mime = mime_type or _determine_mime_type(image_path)
-    return f"data:{mime};base64,{base64.b64encode(image_path.read_bytes()).decode('ascii')}"
+def _image_to_base64_data_url(image_path: Path | bytes, mime_type: Optional[str] = None) -> str:
+    """Encode a prepared file or an in-memory capture for a vision request."""
+    if isinstance(image_path, bytes):
+        if not mime_type:
+            raise ValueError("An in-memory image needs a MIME type")
+        data, mime = image_path, mime_type
+    else:
+        data, mime = image_path.read_bytes(), mime_type or _determine_mime_type(image_path)
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
 
 
 # Absolute hard ceiling for vision payloads (20 MB): no major provider accepts more.
@@ -421,7 +427,7 @@ def _import_pillow_for_resize():
     return Image
 
 
-def _resize_image_for_vision(image_path: Path, mime_type: Optional[str] = None,
+def _resize_image_for_vision(image_path: Path | bytes, mime_type: Optional[str] = None,
                               max_base64_bytes: int = _RESIZE_TARGET_BYTES,
                               max_dimension: Optional[int] = None,
                               scale_out: Optional[dict] = None,
@@ -441,11 +447,19 @@ def _resize_image_for_vision(image_path: Path, mime_type: Optional[str] = None,
     embeds (#92699) opt in so a text-heavy screenshot keeps its readable resolution and shrinks via JPEG
     quality instead. Images already under both caps are returned unchanged (still PNG).
     """
-    file_size = image_path.stat().st_size
+    if isinstance(image_path, bytes):
+        if not mime_type:
+            raise ValueError("An in-memory image needs a MIME type")
+        image_input = BytesIO(image_path)
+        file_size = len(image_path)
+    else:
+        image_input = image_path
+        mime_type = mime_type or _determine_mime_type(image_path)
+        file_size = image_path.stat().st_size
     estimated_b64 = (file_size * 4) // 3 + 100  # base64 ~4/3 + data URL header
     data_url = None
     if estimated_b64 <= max_base64_bytes and not (
-        max_dimension is not None and _image_exceeds_dimension(image_path, max_dimension)
+        max_dimension is not None and _image_exceeds_dimension(image_input, max_dimension)
     ):
         data_url = _image_to_base64_data_url(image_path, mime_type=mime_type)
         if len(data_url) <= max_base64_bytes:
@@ -461,10 +475,10 @@ def _resize_image_for_vision(image_path: Path, mime_type: Optional[str] = None,
                 file_size / (1024 * 1024), estimated_b64 / (1024 * 1024),
                 max_base64_bytes / (1024 * 1024), max_dimension)
     # JPEG for photos (smaller), PNG for transparency — unless force_jpeg.
-    is_png = (mime_type or _determine_mime_type(image_path)) == "image/png" and not force_jpeg
+    is_png = mime_type == "image/png" and not force_jpeg
     pil_format, out_mime = ("PNG", "image/png") if is_png else ("JPEG", "image/jpeg")
     try:
-        img = Image.open(image_path)
+        img = Image.open(image_input)
     except Exception as exc:
         logger.info("Pillow cannot open image for resizing: %s", exc)
         return _raw()
@@ -890,6 +904,50 @@ async def _run_analysis(
                     logger.warning("Could not delete temporary file: %s", cleanup_error, exc_info=True)
 
 
+async def _analyze_prepared_pixels(source: Path | bytes, mime: Optional[str], prompt: str, model: Optional[str]):
+    """Use the same auxiliary router, limits, retry and coordinate mapping for files and captures."""
+    image_url = await _run_encode_on_cpu_executor(_image_to_base64_data_url, source, mime_type=mime)
+    scaling: dict = {}
+
+    async def resize() -> str:
+        return await _run_encode_on_cpu_executor(_resize_image_for_vision, source, mime_type=mime, scale_out=scaling)
+
+    if len(image_url) > _MAX_BASE64_BYTES:
+        image_url = await resize()
+        if len(image_url) > _MAX_BASE64_BYTES:
+            raise ValueError(_too_large_message(image_url))
+    messages = _media_messages(prompt, "image_url", image_url)
+    kwargs = _aux_call_kwargs(messages, model, 120.0)
+    _load_auxiliary_client()
+    try:
+        response = await async_call_llm(**kwargs)
+    except Exception as exc:
+        if not (_is_image_size_error(exc) and len(image_url) > _RESIZE_TARGET_BYTES):
+            raise
+        messages[0]["content"][1]["image_url"]["url"] = await resize()
+        response = await async_call_llm(**kwargs)
+    analysis = await _call_vision_llm(kwargs, "Vision LLM returned empty content, retrying once", response)
+    return analysis, scaling
+
+
+async def describe_capture_pixels(data: bytes, prompt: str) -> Optional[str]:
+    """Analyze one driver frame without materializing a file or a vision tool debug record."""
+    from tools.context import host_feature_enabled, is_interrupted
+
+    if is_interrupted() or not host_feature_enabled("media_processing"):
+        return None
+    if len(data) > _VISION_MAX_DOWNLOAD_BYTES:
+        return None
+    mime = await _run_encode_on_cpu_executor(_detect_image_mime_type_from_bytes, data)
+    if mime not in ("image/jpeg", "image/png"):
+        return None
+    analysis, scaling = await _analyze_prepared_pixels(data, mime, prompt, None)
+    if not analysis:
+        return None
+    note = _build_scale_note(scaling, None)
+    return f"[{note}] {analysis}" if note else analysis
+
+
 async def vision_analyze_tool(
     image_url: str, user_prompt: str, model: str | None = None,
     task_id: Optional[str] = None, region: Optional[list] = None) -> str:
@@ -899,35 +957,9 @@ async def vision_analyze_tool(
         prepared = await _prepare_image(image_url, task_id, region, validate_decode=False)
         temp_paths.append(prepared.path)
         logger.info("Image ready (%.1f KB)", prepared.size_bytes / 1024)
-        # Send at full resolution first; on a size rejection, downscale and retry.
-        logger.info("Converting image to base64...")
-        image_data_url = await _run_encode_on_cpu_executor(
-            _image_to_base64_data_url, prepared.path, mime_type=prepared.mime)
-        logger.info("Image converted to base64 (%.1f KB)", len(image_data_url) / 1024)
-        _scale_info: dict = {}
-        if len(image_data_url) > _MAX_BASE64_BYTES:
-            image_data_url = await _resize_prepared(prepared, _scale_info)
-            if len(image_data_url) > _MAX_BASE64_BYTES:
-                raise ValueError(_too_large_message(image_data_url))
         debug_call_data["image_size_bytes"] = prepared.size_bytes
-        messages = _media_messages(prompt, "image_url", image_data_url)
-        logger.info("Processing image with vision model...")
-        call_kwargs = _aux_call_kwargs(messages, model, 120.0)
-        _load_auxiliary_client()
-        try:
-            response = await async_call_llm(**call_kwargs)
-        except Exception as _api_err:
-            if not (_is_image_size_error(_api_err) and len(image_data_url) > _RESIZE_TARGET_BYTES):
-                raise
-            logger.info(
-                "API rejected image (%.1f MB, likely too large); auto-resizing to ~%.0f MB and retrying...",
-                len(image_data_url) / (1024 * 1024), _RESIZE_TARGET_BYTES / (1024 * 1024))
-            image_data_url = await _resize_prepared(prepared, _scale_info)
-            messages[0]["content"][1]["image_url"]["url"] = image_data_url
-            response = await async_call_llm(**call_kwargs)
-        analysis = await _call_vision_llm(
-            call_kwargs, "Vision LLM returned empty content, retrying once", response)
-        return analysis, _build_scale_note(_scale_info or None, prepared.crop_offset or None)
+        analysis, scaling = await _analyze_prepared_pixels(prepared.path, prepared.mime, prompt, model)
+        return analysis, _build_scale_note(scaling, prepared.crop_offset)
     return await _run_analysis("image", image_url, user_prompt, model, stage)
 
 
