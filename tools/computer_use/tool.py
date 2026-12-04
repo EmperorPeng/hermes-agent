@@ -743,11 +743,14 @@ def _capture_response(cap: CaptureResult, max_elements: int = _DEFAULT_MAX_ELEME
         lines.append(f"  (response truncated to {len(v.visible)} of {v.total} elements; {detail})")
     return _text_capture_payload(v, "\n".join(lines), extra)
 
-def _permitted_follow_target(backend: ComputerUseBackend) -> Optional[dict]:
-    """Resolve a permitted window using discovery metadata before requesting any pixels or AX nodes."""
+def _permitted_follow_target(backend: ComputerUseBackend, frame: Optional[CaptureResult] = None) -> Optional[dict]:
+    """Check the live window and, on delivery, the title bound to the returned observation."""
     from hermes_cli.config import load_config_readonly
+    from tools.context import is_interrupted
 
     policy = load_config_readonly()["computer_use"]["capture_after_policy"]
+    if is_interrupted() or policy["allow_apps"] == []:
+        return None
 
     def names(key):
         values = policy[key]
@@ -755,27 +758,32 @@ def _permitted_follow_target(backend: ComputerUseBackend) -> Optional[dict]:
             raise ValueError("Invalid computer-use follow-up policy")
         return {v.strip().casefold() for v in values}
 
-    allowed = None if policy["allow_apps"] is None else names("allow_apps")
-    excluded, sensitive = names("exclude_apps"), names("exclude_title_contains")
-    if allowed is not None and not allowed:
-        return None
     exact = getattr(backend, "_last_target", None) or {}
     target = (exact.get("pid"), exact.get("window_id"))
     if not all(type(value) is int and value > 0 for value in target):
         return None
     rows = [row for row in backend.list_windows()
             if (row.get("pid"), row.get("window_id")) == target and not row.get("off_screen")]
-    if len(rows) != 1:
+    if len(rows) != 1 or is_interrupted():
         return None
+    # Window discovery can block (including a WSL host bridge reconnect).
+    policy = load_config_readonly()["computer_use"]["capture_after_policy"]
+    allowed = None if policy["allow_apps"] is None else names("allow_apps")
+    excluded, sensitive = names("exclude_apps"), names("exclude_title_contains")
     app = rows[0].get("app_name")
     title = rows[0].get("title")
     app = app.strip().casefold() if isinstance(app, str) else ""
     title = title.strip().casefold() if isinstance(title, str) else ""
     if not app or app in excluded or (allowed is not None and app not in allowed):
         return None
-    if sensitive and (not title or any(fragment in title for fragment in sensitive)):
+    titles = [title]
+    if frame is not None:
+        if frame.app and frame.app.strip().casefold() != app:
+            return None
+        titles.append(frame.window_title.strip().casefold())
+    if sensitive and any(not value or any(fragment in value for fragment in sensitive) for value in titles):
         return None
-    return {"pid": target[0], "window_id": target[1]}
+    return {"pid": target[0], "window_id": target[1], "app": app}
 
 
 def _maybe_follow_capture(backend: ComputerUseBackend, res: ActionResult, do_capture: bool,
@@ -793,13 +801,27 @@ def _maybe_follow_capture(backend: ComputerUseBackend, res: ActionResult, do_cap
         return json.dumps({**_action_payload(res), "follow_up_capture": "withheld"})
     fence()
     try:
-        cap = backend.capture_follow_up(mode=_capture_after_mode(), **target)
+        cap = backend.capture_follow_up(mode=_capture_after_mode(), pid=target["pid"], window_id=target["window_id"])
     except Exception as e:
         logger.warning("follow-up capture failed (%s)", type(e).__name__)
         return _text_response(res)
     if cap is None:
         return json.dumps({**_action_payload(res), "follow_up_capture": "withheld"})
-    fence()  # a frame taken after a takeover never reaches the dedup cache nor the model
+    release = False
+    try:
+        fence()
+        try:
+            current = _permitted_follow_target(backend, frame=cap)
+        except Exception as exc:
+            logger.debug("follow-up window recheck unavailable (%s)", type(exc).__name__)
+            current = None
+        if current != target:
+            return json.dumps({**_action_payload(res), "follow_up_capture": "withheld"})
+        fence()
+        release = True
+    finally:
+        if not release:
+            backend.discard_follow_up()
     resp, payload = _capture_response(cap, session_id=session_id), _action_payload(res)
     if isinstance(resp, dict) and resp.get("_multimodal"):
         # Keep the evidence/verdict contract visible alongside the image — it governs whether input may repeat.
