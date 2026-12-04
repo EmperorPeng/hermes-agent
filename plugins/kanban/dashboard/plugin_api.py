@@ -621,10 +621,6 @@ def _apply_status(conn, task_id: str, s: str, p, unknown_detail: str) -> bool:
     return handler(conn, task_id, p)
 
 
-def _set_priority(conn, task_id: str, priority: int, board: Optional[str]) -> None:
-    kanban_db.edit_task(conn, task_id, priority=int(priority), board=board)
-
-
 def _apply_model_override(conn, task_id: str, p) -> bool:
     """Raises ValueError/RuntimeError from kanban_db for the caller to map."""
     new_model = None if p.clear_model_override else (p.model_override or "").strip() or None
@@ -674,32 +670,13 @@ def _open_parent_refusal(conn, task_id: str, s: str) -> Optional[str]:
     return f"cannot move {task_id} to {s!r}: unsatisfied parent dependencies: {detail}; complete the parents first (done or archived)"
 
 
-def _patch_title_body(conn, task_id: str, payload: UpdateTaskBody, board: Optional[str]) -> None:
-    """PATCH title/body phase: one UPDATE + ``edited`` event, then the post-commit observer
-    (field names only — values never leave the DB via this payload)."""
-    with kanban_db.write_txn(conn):
-        sets, vals = [], []
-        if payload.title is not None:
-            if not payload.title.strip():
-                raise HTTPException(status_code=400, detail="title cannot be empty")
-            sets.append("title = ?")
-            vals.append(payload.title.strip())
-        if payload.body is not None:
-            sets.append("body = ?")
-            vals.append(payload.body)
-        vals.append(task_id)
-        conn.execute(f"UPDATE tasks SET {', '.join(sets)} WHERE id = ?", vals)
-        conn.execute(
-            "INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'edited', NULL, ?)",
-            (task_id, int(time.time())))
-    kanban_db.notify_task_updated(
-        conn, task_id, [f for f in ("title", "body") if getattr(payload, f) is not None], board=board)
-
-
 @router.patch("/tasks/{task_id}")
 def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Query(None)):
     with _board_conn(board) as (board, conn):
         _require_task(conn, task_id)
+        title = payload.title.strip() if payload.title is not None else None
+        if title == "":
+            raise HTTPException(status_code=400, detail="title cannot be empty")
         # For a combined assignee+review patch, request_review must capture the
         # current implementer before the task is routed to the reviewer.
         review_assignee_deferred = payload.status == "review" and payload.assignee is not None
@@ -713,10 +690,11 @@ def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Qu
                 with _map_errors(400, ValueError, RuntimeError):
                     ok = apply(conn, task_id, payload)
                 _require_ok(ok)
-        if payload.priority is not None:
-            _set_priority(conn, task_id, payload.priority, board)
-        if payload.title is not None or payload.body is not None:
-            _patch_title_body(conn, task_id, payload, board)
+        if any(value is not None for value in (title, payload.body, payload.priority)):
+            if not kanban_db.edit_task(conn, task_id, title=title, body=payload.body,
+                                       priority=payload.priority, board=board):
+                _require_task(conn, task_id)
+                raise _conflict("Operator-approved task fields are locked after completion.")
         updated = kanban_db.get_task(conn, task_id)
         return {"task": _task_dict(
             updated, current_run_started_at=kanban_db.current_run_started_ats(conn, [task_id]).get(task_id)
@@ -851,8 +829,8 @@ def _bulk_apply_one(conn, tid: str, payload: BulkTaskBody, board: Optional[str],
                 entry.update(ok=False, error="assign refused")
         except RuntimeError as e:
             entry.update(ok=False, error=str(e))
-    if payload.priority is not None:
-        _set_priority(conn, tid, payload.priority, board)
+    if payload.priority is not None and not kanban_db.edit_task(conn, tid, priority=payload.priority, board=board):
+        entry.update(ok=False, error="priority edit refused")
     for wanted, apply, refused in _OVERRIDE_OPS:
         if wanted(payload):
             try:
