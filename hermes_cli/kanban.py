@@ -216,6 +216,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log", "prepare-work-document",
     "ask-support-information", "mark-support-question-delivered", "receive-support-information", "resume-support-information",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
+    "support-crm-review", "correct-support-crm",
     "apply-work-source", "record-project-entry", "project-history", "link-work-project-entry",
     "review-personal-mail", "personal-mail-drafts",
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence", "refresh-work-research", "attach-work-research",
@@ -1432,6 +1433,25 @@ def _cmd_support_log(args):
     return 0
 
 
+def _cmd_crm_correction(args):
+    from hermes_cli.kanban_crm_corrections import correct, review
+    pinned = os.environ.get("HERMES_TENANT")
+    if os.environ.get("HERMES_KANBAN_TASK") or (pinned and args.tenant and args.tenant != pinned):
+        raise ValueError("Review CRM corrections as the case operator in the selected tenant")
+    tenant = args.tenant or pinned
+    with kbc.connect_closing() as conn:
+        if args.kanban_action == "support-crm-review":
+            conn.execute("BEGIN")
+            result = review(conn, args.task_id, tenant)
+        else:
+            data = _work_input()
+            if args.preview:
+                conn.execute("BEGIN")
+            result = correct(conn, args.task_id, tenant, data, preview=args.preview)
+    _print_json(result)
+    return 0
+
+
 def _cmd_support_estimate(args):
     from hermes_cli.kanban_support_crm import configure
     _worker_run_id_for(args.task_id)
@@ -2282,6 +2302,8 @@ _HANDLERS = {
     "support-status": _cmd_support_status,
     "support-brief": _cmd_support_brief,
     "support-estimate": _cmd_support_estimate,
+    "support-crm-review": _cmd_crm_correction,
+    "correct-support-crm": _cmd_crm_correction,
     "support-sync-replies": _cmd_support_sync_replies,
     "support-crm-deliver": _cmd_support_crm_deliver,
     "update-work": _cmd_update_work,
@@ -2388,6 +2410,9 @@ def run_slash(rest: str) -> str:
 
     if getattr(args, "kanban_action", None) in {"completion-review", "approve-completion"}:
         return "Open the operator review in a local terminal with hermes kanban."
+
+    if getattr(args, "kanban_action", None) == "correct-support-crm":
+        return "Review the case with /kanban support-crm-review TASK_ID. Pipe the selected correction JSON into hermes kanban correct-support-crm TASK_ID in your terminal."
 
     if getattr(args, "kanban_action", None) == "record-project-entry":
         return "Pipe the entry JSON into hermes kanban record-project-entry CUSTOMER PROJECT --tenant TENANT in a local terminal."

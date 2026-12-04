@@ -701,6 +701,35 @@ the standard fleet and profile boards, and the configured Kanban home. Earlier
 delivery records on detached or offline custom boards must be reconciled by the
 operator. Separate fleet roots have independent records.
 
+Use `/kanban support-crm-review TASK_ID --tenant TENANT` to inspect the case
+key, original mailbox and inquiry IDs, configured and bound bridge hosts and
+the confirmed remote record. Compare the currently saved summary, estimated
+human minutes, rounded CRM minutes and basis with the last confirmed payload
+and receipt. Outstanding versions appear in delivery order.
+
+To correct a reviewed value, pipe a local JSON object to
+`hermes kanban correct-support-crm TASK_ID --tenant TENANT --preview`:
+
+```json
+{"key":"effort-correction-1","review_id":"REVIEW_ID","reason":"The estimate omitted the second diagnostic step","changes":{"estimated_human_minutes":"46.5","basis":"Two diagnostic steps and review","summary":"Investigated both reported symptoms"}}
+```
+
+The preview shows the resulting CRM minutes (47 here), the changed fields
+and whether a new version will be queued. Run the same command without
+`--preview` to record the correction locally. Reuse the correction key for
+a retry. If the destination, estimate or delivery state changed, read a fresh
+review. Existing operations keep their original payloads and are delivered in
+order. A correction after a confirmed reply adds a new version for the same
+case. A signed, closed case with a confirmed CRM record may receive such an
+amendment; its closing approval and earlier receipts remain referenced.
+
+Before any sent reply, queued version or bridge binding, an open case permits
+an original inquiry correction using `changes.inquiry` with `mailbox_id` and
+`inquiry_id` from an Outlook source linked to the card. Later corrections
+preserve the recorded destination. The correction receipt identifies the
+operator, reason, old and new values, prior confirmed version and queued
+operation. A queued correction is visible separately from a confirmed receipt.
+
 Hermes POSTs `operation_id`, `case_key`, `tenant`, `payload_sha256` and `payload` with
 a bearer credential and an `Idempotency-Key` equal to the operation ID. The payload
 contains the version, the case-level effort and basis, a summary and the sent-message
