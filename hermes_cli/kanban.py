@@ -217,7 +217,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "apply-work-source",
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence",
-    "service-health-issues", "attach-service-health",
+    "service-health-issues", "attach-service-health", "check-service-health",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
 })
 
@@ -1150,6 +1150,19 @@ def _cmd_service_health_issues(args):
     return 0
 
 
+def _cmd_check_service_health(args):
+    from hermes_cli.kanban_service_health_followup import check
+    from hermes_cli.kanban_support import customer_case, history
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Recheck tenant service health from an operator session")
+    with kbc.connect_closing() as conn:
+        conn.execute("BEGIN")
+        customer_case(conn, args.task_id, args.tenant)
+        entries = history(conn, args.task_id)
+    _print_json({"task_id": args.task_id, "notices": check(entries, args.tenant, _graph_file_session)}, ascii=True)
+    return 0
+
+
 def _cmd_attach_service_health(args):
     from hermes_cli.kanban_service_health import ServiceHealth, case_organization, directory_id, record_issue
     from hermes_cli.kanban_support import customer_case
@@ -1975,6 +1988,7 @@ _HANDLERS = {
     "find-learn-docs": _cmd_find_learn_docs,
     "service-health-issues": _cmd_service_health_issues,
     "attach-service-health": _cmd_attach_service_health,
+    "check-service-health": _cmd_check_service_health,
     "inspect-learn-doc": _cmd_inspect_learn_doc,
     "check-learn-evidence": _cmd_check_learn_evidence,
     "review-learn-evidence": _cmd_review_learn_evidence,
