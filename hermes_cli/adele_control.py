@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
@@ -18,6 +19,7 @@ _VERBS = {
     "rearm": "adele-rearm",
     "reconcile-codex": "adele-codex-usage-reconcile",
     "reconcile-tool": "adele-tool-dispatch-reconcile",
+    "observe-tool-exit": "adele-tool-exit-observe",
 }
 _MAX_REQUEST = 16 * 1024
 _MAX_REPLY = 512 * 1024
@@ -102,7 +104,7 @@ def _local_request(args, params) -> dict:
         return _response(args, params, "available", result=result)
     if args.action != "status" and result.get("request_id") == params["request_id"]:
         if result.get("status") == "accepted":
-            if args.action == "reconcile-tool" and not _matches_review(params, result):
+            if not _matches_tool_receipt(args.action, params, result):
                 return _response(args, params, "unconfirmed", code="tool_review_unverified")
             return _response(args, params, "accepted", result=result)
         if result.get("status") == "rejected" and code == "control_conflict":
@@ -125,10 +127,16 @@ def _wsl_executable() -> Path:
     raise FileNotFoundError("WSL executable unavailable")
 
 
-def _matches_review(params, result) -> bool:
-    return (_identifier(params.get("receipt_id")) and params.get("outcome") in ("applied", "no_effect")
-            and result.get("receipt_id") == params["receipt_id"]
-            and result.get("outcome") == params.get("outcome") and type(result.get("replayed")) is bool)
+def _matches_tool_receipt(action, params, result) -> bool:
+    if action not in ("observe-tool-exit", "reconcile-tool"):
+        return True
+    if not _identifier(params.get("receipt_id")) or result.get("receipt_id") != params["receipt_id"]:
+        return False
+    observation = result.get("exit_observation_id")
+    if action == "observe-tool-exit":
+        return isinstance(observation, str) and re.fullmatch(r"[0-9a-f]{32}", observation) is not None
+    return (observation == params.get("exit_observation_id") and params.get("outcome") in ("applied", "no_effect")
+            and result.get("outcome") == params["outcome"] and type(result.get("replayed")) is bool)
 
 
 def _valid_wsl_response(args, params, value, returncode: int) -> bool:
@@ -145,7 +153,7 @@ def _valid_wsl_response(args, params, value, returncode: int) -> bool:
             return False
         if args.action == "status":
             return outcome == "available" and result.get("state") == "available"
-        if args.action == "reconcile-tool" and not _matches_review(params, result):
+        if not _matches_tool_receipt(args.action, params, result):
             return False
         return (outcome == "accepted" and result.get("status") == "accepted"
                 and result.get("request_id") == params["request_id"])

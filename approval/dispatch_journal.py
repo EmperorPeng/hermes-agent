@@ -15,6 +15,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from approval.dispatch_owner import dispatch_owner, dispatch_owner_exited
 from approval.intent_journal import open_intent_journal, read_intent_journal
 from hermes_cli.sqlite_util import add_column_if_missing, transaction
 
@@ -34,7 +35,7 @@ def _schema(conn):
             call_key TEXT PRIMARY KEY, receipt_id TEXT NOT NULL UNIQUE,
             tool_name TEXT NOT NULL, meaning TEXT NOT NULL, state TEXT NOT NULL
                 CHECK (state IN ('dispatching', 'returned', 'outcome_unknown')),
-            updated_at REAL NOT NULL, returned_at REAL, session_key TEXT, kanban_run_key TEXT
+            updated_at REAL NOT NULL, returned_at REAL, session_key TEXT, kanban_run_key TEXT, executor_owner TEXT
         )
     """)
     conn.execute("""CREATE INDEX IF NOT EXISTS tool_dispatches_pending
@@ -44,10 +45,18 @@ def _schema(conn):
         add_column_if_missing(conn, "tool_dispatches", "session_key", "session_key TEXT")
     if "kanban_run_key" not in columns:
         add_column_if_missing(conn, "tool_dispatches", "kanban_run_key", "kanban_run_key TEXT")
+    if "executor_owner" not in columns:
+        add_column_if_missing(conn, "tool_dispatches", "executor_owner", "executor_owner TEXT")
     conn.execute("""CREATE INDEX IF NOT EXISTS tool_dispatches_pending_session
                      ON tool_dispatches(session_key) WHERE state != 'returned'""")
     conn.execute("""CREATE INDEX IF NOT EXISTS tool_dispatches_pending_kanban
                      ON tool_dispatches(kanban_run_key) WHERE state != 'returned'""")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS tool_dispatch_exits (
+            receipt_id TEXT PRIMARY KEY, observation_id TEXT NOT NULL UNIQUE,
+            request_id TEXT NOT NULL UNIQUE, subject TEXT NOT NULL, observed_at REAL NOT NULL
+        )
+    """)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS tool_dispatch_reviews (
             receipt_id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, subject TEXT NOT NULL,
@@ -61,8 +70,36 @@ def tool_journal():
     return transaction(open_intent_journal(_schema), immediate=True)
 
 
+def observe_dispatch_exit(root: Path, *, receipt_id: str, request_id: str, subject: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{32}", receipt_id):
+        raise ValueError("Invalid dispatch receipt")
+    with transaction(open_intent_journal(_schema, root=root), immediate=True) as conn:
+        prior = conn.execute("SELECT * FROM tool_dispatch_exits WHERE request_id=?", (request_id,)).fetchone()
+        if prior:
+            if (prior["receipt_id"], prior["subject"]) != (receipt_id, subject):
+                raise DispatchRefusal("Exit observation request ID already used.", "control_conflict")
+            return prior["observation_id"]
+        existing = conn.execute("SELECT observation_id FROM tool_dispatch_exits WHERE receipt_id=?", (receipt_id,)).fetchone()
+        if existing:
+            raise DispatchRefusal("This receipt already has an exit observation.", "control_conflict")
+        row = conn.execute("SELECT state, returned_at, executor_owner FROM tool_dispatches WHERE receipt_id=?",
+                           (receipt_id,)).fetchone()
+        if (not row or row["state"] not in ("dispatching", "outcome_unknown") or row["returned_at"] is not None
+                or not dispatch_owner_exited(row["executor_owner"])):
+            raise DispatchRefusal("Executor exit could not be established.", "control_conflict")
+        observation_id = uuid.uuid4().hex
+        now = time.time()
+        conn.execute("""INSERT INTO tool_dispatch_exits
+                     (receipt_id, observation_id, request_id, subject, observed_at) VALUES (?, ?, ?, ?, ?)""",
+                     (receipt_id, observation_id, request_id, subject, now))
+        conn.execute("UPDATE tool_dispatches SET state='outcome_unknown', updated_at=? WHERE receipt_id=?",
+                     (now, receipt_id))
+        return observation_id
+
+
 def reconcile_tool_dispatch(root: Path, *, receipt_id: str, request_id: str, subject: str,
-                            outcome: str, evidence_ref: str, signed_request: dict) -> bool:
+                            outcome: str, evidence_ref: str, signed_request: dict,
+                            exit_observation_id: str | None = None) -> bool:
     """Record one signed observation against a finished local invocation, preserving its call-ID fence."""
     if (outcome not in ("applied", "no_effect") or not re.fullmatch(r"[0-9a-f]{32}", receipt_id)
             or not re.fullmatch(r"sha256:[0-9a-f]{64}", evidence_ref)):
@@ -80,8 +117,12 @@ def reconcile_tool_dispatch(root: Path, *, receipt_id: str, request_id: str, sub
         dispatch = conn.execute(
             "SELECT state, returned_at FROM tool_dispatches WHERE receipt_id=?", (receipt_id,)
         ).fetchone()
-        if dispatch is None or dispatch["state"] != "outcome_unknown" or dispatch["returned_at"] is None:
+        if dispatch is None or dispatch["state"] != "outcome_unknown":
             raise DispatchRefusal("The local invocation has no settled, reviewable hold.", "control_conflict")
+        if dispatch["returned_at"] is None or exit_observation_id is not None:
+            if not conn.execute("SELECT 1 FROM tool_dispatch_exits WHERE receipt_id=? AND observation_id=?",
+                                (receipt_id, exit_observation_id)).fetchone():
+                raise DispatchRefusal("The review requires the matching executor exit observation.", "control_conflict")
         now = time.time()
         conn.execute(
             """INSERT INTO tool_dispatch_reviews
@@ -217,7 +258,8 @@ class _Dispatch:
                 """UPDATE tool_dispatches
                    SET state=CASE WHEN state='outcome_unknown' THEN state ELSE ? END,
                        updated_at=?, returned_at=?
-                   WHERE call_key=? AND receipt_id=? AND returned_at IS NULL""",
+                   WHERE call_key=? AND receipt_id=? AND returned_at IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM tool_dispatch_exits e WHERE e.receipt_id=tool_dispatches.receipt_id)""",
                 (state, now, now, self.identity.key(), self.receipt_id),
             )
             if row.rowcount != 1:
@@ -291,10 +333,10 @@ def _claim(identity: ToolCallIdentity, name: str, meaning: str, approval, kanban
         receipt_id = uuid.uuid4().hex
         conn.execute(
             """INSERT INTO tool_dispatches
-               (call_key, receipt_id, tool_name, meaning, state, updated_at, session_key, kanban_run_key)
-               VALUES (?, ?, ?, ?, 'dispatching', ?, ?, ?)""",
+               (call_key, receipt_id, tool_name, meaning, state, updated_at, session_key, kanban_run_key, executor_owner)
+               VALUES (?, ?, ?, ?, 'dispatching', ?, ?, ?, ?)""",
             (call_key, receipt_id, name[:128], meaning, time.time(),
-             _session_key(identity.profile, identity.session), kanban_run_key),
+             _session_key(identity.profile, identity.session), kanban_run_key, dispatch_owner()),
         )
     return _Dispatch(identity, name, meaning, receipt_id)
 
@@ -400,10 +442,18 @@ def read_pending_tool_dispatches(root: Path) -> dict:
             ).fetchone():
                 return empty
             count = conn.execute("SELECT COUNT(*) FROM tool_dispatches WHERE state != 'returned'").fetchone()[0]
-            rows = conn.execute(
-                """SELECT receipt_id, tool_name, state, updated_at, returned_at FROM tool_dispatches
-                   WHERE state != 'returned' ORDER BY updated_at DESC LIMIT 32"""
-            )
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_dispatch_exits'").fetchone():
+                rows = conn.execute(
+                    """SELECT d.receipt_id, d.tool_name, d.state, d.updated_at, d.returned_at,
+                              e.observation_id AS exit_observation_id, e.observed_at AS exit_observed_at
+                       FROM tool_dispatches d LEFT JOIN tool_dispatch_exits e ON e.receipt_id=d.receipt_id
+                       WHERE d.state != 'returned' ORDER BY d.updated_at DESC LIMIT 32"""
+                )
+            else:
+                rows = conn.execute(
+                    """SELECT receipt_id, tool_name, state, updated_at, returned_at FROM tool_dispatches
+                       WHERE state != 'returned' ORDER BY updated_at DESC LIMIT 32"""
+                )
             reviews = []
             if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_dispatch_reviews'").fetchone():
                 reviews = [dict(row) for row in conn.execute(

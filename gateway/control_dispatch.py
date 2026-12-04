@@ -7,7 +7,9 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from typing import Callable
 
-from gateway.adele_stop_control import CODEX_RECONCILE_VERB, REARM_VERB, REVIEW_VERB, STOP_VERB, TOOL_RECONCILE_VERB
+from gateway.adele_stop_control import (
+    CODEX_RECONCILE_VERB, REARM_VERB, REVIEW_VERB, STOP_VERB, TOOL_EXIT_VERB, TOOL_RECONCILE_VERB,
+)
 
 
 class ControlRequestDispatcher:
@@ -26,6 +28,7 @@ class ControlRequestDispatcher:
             REARM_VERB: adele,
             CODEX_RECONCILE_VERB: adele,
             TOOL_RECONCILE_VERB: adele,
+            TOOL_EXIT_VERB: adele,
         }
 
     async def dispatch(
