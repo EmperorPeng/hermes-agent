@@ -224,6 +224,25 @@ planning fields as `track-work`. The batch commits together, and replaying the
 same source action returns its existing card. Only selected quotes become local
 source evidence. Outlook receives read requests for the selected item.
 
+To register a promise from a Teams meeting, use `find-teams-transcripts MEETING_ID`
+to select the account, meeting and transcript segment. Pipe a delegated Graph token
+from the same account to the local terminal review:
+
+```powershell
+az account get-access-token --resource-type ms-graph --query accessToken -o tsv | hermes kanban review-teams-work USER_ID MEETING_ID TRANSCRIPT_ID --tenant TENANT
+```
+
+Use an Entra organization GUID or a board alias mapped under
+`kanban.teams_work_organizations`. The operator confirms the organization,
+account and meeting consent before opening the timestamped, unattributed text.
+Review up to ten cues at a time. Select the passage, exact quote, ownership and
+stable action key for each promise. The terminal displays all choices before
+registration. Hermes rereads the transcript and checks its SHA-256 before committing
+the batch locally. A card records the selected redacted quote, cue number, time range,
+source identity and revision. A repeated action key on the same source returns the
+existing card. This flow uses the delegated transcript-read permissions plus access
+to the signed-in identity and organization. [Microsoft Graph transcript formats and permissions](https://learn.microsoft.com/en-us/graph/api/calltranscript-get?view=graph-rest-1.0)
+
 Use `hermes kanban planner-tasks [--limit N]` to list basic Microsoft Planner tasks
 assigned to the signed-in work or school account. Pipe a delegated Microsoft Graph token
 with `User.Read` and `Tasks.Read` on stdin. Each result contains the plan and task IDs,

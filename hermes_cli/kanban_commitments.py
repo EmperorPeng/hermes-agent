@@ -9,7 +9,8 @@ from hermes_cli import kanban_db as kb
 from hermes_cli.profiles import current_profile_name
 
 
-PROVIDERS = ("outlook-mail", "outlook-event", "conversation", "project", "microsoft-todo", "microsoft-planner")
+PROVIDERS = ("outlook-mail", "outlook-event", "conversation", "project", "microsoft-todo", "microsoft-planner",
+             "teams-transcript")
 CATEGORIES = ("routine", "customer", "important-project")
 DISPOSITIONS = ("mine", "unclear", "mention", "other-owner")
 _SOURCE_KEY = "owner=? AND tenant=? AND provider=? AND container_id=? AND item_id=? AND action_key=?"
@@ -105,12 +106,15 @@ def track_external_task(conn, provider, user_id, container_id, task, evidence, *
                         "disposition": disposition, "task_id": link})
 
 
-def track(conn, data, *, board=None, allow_nested=False):
+def track(conn, data, *, board=None, allow_nested=False, verified_transcript=False):
     if not isinstance(data, dict) or data.get("disposition") not in DISPOSITIONS:
         raise ValueError("Classify ownership as mine, unclear, mention, or other-owner")
     if data.keys() - {"disposition", "source", "evidence", "category", "title", "task_id", "tenant", "importance",
                       "urgency", "due_at", "estimate_minutes", "awaiting_reply_from"}:
         raise ValueError("Unrecognized commitment input field")
+    if (isinstance(data.get("source"), dict) and data["source"].get("provider") == "teams-transcript"
+            and not verified_transcript):
+        raise ValueError("Review the selected Teams transcript in the local operator terminal")
     disposition = data["disposition"]
     if disposition in ("mention", "other-owner"):
         return {"result": "ignored", "disposition": disposition}
