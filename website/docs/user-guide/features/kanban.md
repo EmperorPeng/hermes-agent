@@ -176,6 +176,15 @@ limit is 30. Personal Microsoft accounts and premium plans are outside this Plan
 coverage. See [assigned Planner tasks](https://learn.microsoft.com/en-us/graph/api/planneruser-list-tasks?view=graph-rest-1.0)
 and the [Planner API overview](https://learn.microsoft.com/en-us/graph/api/resources/planner-overview?view=graph-rest-1.0).
 
+To track a selected assignment, supply the IDs and revision from that listing to
+`hermes kanban track-planner USER_ID PLAN_ID ITEM_ID --revision REV --disposition mine`.
+The command reads the single Planner task again and checks its account, plan, current assignment
+and ETag before updating the local board. It records the observed title, bucket, due date,
+Planner priority and completion percentage. Use `--tenant TENANT` for a local tenant
+namespace, `--task-id TASK_ID` to link an existing personal card, and `--category` for
+customer or important-project closure. A second intake returns the existing card and flags any
+new source version. An assignment alone does not select your ownership disposition.
+
 Pipe a delegated Microsoft Graph token with `User.Read` and `Tasks.Read` into
 `hermes kanban todo-lists` to find your Microsoft To Do lists. Supply the returned user
 and list IDs to `hermes kanban todo-tasks USER_ID LIST_ID` using a token for that user.
@@ -213,7 +222,7 @@ for each distinct promise or request within the same source item. For example:
 ```
 
 The current profile owns the record. Provide `tenant` to isolate a customer or project namespace.
-Source providers include `outlook-mail`, `outlook-event`, `conversation`, `project` and `microsoft-todo`.
+Source providers include `outlook-mail`, `outlook-event`, `conversation`, `project`, `microsoft-todo` and `microsoft-planner`.
 For Outlook, use the mailbox ID as the container, the immutable message or occurrence ID as the
 item, and the optional `revision` for the observed change key. Repeating the same source action
 returns its original task, including after closure. A changed revision is flagged for reconciliation.

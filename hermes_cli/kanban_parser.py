@@ -82,6 +82,13 @@ _TASK_ID = _arg("task_id")
 _TASK_IDS = _arg("task_ids", nargs="+")
 _SLUG = _arg("slug")
 _TENANT = _arg("--tenant", help="Tenant namespace")
+_TRACK_EXTERNAL = (
+    _arg("--revision", required=True, help="Exact revision returned by the selected task listing"),
+    _arg("--disposition", required=True, choices=("mine", "unclear", "mention", "other-owner")),
+    _arg("--category", default="routine", choices=("routine", "customer", "important-project")),
+    _arg("--task-id", help="Link the selected source to this existing personal commitment"),
+    _TENANT,
+)
 _PRIORITY = _arg("--priority", type=int, default=0, help="Priority tiebreaker")
 _RECLAIM_REASON = _reason("Human-readable reason (recorded on the reclaimed event)")
 _NOTIFY_TARGET = (
@@ -344,11 +351,9 @@ _SPECS = [
          help="List basic Planner tasks assigned to the signed-in work or school user (delegated Graph token on stdin)"),
     _cmd("todo-tasks", [_arg("user_id"), _arg("list_id"), _arg("--limit", type=int, default=30)],
          help="List task metadata and revisions in a selected Microsoft To Do list (Graph token on stdin)"),
-    _cmd("track-todo", [_arg("user_id"), _arg("list_id"), _arg("item_id"),
-         _arg("--revision", required=True, help="The revision returned by todo-tasks"),
-         _arg("--disposition", required=True, choices=("mine", "unclear", "mention", "other-owner")),
-         _arg("--category", default="routine", choices=("routine", "customer", "important-project")),
-         _arg("--task-id", help="Link the selected source to this existing personal commitment"), _TENANT],
+    _cmd("track-planner", [_arg("user_id"), _arg("plan_id"), _arg("item_id"), *_TRACK_EXTERNAL],
+         help="Track one selected assignment from a basic Microsoft Planner plan (delegated Graph token on stdin)"),
+    _cmd("track-todo", [_arg("user_id"), _arg("list_id"), _arg("item_id"), *_TRACK_EXTERNAL],
          help="Track one selected To Do revision on the local board (delegated Graph token on stdin)"),
     _cmd("work-detail", [_TASK_ID, _TENANT], help="Show a tracked commitment and its source evidence"),
     _cmd("work-attention", [_TENANT, _arg("--watch", action="store_true", help="Stream locally until interrupted"),

@@ -66,14 +66,7 @@ class ToDoSources:
 
 
 def track_selection(conn, user_id, list_id, task, *, tenant, disposition, category, link):
-    from hermes_cli.kanban_commitments import track
-
-    # A native To Do item is one action. The compound container keeps shared lists and
-    # separately signed-in identities distinct in the existing owner/tenant source key.
-    source = {"provider": "microsoft-todo", "container_id": json.dumps([user_id, list_id], separators=(",", ":")),
-              "item_id": task["id"], "revision": task["revision"], "action_key": "task"}
+    from hermes_cli.kanban_commitments import track_external_task
     evidence = {key: task[key] for key in _TASK_FIELDS if key != "id"}
-    evidence["operator_disposition"] = disposition
-    return track(conn, {"source": source, "evidence": json.dumps(evidence, ensure_ascii=False, sort_keys=True),
-                        "title": task["title"], "tenant": tenant, "category": category,
-                        "disposition": disposition, "task_id": link})
+    return track_external_task(conn, "microsoft-todo", user_id, list_id, task, evidence, tenant=tenant,
+                               disposition=disposition, category=category, link=link)
