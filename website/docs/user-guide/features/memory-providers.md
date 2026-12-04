@@ -644,16 +644,16 @@ If you installed Nous Research's interim copy by URL (`NousResearch/hermes-plugi
 Supermemory is maintained by Supermemory and installed from the [plugin catalog](./plugins.md) rather than bundled with Hermes. Source and full configuration reference: [supermemoryai/hermes-supermemory](https://github.com/supermemoryai/hermes-supermemory). Existing setups are migrated automatically — see [Migrating from bundled Supermemory](#migrating-from-bundled-supermemory).
 :::
 
-Semantic long-term memory with profile recall, semantic search, explicit memory tools, and per-turn conversation capture (one document per session per 4-hour window).
+Adele sessions can read a previously identified Supermemory document or forget a memory by its exact ID. The host verifies the installed catalog revision before registering these tools. Starting, switching, and closing a session do not contact Supermemory. Turns and edits to built-in memory never enter its capture or retry queue.
 
 | | |
 |---|---|
-| **Best for** | Semantic recall with user profiling and session-level graph building |
+| **Best for** | User-reviewed access to known records in an existing namespace |
 | **Requires** | `hermes plugins install supermemory` (installs the Supermemory SDK with the plugin); [cloud API key](http://app.supermemory.ai/integrations?connect=hermes), or a [self-hosted server](https://supermemory.ai/docs/self-hosting/overview) |
 | **Data storage** | Supermemory Cloud or self-hosted |
 | **Cost** | Supermemory pricing (cloud) / free (self-hosted) |
 
-**Tools:** `supermemory_store` (save explicit memories), `supermemory_search` (semantic similarity search), `supermemory_forget` (forget by ID or best-match query), `supermemory_profile` (persistent profile + recent context)
+`supermemory-read-document` accepts a document ID and an optional offset. `supermemory-forget` accepts a memory ID. Review the endpoint, namespace, ID and operation before each request. Local-only tasks and sessions without an approval channel defer the operation. Configure the endpoint before running the plugin's standalone setup or status commands, which have their own connection probes.
 
 **Setup:**
 ```bash
@@ -689,26 +689,13 @@ stays local.
 |-----|---------|-------------|
 | `base_url` | `https://api.supermemory.ai` | API endpoint for hosted or self-hosted Supermemory. Takes priority over `SUPERMEMORY_BASE_URL`. |
 | `container_tag` | `hermes` | Container tag used for search and writes. Supports `{identity}` template for profile-scoped tags. |
-| `auto_recall` | `true` | Inject relevant memory context before turns |
-| `auto_capture` | `true` | Store cleaned user-assistant turns after each response |
-| `max_recall_results` | `10` | Max recalled items to format into context |
-| `profile_frequency` | `50` | Include profile facts on first turn and every N turns |
-| `capture_mode` | `all` | Skip tiny or trivial turns by default |
-| `search_mode` | `hybrid` | Search mode: `hybrid`, `memories`, or `documents` |
 | `api_timeout` | `5.0` | Timeout for SDK requests |
 
 **Environment variables:** `SUPERMEMORY_API_KEY` (required), `SUPERMEMORY_BASE_URL` (compatibility fallback when `base_url` is not configured), `SUPERMEMORY_CONTAINER_TAG` (overrides config).
 
 Base URL precedence is `supermemory.json` → `SUPERMEMORY_BASE_URL` → `https://api.supermemory.ai`. SDK operations and setup/status probes all use the resolved endpoint.
 
-**Key features:**
-- Automatic context fencing — strips recalled memories from captured turns to prevent recursive memory pollution
-- Per-turn capture — each completed turn is written as it happens, one document per session per 4-hour window
-- Failed turn writes are retried (at-least-once) on the next turn, session end, `/reset`, or shutdown
-- End-to-end self-hosted routing — SDK and probe requests use the same configured endpoint
-- Profile facts injected on first turn and at configurable intervals
-- **Profile-scoped containers** — use `{identity}` in `container_tag` (e.g. `hermes-{identity}` → `hermes-coder`) to isolate memories per Hermes profile
-- **Multi-container mode** — enable `enable_custom_container_tags` with a `custom_containers` list to let the agent read/write across named containers. Automatic operations stay on the primary container.
+In a user-scoped group chat the current speaker determines the default namespace. Set up an allowed namespace list for access across named containers. The review displays the resolved namespace. Upstream automatic recall, profile refresh, capture and semantic search settings cannot enable those operations in an Adele session.
 
 <details>
 <summary>Multi-container example</summary>
@@ -817,7 +804,7 @@ package command. Restart Hermes after successful dependency preparation.
 | **Mem0** (plugin catalog) | Cloud/Self-hosted | Free/Paid | 4 | `hermes plugins install mem0` | Server-side LLM extraction + self-hosted/OSS modes |
 | **Hindsight** (plugin catalog) | Cloud/Local | Free/Paid | 3 | `hermes plugins install hindsight` | Knowledge graph + reflect synthesis |
 | **Holographic** (plugin catalog) | Local | Free | 2 | `hermes plugins install holographic` | HRR algebra + trust scoring |
-| **Supermemory** (plugin catalog) | Cloud/Self-hosted | Free/Paid | 4 | `hermes plugins install supermemory` | Context fencing + session graph ingest + multi-container |
+| **Supermemory** (plugin catalog) | Cloud/Self-hosted | Free/Paid | 2 | `hermes plugins install supermemory` | Reviewed document read and forget by ID |
 | **ByteRover** (Hermes Labs, unsupported) | Local/Cloud | Free/Paid | 3 | `hermes plugins install byterover` + `brv` CLI | Pre-compression extraction |
 | **RetainDB** (Hermes Labs, unsupported) | Cloud | Paid | 10 | `hermes plugins install retaindb` | Delta compression |
 | **Memori** | Cloud | Free/Paid | 5 | `hermes-memori` | Tool-aware memory + structured recall |
