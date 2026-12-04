@@ -45,9 +45,13 @@ def _pending_requests(conn, task_id, tenant):
     for row in rows:
         _require_source(case, config["mailbox_id"], config["inquiry_id"])
         payload = json.loads(row["payload"])
-        encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
         yield {"operation_id": row["operation_id"], "case_key": config["case_key"], "tenant": tenant or "",
-               "payload_sha256": hashlib.sha256(encoded).hexdigest(), "payload": payload}
+               "payload_sha256": payload_digest(payload), "payload": payload}
+
+
+def payload_digest(payload):
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def preview(conn, task_id, tenant):
@@ -55,16 +59,12 @@ def preview(conn, task_id, tenant):
     return {"task_id": task_id, "pending_requests": list(_pending_requests(conn, task_id, tenant))}
 
 
-def _prepare(conn, task_id, tenant, url):
+def _bind_route(conn, task_id, url):
     with kb.write_txn(conn):
-        request = next(_pending_requests(conn, task_id, tenant), None)
-        if request is None:
-            return None
         conn.execute("INSERT OR IGNORE INTO task_support_crm_routes(task_id,url) VALUES (?,?)", (task_id, url))
         bound = conn.execute("SELECT url FROM task_support_crm_routes WHERE task_id=?", (task_id,)).fetchone()[0]
         if bound != url:
             raise ValueError("This CRM case is already bound to a different bridge URL")
-        return request
 
 
 def _send(route, request):
@@ -91,7 +91,7 @@ def _send(route, request):
         conn.close()
 
 
-def _confirm(conn, task_id, request, receipt):
+def _validate_receipt(request, receipt):
     required = {"operation_id", "case_key", "payload_sha256", "remote_record", "remote_revision", "state"}
     if not isinstance(receipt, dict) or receipt.keys() != required or receipt["state"] != "persisted":
         raise ValueError("CRM bridge must return a persisted record receipt")
@@ -100,7 +100,11 @@ def _confirm(conn, task_id, request, receipt):
             raise ValueError(f"CRM receipt disagrees on {key}")
     for key in ("remote_record", "remote_revision"):
         receipt[key] = _identity(receipt[key], key)
-    encoded = json.dumps(receipt, sort_keys=True)
+    return json.dumps(receipt, sort_keys=True)
+
+
+def _confirm(conn, task_id, request, encoded):
+    receipt = json.loads(encoded)
     with kb.write_txn(conn):
         row = conn.execute("SELECT state,receipt,version FROM task_support_crm_updates WHERE task_id=? AND operation_id=?",
                            (task_id, request["operation_id"])).fetchone()
@@ -122,9 +126,23 @@ def _confirm(conn, task_id, request, receipt):
 
 
 def deliver(conn, task_id, tenant, route):
+    from hermes_cli.kanban_crm_fleet import delivery_slot
+
     confirmed = []
-    while request := _prepare(conn, task_id, tenant, route[0]):
-        receipt = _send(route, request)
-        _confirm(conn, task_id, request, receipt)
+    while True:
+        with kb.write_txn(conn):
+            request = next(_pending_requests(conn, task_id, tenant), None)
+            if not request:
+                break
+            config = _configuration(conn, task_id)
+        with delivery_slot(conn, config, request, route[0]) as (ledger, receipt, previous_record):
+            _bind_route(conn, task_id, route[0])
+            if receipt is None:
+                receipt = _send(route, request)
+            encoded = _validate_receipt(request, receipt)
+            if previous_record is not None and receipt["remote_record"] != previous_record:
+                raise ValueError("CRM receipt does not refer to the preceding version's remote record")
+            ledger.execute("UPDATE operations SET receipt=? WHERE version=?", (encoded, request["payload"]["version"]))
+        _confirm(conn, task_id, request, encoded)
         confirmed.append(request["operation_id"])
     return confirmed
