@@ -6,6 +6,7 @@ import type { ChallengeOutcome } from '../electron/challenge-window'
 import type { AdeleFleetStatus, AdelePresence, AdeleRunHistory, AdeleStopReceipt, AdeleTaskStatus } from '../electron/adele-fleet-status'
 import type { PresenceChange, PresenceDecision } from '../electron/adele-presence-change'
 import type { RunAction, RunControlResult, RunSelection } from '../electron/adele-run-cancel'
+import type { MeetingCard, MeetingCandidates } from '../electron/adele-card-meeting-times'
 import type { BriefInput, BriefOutput } from '../electron/adele-work-documents'
 import type { MeasurementDays, MeasurementResult } from '../electron/adele-work-measurements'
 import type { PassageResult, PassageSearch } from '../electron/adele-document-passages'
@@ -538,6 +539,7 @@ declare global {
       revealLogs: () => Promise<{ ok: boolean; path: string; error?: string }>
       readAdeleFleetStatus?: () => Promise<AdeleFleetStatus>
       currentAdeleTaskScope?: () => Promise<string | null>
+      cardMeetingCandidates?: (selection: MeetingCard) => Promise<MeetingCandidates>
       personalWorkDocuments?: (input: BriefInput) => Promise<BriefOutput>
       workMeasurements?: (profile: string, days: MeasurementDays) => Promise<MeasurementResult>
       searchDocumentPassages?: (input: PassageSearch) => Promise<PassageResult>

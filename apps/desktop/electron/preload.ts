@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 
 import type { DesktopProfileRoute } from './desktop-profile'
 import type { RunAction, RunSelection } from './adele-run-cancel'
+import type { MeetingCard } from './adele-card-meeting-times'
 import type { BriefInput } from './adele-work-documents'
 import type { MeasurementDays } from './adele-work-measurements'
 import type { PassageSearch } from './adele-document-passages'
@@ -514,6 +515,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   ...(process.platform === 'win32' ? {
     readAdeleFleetStatus: () => ipcRenderer.invoke('hermes:adele:fleet-status'),
     currentAdeleTaskScope: () => ipcRenderer.invoke('hermes:adele:task-scope'),
+    cardMeetingCandidates: (selection: MeetingCard) => ipcRenderer.invoke('hermes:adele:card-meeting-candidates', selection),
     personalWorkDocuments: (input: BriefInput) => ipcRenderer.invoke('hermes:adele:work-document-brief', input),
     workMeasurements: (profile: string, days: MeasurementDays) => ipcRenderer.invoke('hermes:adele:work-measurements', profile, days),
     searchDocumentPassages: (input: PassageSearch) => ipcRenderer.invoke('hermes:adele:document-passages', input),

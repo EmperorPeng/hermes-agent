@@ -107,6 +107,10 @@ Windows 기본 창의 채팅 입력창에서 **+ → 아델 작업 상태**를 �
 
 같은 대화에서 패널을 다시 열면 **이 대화에서 최근 조회한 카드**에 직접 조회에 성공한 보드·카드 ID가 최대 5개 표시된다. 항목을 선택하면 기존 Windows 플릿과 WSL 대상을 대조한 후 상태를 다시 읽는다. 최근 항목은 창 메모리에만 보관하며 대화의 연결·프로필·세션과 플릿 대상별로 구분한다. 새 대화처럼 소유 범위를 확인할 수 없으면 보드와 카드 ID를 직접 입력한다.
 
+로컬 채팅의 **아델 작업 상태**에서 내 업무 카드를 조회하고 **공유된 회의 후보 조회**를 누르면 `hermes kanban find-meeting-times --tenant TENANT --share-with-task TASK_ID`에서 확인 후 공유한 가장 최근 기록을 읽는다. 이를 사용하려면 해당 플릿의 `fleet-operators.json` 항목에 `"meeting_candidates":{"gateway_home":"/home/operator/.hermes","profile":"default","board":"default","tenant":"organization"}`처럼 사용할 Gateway 홈·프로필·보드·테넌트를 지정한다. 설정값은 실제 대상과 일치해야 한다.
+
+화면은 가용성을 확인한 시각, 카드에 공유한 시각, 이번 조회 기준 시각을 Windows 시간대로 표시한다. 조회 기준까지 시작한 후보는 개수로, 이후 후보는 시작·종료 시각으로 최대 10개 표시한다. Outlook을 다시 조회하지 않으며 참석자 주소는 Desktop으로 전달하지 않는다. 공유 기록에는 외부 일정 생성·초대 발송 영수증이 없다.
+
 로컬 채팅의 **승인된 프로젝트 DOCX 구절 검색**에서 고객·프로젝트·검색어를 입력한다. Gateway는 `fleet-operators.json`의 해당 플릿에 명시한 범위만 조회한다. 예를 들어 `"document_passage_search":{"gateway_home":"/home/operator/.hermes","profile":"default","board":"default","tenant":null,"projects":[{"customer":"고객명","project":"프로젝트명"}]}`으로 쌍을 지정한다. `null`은 테넌트가 지정되지 않은 카드와 일치한다.
 
 현재 승인 이력과 첨부 해시가 일치하는 DOCX에서 한 페이지당 승인 카드 최대 5개, 카드당 문단 최대 3개를 표시한다. 결과에는 카드 ID, 검수·승인 이벤트 번호, 파일명, 문단 번호와 짧은 발췌가 포함된다. 산출물·출처·양식은 파일 역할로 구분한다. 한 단어뿐인 짧은 문단은 위치만 표시한다. 새 검색이나 페이지 이동은 사용자가 버튼을 눌렀을 때만 수행하며 검색어나 구절을 대화 이력에 기록하지 않는다.

@@ -48,6 +48,7 @@ import { currentAdeleTaskScope, readAdeleFleetStatus, readAdelePresence, readAde
 import { submitPresence } from './adele-presence-change'
 import { operateAdeleRun } from './adele-run-cancel'
 import { personalWorkDocuments } from './adele-work-documents'
+import { readCardMeetingTimes } from './adele-card-meeting-times'
 import { readWorkMeasurements } from './adele-work-measurements'
 import { searchDocumentPassages } from './adele-document-passages'
 import { desktopDocument } from './adele-document-publication'
@@ -13988,6 +13989,11 @@ ipcMain.handle('hermes:adele:task-status', (event, board, taskId, expectedScope)
 ipcMain.handle('hermes:adele:card-run-control', (event, action, selection) => {
   adeleOperatorWindow(event)
   return operateAdeleRun(app.getPath('userData'), () => adeleOperatorWindow(event), action, selection)
+})
+
+ipcMain.handle('hermes:adele:card-meeting-candidates', (event, selection) => {
+  adeleOperatorWindow(event)
+  return readCardMeetingTimes(app.getPath('userData'), selection)
 })
 
 ipcMain.handle('hermes:adele:reviewed-document', (event, action, selection, language) => {
