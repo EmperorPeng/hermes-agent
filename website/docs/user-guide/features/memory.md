@@ -147,6 +147,23 @@ Hermes refuses the write and refreshes the list. Successful changes update the a
 for future sessions. An existing conversation retains the memory it loaded at startup.
 Session transcripts, external providers and previously created backups have separate lifecycles.
 
+Use `history 2` to inspect the second entry's recorded formation and subsequent
+edits. Each revision identifies the UTC write time and the action that wrote it.
+A direct operator edit, a memory tool call, a background review and an approved
+proposal have distinct origins. A tracked tool call can supply its dispatch
+receipt and, for supported machine-generated identifiers, its conversation ID.
+When that ID is available, Hermes checks for the matching tool result in the
+local conversation index. A result may disappear after a conversation is pruned.
+The reference identifies the write that formed the note. A specific earlier user
+statement or observed behavior may have no recorded reference.
+
+Revision history holds metadata only and keeps no prior note text or conversation
+excerpts. Older entries can show an unknown origin followed by observed edits.
+Removal, reset and five-year expiry clear the entry's local history. Explicitly
+adding the same text afterwards starts its own history. History stays on the
+originating host. Restoring an encrypted backup can carry eligible first-write
+dates to a new host without reconstructing original source events.
+
 ## Two Targets Explained
 
 ### `memory` — Agent's Personal Notes

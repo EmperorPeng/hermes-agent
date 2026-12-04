@@ -287,6 +287,13 @@ def current_tool_identity(name: str) -> ToolCallIdentity | None:
     return dispatch.identity if dispatch is not None and dispatch.tool_name == name else None
 
 
+def current_tool_receipt(name: str, profile: Path):
+    dispatch = _current.get()
+    if dispatch and dispatch.tool_name == name and dispatch.identity.profile == str(profile.resolve()):
+        return dispatch.receipt_id, dispatch.identity
+    return None
+
+
 def has_enclosing_dispatch(identity: ToolCallIdentity | None, name: str) -> bool:
     current = _current.get()
     return current is not None and current.identity == identity and current.tool_name == name

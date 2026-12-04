@@ -126,7 +126,8 @@ def _apply_one(subsystem: str, rec, memory_store, intent: staged_intent.Reviewed
     intent.require_current()
     if subsystem == wa.MEMORY:
         from tools.memory_tool import apply_memory_pending
-        with memory_store.apply_review(payload.get("target"), intent):
+        from tools.memory_history import proposal_source, write_source
+        with memory_store.apply_review(payload.get("target"), intent), write_source(proposal_source(rec)):
             return apply_memory_pending(payload, memory_store)
     from tools.skill_manager_tool import apply_skill_pending, staged_skill_scope
     with staged_skill_scope(payload) as (base, _):

@@ -1061,7 +1061,8 @@ def _publish_profile_member(zf, member, target, mode, root, ledger=None, *, date
         return
     portable = ledger.file_memory if ledger is not None else None
     records = (portable or {}).get(location[2], ())
-    with restore_copy(location, portable=records, dated_snapshot=dated_snapshot) as copy_content:
+    canonical = target.resolve() == (location[0] / "memories" / location[1]).resolve()
+    with restore_copy(location, portable=records, dated_snapshot=dated_snapshot, canonical=canonical) as copy_content:
         _extract_member_atomically(zf, member, target, mode, copy_content=copy_content)
 
 
