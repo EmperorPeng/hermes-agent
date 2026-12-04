@@ -27,22 +27,22 @@ export function AdeleRunHistory({ fleet, board, taskId, latest, count, busy, onB
   const [page, setPage] = useState<Extract<HistoryPage, { state: 'available' }> | null>(null)
   const [cursors, setCursors] = useState<string[]>([])
   const [selected, setSelected] = useState<AdeleRun | null>(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<'absent' | 'failed' | null>(null)
   const stamp = (epoch: number) => new Date(epoch * 1000).toLocaleString(locale)
   async function load(next: string[]) {
     if (!read || busy) { return }
     onBusy(true)
-    setError('')
+    setError(null)
     try {
       const result = await read(fleet, board, taskId, next[next.length - 1])
       if (result.state !== 'available') {
-        setError(result.state === 'not_found' ? copy.absent : copy.failed)
+        setError(result.state === 'not_found' ? 'absent' : 'failed')
         return
       }
       setPage(result)
       setCursors(next)
       setSelected(null)
-    } catch { setError(copy.failed) }
+    } catch { setError('failed') }
     finally { onBusy(false) }
   }
   const entries = page?.runs.filter(run => run.id !== latest.id) || []
@@ -64,11 +64,11 @@ export function AdeleRunHistory({ fleet, board, taskId, latest, count, busy, onB
         {page.next && <Button type="button" size="sm" variant="text"
           onClick={() => { if (page.next) { void load([...cursors, page.next]) } }}>{copy.earlier}</Button>}
         <Button type="button" size="sm" variant="text" onClick={() => {
-          setPage(null); setSelected(null); setCursors([]); setError('')
+          setPage(null); setSelected(null); setCursors([]); setError(null)
         }}>{copy.back}</Button>
       </div>
     </fieldset>}
-    {error && <p role="status">{error}</p>}
+    {error && <p role="status">{copy[error]}</p>}
     {selected && <dl className="grid grid-cols-[auto_1fr] gap-x-3">
       <dt>#{selected.id}</dt><dd>{stateLabel(selected.workState)}</dd>
       <dt>{copy.started}</dt><dd>{stamp(selected.startedAt)}</dd>

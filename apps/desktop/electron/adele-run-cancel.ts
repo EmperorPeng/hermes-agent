@@ -12,6 +12,7 @@ export interface RunSelection {
   runId: number
   keyId: string
   requestId: string
+  dialogLanguage?: 'en' | 'ko'
 }
 export type RunControlResult =
   | { state: 'canceled' }
@@ -26,6 +27,7 @@ const jsonFilter = [{ name: 'JSON', extensions: ['json'] }]
 
 function valid(selection: RunSelection, action: RunAction) {
   return selection && targetName(selection.fleet) && typeof selection.board === 'string' &&
+    (selection.dialogLanguage === undefined || selection.dialogLanguage === 'ko' || selection.dialogLanguage === 'en') &&
     /^[a-z0-9][a-z0-9_-]{0,63}$/.test(selection.board) && targetName(selection.taskId) && targetName(selection.keyId) &&
     !/[\p{C}\p{Z}]/u.test((selection.taskId + selection.keyId).replaceAll(' ', '')) &&
     Number.isSafeInteger(selection.runId) && selection.runId > 0 && typeof selection.requestId === 'string' &&
@@ -41,6 +43,8 @@ export async function operateAdeleRun(userData: string, windowFor: () => Browser
   const target = await selectedTarget(userData)
   if ('state' in target || target.fleet_id !== selection.fleet) { return { state: 'failed', code: 'target_changed' } }
   const requestId = selection.requestId || selection.board + '.' + randomUUID()
+  // Copy stays in the trusted main process. Only the resolved language crosses IPC.
+  const ko = (selection.dialogLanguage ?? app.getLocale()).toLowerCase().split(/[-_]/)[0] === 'ko'
   const expected = { board: selection.board, fleet_id: selection.fleet, key_id: selection.keyId, request_id: requestId,
     run_id: String(selection.runId), task_id: selection.taskId }
   const matches = (value: Record<string, unknown> | undefined) =>
@@ -59,6 +63,9 @@ export async function operateAdeleRun(userData: string, windowFor: () => Browser
         return { protocol: 'adele-stop-v1', verb: verb[kind], params: expected }
       }))
       const { canceled, filePath } = await dialog.showSaveDialog(windowFor(), {
+        title: action === 'prepare' ? (ko ? '카드 취소 및 조회 서명안 저장' : 'Save cancellation and inspection proposals') :
+          (ko ? '영수증 조회 서명안 저장' : 'Save receipt inspection proposal'),
+        buttonLabel: ko ? '저장' : 'Save',
         defaultPath: (action === 'prepare' ? 'adele-run-' : 'adele-run-inspection-') + requestId + '.json', filters: jsonFilter
       })
       if (canceled || !filePath) { return { state: 'canceled' } }
@@ -68,8 +75,8 @@ export async function operateAdeleRun(userData: string, windowFor: () => Browser
       catch { return { state: 'failed', code: 'save_failed' } }
       return { state: 'prepared', requestId }
     }
-    const ko = app.getLocale().startsWith('ko')
     const picker = await dialog.showOpenDialog(windowFor(), { properties: ['openFile'], filters: jsonFilter,
+      buttonLabel: ko ? '파일 선택' : 'Select file',
       title: action === 'submit' ? (ko ? '서명한 카드 취소 파일 선택' : 'Select signed run cancellation') :
         (ko ? '서명한 카드 조회 파일 선택' : 'Select signed run inspection') })
     if (picker.canceled || picker.filePaths.length !== 1) { return { state: 'canceled' } }
@@ -81,8 +88,10 @@ export async function operateAdeleRun(userData: string, windowFor: () => Browser
       const choice = await dialog.showMessageBox(windowFor(), { type: 'question', defaultId: 0, cancelId: 0,
         buttons: ko ? ['돌아가기', '이 실행 취소 요청 제출'] : ['Go back', 'Submit cancellation for this run'],
         message: ko ? '선택한 카드 실행에 취소 요청을 제출할까요?' : 'Submit a cancellation request for this card run?',
-        detail: [`Fleet  ${selection.fleet}`, `Board  ${selection.board}`, `Task  ${selection.taskId}`,
-          `Run  #${selection.runId}`, `Key  ${selection.keyId}`, `Request  ${requestId}`].join('\n') })
+        detail: [[ko ? '플릿' : 'Fleet', selection.fleet], [ko ? '보드' : 'Board', selection.board],
+          [ko ? '작업 ID' : 'Task ID', selection.taskId], [ko ? '실행' : 'Run', '#' + selection.runId],
+          [ko ? '운영자 키' : 'Operator key', selection.keyId], [ko ? '요청 ID' : 'Request ID', requestId]]
+          .map(pair => pair.join('  ')).join('\n') })
       if (choice.response !== 1) { return { state: 'canceled' } }
     }
     const current = await selectedTarget(userData)
