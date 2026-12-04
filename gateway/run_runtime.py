@@ -329,7 +329,7 @@ def managed_turn_count(runner):
     return uncounted_runtime_work(runner)
 
 
-def stop_authority_turns(authority, *, in_process=False, reason=None):
+def stop_authority_turns(authority, *, in_process=False, reason=None, tool_reason='gateway shutdown'):
     """Cooperative Stop for every turn *authority* is executing: the control a user's Stop sends to a
     managed worker (acknowledged, or terminated within STOP_ACK_SECONDS, and the admission settles
     through its own fenced path). ``in_process`` also hard-interrupts the running agent of each
@@ -363,7 +363,7 @@ def stop_authority_turns(authority, *, in_process=False, reason=None):
             # Still adopted after execute_managed dropped it from _managed_workers (settlement pending).
             _stop_managed_worker(agent, reason)
         else:
-            interrupt_for_stop(authority, agent, 'Profile stopping', tool_reason='gateway shutdown')
+            interrupt_for_stop(authority, agent, reason or 'Profile stopping', tool_reason=tool_reason)
         signalled += 1
     return signalled
 

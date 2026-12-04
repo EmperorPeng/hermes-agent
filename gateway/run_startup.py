@@ -1612,6 +1612,9 @@ class GatewayStartupMixin:
 
     def _start_spawn_background_watchers(self) -> None:
         """Spawn the long-lived supervised background watchers."""
+        from gateway.adele_stop_executor import watch_gateway_stop
+
+        self._spawn_supervised(lambda: watch_gateway_stop(self), "adele_stop_watcher")
         for method in self._PRE_RECONNECT_WATCHERS:
             self._spawn_supervised(getattr(self, method), method[1:])
         if self._failed_platforms:

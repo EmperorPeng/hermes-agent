@@ -269,15 +269,23 @@ class SessionAuthority:
     def gate_refusal(self, check=None, *, queue_only=False):
         """The admission gate as the ``gate`` an admission or claim verb takes, decided when this is called
         (callers call it in the write's own thread right before the verb): the refusal
-        ``_require_admission_open`` (then *check*, a route fence) raises now, else None. A drain that
+        ``_require_execution_open`` (then *check*, a route fence) raises now, else None. A drain that
         begins after this returns does not refuse the write."""
         try:
-            self._require_admission_open(queue_only=queue_only)
+            self._require_execution_open(queue_only=queue_only)
             if check is not None:
                 check()
         except AuthorityRefusal as exc:
             return GateRefusal(exc.reason, field=exc.field, detail=exc.detail)
         return None
+
+    def _require_execution_open(self, *, queue_only=False):
+        """Gate new application work while preserving access to Stop and status."""
+        self._require_admission_open(queue_only=queue_only)
+        from agent.estop import fleet_stop_holds
+
+        if fleet_stop_holds():
+            raise AuthorityRefusal('adele_fleet_stop')
 
     def logical_owner(self, session_id):
         """The FIFO/admission identity of a route: the root of its compression lineage.
@@ -759,7 +767,7 @@ class SessionAuthority:
 
     async def _submit(self, actor, request, *, queue_only=False, _kanban_card=None, replaces=None, supersedes=None,
                       api_target=None, hosted=None):
-        self._require_admission_open(queue_only=queue_only)
+        self._require_execution_open(queue_only=queue_only)
         if (request.intent != 'queue' or not {'text'} <= set(request.payload) <= {
                 'text', 'attachments', 'finite', 'unattended', 'surface', 'voice_context', 'interrupted',
                 'voice_turn', 'display_kind', 'title_preview', 'turn_author', 'api_text', 'model_override', 'clarify_batch',
@@ -1152,6 +1160,7 @@ class SessionAuthority:
     async def _claim_next(self, ref, live):
         # False asks the pump to re-read after a queued head changed during preflight.
         async with live.claim_gate, live.mutation_lock:
+            self._require_execution_open()
             store = authority_persistence(self)
             # Read in a worker (once per turn, on every drain): the claim below only takes the head this
             # read validated (``head=``), so input or a cancel committed meanwhile is re-read, not lost.
@@ -1228,7 +1237,7 @@ class SessionAuthority:
                 # a claim now would hand this row to its busy path and settle it unrun. The head
                 # waits queued, as main's pending slot did; /stop and /new still cancel it.
                 return 'classic_busy', first
-            self._require_admission_open()
+            self._require_execution_open()
             from gateway.session_runtime_workers import tracked_write
             live.rescan = False  # a _schedule from here on may not be visible to this claim's read
             # The row these checks validated, never whichever is first when the write runs: a
@@ -1239,7 +1248,7 @@ class SessionAuthority:
                 # A claim that commits after a drain or retirement began goes back to the queue unstarted.
                 if claimed:
                     try:
-                        self._require_admission_open()
+                        self._require_execution_open()
                     except AuthorityRefusal:
                         returned = partial(store.admissions.return_claim, epoch=self.epoch,
                                            admission_id=claimed.admission_id, generation=claimed.generation,

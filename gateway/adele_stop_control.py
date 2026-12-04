@@ -14,6 +14,7 @@ from hermes_constants import get_default_hermes_root
 from persistence.authority.adele_stop import (
     StopControlConflict,
     StopStateUnavailable,
+    read_gateway_observations,
     read_stop_state,
     record_emergency_stop,
     record_rearm,
@@ -125,10 +126,16 @@ def register_control_verbs(server, home: Path) -> None:
         if params:
             raise ValueError("Adele stop status takes no parameters")
         try:
-            state = read_stop_state(fleet_root())
+            root = fleet_root()
+            state = read_stop_state(root)
         except (OSError, StopStateUnavailable):
             return {"state": "unavailable"}
-        return {"state": "available", "stop": asdict(state) if state else None}
+        try:
+            observations = read_gateway_observations(root, state) if state and state.latched else []
+        except StopStateUnavailable:
+            observations = None
+        return {"state": "available", "stop": asdict(state) if state else None,
+                "gateway_observations": observations}
 
     def mutate(verb, params):
         root = fleet_root()

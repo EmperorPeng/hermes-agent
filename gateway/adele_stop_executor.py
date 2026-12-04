@@ -1,0 +1,136 @@
+"""Observe the durable Adele latch and signal Gateway-owned session work."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+
+from agent.interrupt_compat import request_hard_interrupt
+from gateway.session_authorities import all_authorities
+from gateway.session_runtime_workers import executing_sessions, physical_workers, side_agents
+from hermes_constants import get_default_hermes_root, get_hermes_home
+from persistence.authority.adele_stop import (
+    StopStateUnavailable,
+    read_stop_state,
+    record_gateway_observation,
+)
+
+logger = logging.getLogger(__name__)
+_REASON = "Adele fleet emergency stop"
+
+
+class GatewayStopObserver:
+    """One Gateway's local view of a single fleet stop generation."""
+
+    def __init__(self, runner):
+        self.runner = runner
+        self._signalled: set[tuple] = set()
+        self.signal_errors = False
+
+    def _signal_once(self, key: tuple, signal: Callable[[], object]) -> None:
+        if key in self._signalled:
+            return
+        self._signalled.add(key)
+        try:
+            if signal() is False:
+                self.signal_errors = True
+        except Exception:
+            self.signal_errors = True
+            logger.warning("Unable to signal Gateway work for Adele fleet stop", exc_info=True)
+
+    def _stop_legacy_turn(self, key: str, pending: bool) -> None:
+        self.runner._interrupt_running_turn(
+            key, interrupt_reason=_REASON, invalidation_reason="adele_fleet_stop", tool_reason=_REASON,
+        )
+        if pending:
+            from gateway.run_turn_setup_guard import cancel_preagent_setup
+
+            cancel_preagent_setup(self.runner, key)
+
+    def observe(self) -> tuple[dict[str, int], bool, bool]:
+        """Signal owner-loop work and sample what this runtime still tracks."""
+        from gateway.run import _AGENT_PENDING_SENTINEL
+        from gateway.run_runtime import stop_authority_turns
+
+        remaining = dict(session_turns=0, in_process_workers=0, managed_workers=0,
+                         side_agents=0, deferred_workers=0, legacy_turns=0)
+        claimed_routes: set[str] = set()
+        active_keys: set[tuple] = set()
+        for authority in all_authorities(self.runner):
+            sessions = list(executing_sessions(authority))
+            claimed_routes.update(live.route for _, live, _ in sessions)
+            remaining["session_turns"] += len(sessions)
+            workers = getattr(authority, "_managed_workers", {})
+            managed = tuple(sorted((sid, id(worker)) for sid, worker in workers.items()
+                                   if not worker.closed.is_set()))
+            spawning = tuple(sorted(getattr(authority, "_managed_spawning", {}).items()))
+            remaining["managed_workers"] += len(managed) + len(spawning)
+            if sessions or managed or spawning:
+                turns = tuple(sorted((sid, generation) for sid, _, generation in sessions))
+                token = ("authority", id(authority), turns, managed, spawning)
+                active_keys.add(token)
+                self._signal_once(
+                    token, lambda: stop_authority_turns(
+                        authority, in_process=True, reason=_REASON, tool_reason=_REASON),
+                )
+            for category, work in (("in_process_workers", physical_workers(authority)),
+                                   ("side_agents", side_agents(authority))):
+                for worker, holder in work:
+                    remaining[category] += 1
+                    if holder and holder[0] is not None:
+                        agent = holder[0]
+                        token = (category, id(worker), id(agent))
+                        active_keys.add(token)
+                        self._signal_once(token, lambda: request_hard_interrupt(agent, _REASON, tool_reason=_REASON))
+
+        for key, agent in self.runner._running_agent_items():
+            if key not in claimed_routes:
+                remaining["legacy_turns"] += 1
+                token = ("legacy", key, id(agent))
+                active_keys.add(token)
+                self._signal_once(token, lambda: self._stop_legacy_turn(key, agent is _AGENT_PENDING_SENTINEL))
+
+        for future, agent in list(getattr(self.runner, "_deferred_agent_workers", {}).items()):
+            if not future.done():
+                remaining["deferred_workers"] += 1
+                if agent is not None:
+                    token = ("deferred", id(future), id(agent))
+                    active_keys.add(token)
+                    self._signal_once(token, lambda: request_hard_interrupt(agent, _REASON, tool_reason=_REASON))
+
+        attempted = bool(self._signalled)
+        self._signalled.intersection_update(active_keys)
+        return remaining, attempted, self.signal_errors
+
+
+async def watch_gateway_stop(runner) -> None:
+    """Keep reading the shared latch while this Gateway owns its runtime."""
+    executor_id = (getattr(runner, "session_runtime_descriptor", None) or {}).get("instance_id")
+    if not executor_id:
+        return
+    root = get_default_hermes_root(home=get_hermes_home()).resolve()
+    version = None
+    observer = GatewayStopObserver(runner)
+    last_report = None
+    signal_attempted = False
+    while True:
+        try:
+            state = await asyncio.to_thread(read_stop_state, root)
+            next_version = state.execution_version if state is not None and state.latched else None
+            if version != next_version:
+                version, last_report, signal_attempted = next_version, None, False
+                observer = GatewayStopObserver(runner)
+            if next_version is not None:
+                remaining, attempted, failed = observer.observe()
+                signal_attempted |= attempted
+                report = remaining, signal_attempted, failed
+                if report != last_report and await asyncio.to_thread(
+                        record_gateway_observation, root, state=state, executor_id=executor_id,
+                        remaining=remaining, signal_attempted=signal_attempted, signal_errors=failed):
+                    last_report = report
+        except StopStateUnavailable:
+            # Admission holds independently while the store is unverified.
+            # Preserve the last accepted observation for the next readable poll.
+            pass
+        await asyncio.sleep(0.5)

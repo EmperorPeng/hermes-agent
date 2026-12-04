@@ -136,6 +136,66 @@ def _ensure_recovery_schema(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _ensure_observation_schema(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS stop_gateway_observations (
+            authority_epoch TEXT NOT NULL,
+            generation INTEGER NOT NULL,
+            executor_id TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            details TEXT NOT NULL,
+            PRIMARY KEY (authority_epoch, generation, executor_id)
+        )
+    """)
+
+
+def record_gateway_observation(
+    root: Path, *, state: StopState, executor_id: str, remaining: dict[str, int],
+    signal_attempted: bool, signal_errors: bool,
+) -> bool:
+    """Persist a Gateway's own observation only for the matching active stop."""
+    _validate_identifier(executor_id)
+    try:
+        with transaction(_open_existing_writer(root), immediate=True) as conn:
+            if not state.latched or _current(conn) != state:
+                return False
+            _ensure_observation_schema(conn)
+            details = json.dumps({"remaining": remaining, "signal_attempted": signal_attempted,
+                                  "signal_errors": signal_errors}, sort_keys=True)
+            conn.execute(
+                """INSERT INTO stop_gateway_observations VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(authority_epoch, generation, executor_id)
+                   DO UPDATE SET observed_at=excluded.observed_at, details=excluded.details""",
+                (state.authority_epoch, state.generation, executor_id, datetime.now(UTC).isoformat(), details),
+            )
+            return True
+    except (OSError, sqlite3.Error) as exc:
+        raise StopStateUnavailable("Unable to record Adele Gateway observation") from exc
+
+
+def read_gateway_observations(root: Path, state: StopState) -> list[dict]:
+    """Return scoped Gateway reports. Missing reports imply no evidence."""
+    try:
+        path = _database(root)
+        if path is None:
+            return []
+        with transaction(_existing_database(path, read_only=True)) as conn:
+            table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stop_gateway_observations'"
+            ).fetchone()
+            if table is None:
+                return []
+            rows = conn.execute(
+                """SELECT executor_id, observed_at, details FROM stop_gateway_observations
+                   WHERE authority_epoch=? AND generation=? ORDER BY executor_id LIMIT 128""",
+                (state.authority_epoch, state.generation),
+            ).fetchall()
+        return [{"executor_id": row["executor_id"], "observed_at": row["observed_at"],
+                 **json.loads(row["details"])} for row in rows]
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise StopStateUnavailable("Unable to verify Adele Gateway observations") from exc
+
+
 def _request_receipt(
     conn: sqlite3.Connection, *, subject: str, request_id: str, command: str, meaning: str,
 ) -> StopState | None:
