@@ -22,6 +22,7 @@
 | 메모리 검색어 재작성 | `plugins/memory/query_rewrite.py` → `call_llm(task="memory_query_rewrite")` | 사용자 메시지를 루프백 모델로만 전달한다. 재작성에 실패하면 기존 검색 방식으로 돌아간다. |
 | 자동 세션 제목 개선 | `auto_title_session` → `generate_title` → `call_llm` | 자동 처리에서만 로컬 정책을 적용한다. 실패하면 기존 규칙으로 제목을 만든다. 직접 실행한 제목 재생성은 일반 요청 정책을 따른다. |
 | 플러그인의 세션 시작·열기·종료·최종 처리·초기화 훅 | `PluginDispatchMixin.invoke_hook` → 플러그인 콜백 → `ctx.llm` → 동기·비동기 보조 모델 호출 | 호스트가 훅 실행 범위에 로컬 정책을 바인딩한다. 중첩 호출과 호스트가 컨텍스트를 복사한 작업 스레드에도 적용한다. |
+| 발신자 확인 전 Gateway 플러그인 처리(B01·B04) | 메시지 수신 → `_hm_pre_gateway_dispatch_hook` → `ainvoke_hook("pre_gateway_dispatch")` → 플러그인 콜백 | 메시지를 받았다는 이유로 훅이 원격 모델을 사용할 수 없도록 동기·비동기 디스패치 모두에서 호스트 관리 모델을 로컬로 제한한다. 세션 생명주기 훅도 비동기 디스패치에서 같은 정책을 사용한다. |
 | 그룹 음성의 호출어 사전 판별 | Telegram·WhatsApp·Photon·BlueBubbles → `spoken_mention_clips` → `transcribe_one_clip` → `transcribe_audio` | 사용자 호출 여부가 확인되기 전에는 설치된 faster-whisper와 캐시된 모델로만 판별한다. 사전 판별에 실패하면 해당 메시지를 접수하지 않는다. |
 | 유휴 시간에 시작하는 스킬 정리(Q.067·068) | `maybe_run_curator` → `run_curator_review(trigger="scheduled")` → `_consolidation_pass` → `_run_llm_review` → 자식 `AIAgent` | 후보 선별과 사용 이력에 따른 상태 변경은 로컬 규칙으로 수행한다. 자동 통합은 자식 생성 전 로컬 모델 주소를 확정한다. 로컬 경로를 확인할 수 없거나 별도 기억 공급자의 체크포인트가 필수이면 통합을 보류하고 사유를 기록한다. |
 | 등록된 플러그인의 주기적 유휴 작업(Q.067·068) | `run_plugin_idle_tasks` → `_execute` → 등록 콜백 → `ctx.llm.complete/acomplete` | 호스트 작업 스레드에서 콜백이 실행되는 동안 로컬 정책을 유지한다. 콜백 밖까지 전달된 경로 거절은 작업별 `deferred` 상태로 기록하고 설정 주기를 따른다. |
