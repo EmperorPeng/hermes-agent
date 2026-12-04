@@ -23,6 +23,7 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from agent.adele_model_policy import ModelRouteDenied, local_model_scope, local_models_required
 from hermes_cli._subprocess_compat import noninteractive_git_env
 from hermes_time import safe_strftime
 from session_rules.work_state import WorkState, goal_work_state
@@ -34,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_TURNS = 20
 DEFAULT_JUDGE_TIMEOUT = 30.0
+LOCAL_JUDGE_DEFERRED = "Goal verification is waiting for a local auxiliary.goal_judge model."
 # Judge output budget. Reasoning models burn hidden-reasoning tokens before the visible one-line
 # JSON verdict; 200 (the original) reliably truncated it and tripped the auto-pause. 4096 covers
 # every model live-tested; override via auxiliary.goal_judge.max_tokens.
@@ -969,6 +971,10 @@ def judge_goal(
 
     try:
         raw = _call_goal_judge_llm(call_llm, JUDGE_SYSTEM_PROMPT, prompt, timeout)
+    except ModelRouteDenied as exc:
+        if local_models_required():
+            return "deferred", LOCAL_JUDGE_DEFERRED, False, None, True
+        return "continue", f"judge error: {type(exc).__name__}", False, None, True
     except AuxiliaryClientUnavailable as exc:
         # No client at all (e.g. a dead Nous refresh token): name the cause so the user is sent to
         # re-authenticate, not to context-length / model debugging (#42177). Still fails open.
@@ -1797,10 +1803,14 @@ def run_kanban_goal_loop(
         from agent.portal_tags import get_affinity_scope, reset_affinity_scope, set_affinity_scope
         affinity_token = None if get_affinity_scope() else set_affinity_scope(f"kanban:{task_id}")
         try:
-            verdict, reason, _parse_failed, _wait, _transport_failed = judge_goal(goal_text, last_response)
+            with local_model_scope():
+                verdict, reason, _parse_failed, _wait, _transport_failed = judge_goal(goal_text, last_response)
         finally:
             if affinity_token is not None:
                 reset_affinity_scope(affinity_token)
+        if verdict == "deferred":
+            _log(f"kanban goal loop: {reason}")
+            return _result("stopped", reason)
         if _transport_failed:
             _log(f"kanban goal loop: judge transport failed on turn {turns_used}; stopping")
             return _result("stopped", "judge transport failure")

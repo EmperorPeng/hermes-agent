@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from agent.adele_model_policy import ModelRouteDenied, local_model_scope
 from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import kanban_db_dispatch as kbd
@@ -846,6 +847,7 @@ def _worker_run_id_for(task_id: str) -> Optional[int]:
         return None
 
 
+@local_model_scope()
 def _goal_mode_handoff_rejection(task: Optional[kb.Task], evidence: str):
     """Goal judge for every terminal worker handoff (including review).
 
@@ -860,16 +862,17 @@ def _goal_mode_handoff_rejection(task: Optional[kb.Task], evidence: str):
     """
     if task is None or not task.goal_mode:
         return ("done", None)
+    from hermes_cli.goals import LOCAL_JUDGE_DEFERRED, judge_goal
     try:
         from agent.auxiliary_client import get_text_auxiliary_client
 
         client, model = get_text_auxiliary_client("goal_judge")
+    except ModelRouteDenied:
+        return ("deferred", LOCAL_JUDGE_DEFERRED)
     except Exception:
         client, model = None, None
     if client is None or not model:
         return ("done", None)
-
-    from hermes_cli.goals import judge_goal
 
     verdict, reason, transport_failed = "done", "", False
     try:
@@ -889,6 +892,8 @@ def _goal_mode_handoff_rejection(task: Optional[kb.Task], evidence: str):
 
         _logging.getLogger(__name__).warning("goal judge check failed, allowing lifecycle handoff: %s",
                                              judge_exc, exc_info=True)
+    if verdict == "deferred":
+        return (verdict, reason)
     if transport_failed:
         # ``judge_goal`` fails open to ``continue`` on transport errors (relay 400, auth, timeout);
         # an unreachable judge is not a human "not done" and must not reject the handoff (#83610).
@@ -905,6 +910,8 @@ def _goal_gate_error(conn, tid: str, evidence: str, handoff: str, blocked_hint: 
     applied to every terminal handoff so request-review can't bypass it. Returns the error line, or
     None to allow."""
     verdict, rejection = _goal_mode_handoff_rejection(kb.get_task(conn, tid), evidence)
+    if verdict == "deferred":
+        return f"kanban: goal {handoff} of {tid} deferred: {rejection}"
     if verdict == "blocked":
         return (f"kanban: goal {handoff} of {tid} rejected: judge ruled "
                 f"the goal unachievable — {rejection}. {blocked_hint}")

@@ -15,9 +15,10 @@ import time
 from contextlib import ExitStack, contextmanager
 from typing import Any, Callable, Optional
 
+from agent.adele_model_policy import ModelRouteDenied, local_model_scope
 from agent.delegation_context import owned_kanban_task
 from agent.redact import redact_sensitive_text
-from hermes_cli.goals import judge_goal
+from hermes_cli.goals import LOCAL_JUDGE_DEFERRED, judge_goal
 from tools.registry import no_cache_check_fn, registry, tool_error
 from hermes_cli.config import cfg_get, load_config
 from hermes_cli.kanban_db_project_link import same_dir_workspace
@@ -477,6 +478,8 @@ def _goal_judge_available() -> bool:
     try:
         from agent.auxiliary_client import get_text_auxiliary_client
         client, model = get_text_auxiliary_client("goal_judge")
+    except ModelRouteDenied:
+        raise
     except Exception:
         return False
     return client is not None and bool(model)
@@ -502,13 +505,19 @@ _GOAL_GATE_MESSAGES = {
             "matching the card before requesting review.")}}
 
 
+@local_model_scope()
 def _goal_gate(tool_name: str, task, tid: str, evidence: str) -> None:
     """Goal-mode pre-handoff judge gate: a worker must not complete / request
     review before acceptance criteria are met. ``blocked`` gets its own
     guidance; any other non-``done`` verdict gets the ``continue`` guidance.
     A broken judge fails open (logged) so it cannot permanently wedge work."""
-    if not task or not task.goal_mode or not _goal_judge_available():
+    if not task or not task.goal_mode:
         return
+    try:
+        if not _goal_judge_available():
+            return
+    except ModelRouteDenied:
+        raise _Reject(LOCAL_JUDGE_DEFERRED) from None
     try:
         # Headless gate runs outside any agent turn: bind the per-task relay-affinity scope
         # (mirrors kanban_specify) so the relay does not reject the judge call (#113669).
@@ -524,6 +533,8 @@ def _goal_gate(tool_name: str, task, tid: str, evidence: str) -> None:
         logger.warning(
             "goal judge check failed, allowing lifecycle handoff: %s", judge_exc, exc_info=True)
         return
+    if verdict == "deferred":
+        raise _Reject(reason)
     if transport_failed:
         # ``judge_goal`` fails open to ``continue`` on transport errors (relay 400, auth, timeout);
         # an unreachable judge is not a human "not done" and must not reject the handoff (#83610).
