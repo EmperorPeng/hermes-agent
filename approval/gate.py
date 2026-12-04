@@ -196,6 +196,19 @@ def _entry_for_request(session_key: str, request_id: Optional[str]):
     return next((e for e in _gateway_queues.get(session_key) or [] if e.data.get("request_id") == request_id), None)
 
 
+def resolve_gateway_typed_approval(session_key: str, choice: str, request_id: str, *,
+                                   review_reference: str | None = None) -> int:
+    """A typed approval for an exact tool call must identify its own review."""
+    with _lock:
+        entry = _entry_for_request(session_key, request_id)
+        if entry is None:
+            return 0
+        expected = entry.data.get("tool_review_reference")
+        if review_reference != expected or (expected is not None and choice != "once"):
+            return 0
+        return resolve_gateway_approval(session_key, choice, request_id=request_id)
+
+
 def restrict_gateway_approval_card_to_deny(session_key: str, request_id: Optional[str], restricted: bool = True) -> None:
     """Mark a pending request whose card could not show the whole command: a card tap may only deny it.
     Every request starts marked; ``restricted=False`` lifts the mark once its card shows the whole command."""
@@ -1034,7 +1047,7 @@ def _human_decision(spec: _GateSpec, *, description: str, pattern_key: str, **as
 def _ask_human(spec: _GateSpec, *, command: str, description: str,
                pattern_key: str, pattern_keys: list[str],
                session_key: str, approval_callback, is_cli: bool, is_gateway: bool,
-               is_ask: bool, smart: bool = False, pending_body=None) -> dict:
+               is_ask: bool, smart: bool = False, pending_body=None, exact: bool = False) -> dict:
     """Ask a human (after the optional guardian-LLM step) and turn the answer into the gate result.
 
     ``pattern_keys`` are what :func:`_persist_choice` stores on session/always; a smart-DENY
@@ -1058,7 +1071,7 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
     # A command the scanners could not read to the end is approved one run at a time: a session or
     # always grant on its key would wave through every later command that trips the scan budget.
     # A manual-only class (an osascript program that can discard unsaved work) is one run too.
-    one_shot = smart_denied or manual_only or _SCAN_INCOMPLETE_DESCRIPTION in pattern_keys
+    one_shot = exact or smart_denied or manual_only or _SCAN_INCOMPLETE_DESCRIPTION in pattern_keys
     allow_permanent = not one_shot
 
     def deny(template: str, outcome: str, **fmt) -> dict:
@@ -1075,7 +1088,7 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
         # Consent is an allow-list, not a deny-list: normalize the answer, then refuse anything
         # that is not one of CONSENT_ANSWERS rather than executing it. See the constant for why.
         choice = canonical_approval_choice(choice)
-        if choice not in CONSENT_ANSWERS:
+        if choice not in CONSENT_ANSWERS or (exact and choice != "once"):
             logger.warning(
                 "approval: refusing unrecognized approval answer %r (pattern_key=%s, session=%s); "
                 "only %s count as consent",
@@ -1124,6 +1137,8 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
             }
             if smart_denied:
                 data["smart_denied"] = True
+            if exact:
+                data["tool_review_reference"] = pattern_key.removeprefix("tool_intent:")
             decision = _await_gateway_decision(session_key, notify_cb, data, surface="gateway", identity=command)
             if decision.get("notify_failed"):
                 return _denied(spec.notify_failed, pattern_key=pattern_key,
@@ -1172,7 +1187,8 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
     approval_context._fire_approval_hook("pre_approval_request", **hook_kwargs)
     choice = prompt_dangerous_approval(prompt_command, prompt_description, allow_permanent=allow_permanent,
                                        allow_session=not one_shot, smart_denied=smart_denied,
-                                       approval_callback=approval_callback)
+                                       approval_callback=approval_callback,
+                                       **({"show_full_review": True} if exact else {}))
     approval_context._fire_approval_hook("post_approval_response", **hook_kwargs, choice=choice)
     if choice == "timeout":
         return deny(spec.cli_timeout, "timeout")
@@ -1426,6 +1442,24 @@ def request_tool_approval(tool_name: str, reason: str, *, rule_key: str = "", ap
         fail_closed_when_no_human=True,
         no_human_block_message=(f"BLOCKED: {subject} but no interactive user or gateway is present "
                                 "to approve it. A plugin flagged this action for human confirmation."),
+    )
+
+
+def request_exact_tool_approval(display_target: str, description: str, identity: str) -> dict:
+    """Ask the live session for once/deny consent on an exact tool invocation."""
+    approval_callback, is_cli, is_gateway, is_ask = _presence()
+    session_key = get_current_session_key()
+    if (is_gateway or is_ask) and _gateway_notify_cb(session_key) is None:
+        is_gateway = is_ask = False
+    key = f"tool_intent:{identity}"
+    if not (is_cli or is_gateway or is_ask):
+        return _blocked("This tool call requires a live user review.", pattern_key=key, description=description)
+    if is_gateway or is_ask:
+        display_target += f"\nFor a typed approval, add this review reference to the approve command: {identity}"
+    return _human_decision(
+        _ACTION_GATE, command=display_target, description=description, pattern_key=key,
+        pattern_keys=[key], session_key=session_key, approval_callback=approval_callback,
+        is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask, exact=True,
     )
 
 

@@ -14,6 +14,7 @@ from contextvars import ContextVar
 from dataclasses import asdict
 from typing import Any, Optional
 
+from approval.tool_intent import ToolApprovalSlot, capture_tool_approval
 from tools import context as tool_context, schemas
 from tools.arg_coercion import coerce_tool_args
 from tools.context import CallIds
@@ -236,7 +237,8 @@ def _approval_observability(ids: CallIds):
 
 
 def _execute_tool(function_name: str, function_args: dict[str, Any], original_args: dict[str, Any], ids: CallIds,
-                  *, user_task: Optional[str], enabled_tools: Optional[list[str]], skip_tool_execution_middleware: bool) -> Any:
+                  *, user_task: Optional[str], enabled_tools: Optional[list[str]], skip_tool_execution_middleware: bool,
+                  approval: ToolApprovalSlot) -> Any:
     """Run the registry handler (through tool-execution middleware unless skipped)
     with the approval observability context bound for the duration."""
     dispatch_kwargs: dict[str, Any] = {
@@ -254,11 +256,14 @@ def _execute_tool(function_name: str, function_args: dict[str, Any], original_ar
         # refuse calls the live agent makes; live-turn handlers see no new kwarg.
         dispatch_kwargs["turn_origin"] = turn_origin
 
-    def _dispatch(next_args: dict[str, Any]) -> Any:
+    def _invoke(next_args: dict[str, Any]) -> Any:
         from tools.connectors import dispatch_connector_call, is_connector_name
         if is_connector_name(function_name):
             return dispatch_connector_call(function_name, next_args, ids.tool_call_id, ids.turn_id, ids.task_id)
         return registry.dispatch(function_name, next_args, **dispatch_kwargs)
+
+    def _dispatch(next_args: dict[str, Any]) -> Any:
+        return approval.dispatch(function_name, next_args, _invoke)
 
     with _approval_observability(ids):
         if skip_tool_execution_middleware:
@@ -369,7 +374,9 @@ def handle_function_call(
         if function_name in _AGENT_LOOP_TOOLS:
             return tool_error(f"{function_name} must be handled by the agent loop")
 
-        function_args, blocked = _pre_dispatch_guards(function_name, function_args, skip_pre_tool_call_hook, ids, trace)
+        approval = ToolApprovalSlot()
+        with capture_tool_approval(approval):
+            function_args, blocked = _pre_dispatch_guards(function_name, function_args, skip_pre_tool_call_hook, ids, trace)
         if blocked is not None:
             result, error_type, error_message = blocked
             return _emit(result, status="blocked", error_type=error_type, error_message=error_message)
@@ -387,7 +394,8 @@ def handle_function_call(
         if function_name == "execute_code" and enabled_tools is not None:
             enabled_tools = _execute_code_tool_names(enabled_tools, enabled_toolsets, disabled_toolsets)
         result = _execute_tool(function_name, function_args, original_args, ids, user_task=user_task,
-                               enabled_tools=enabled_tools, skip_tool_execution_middleware=skip_tool_execution_middleware)
+                               enabled_tools=enabled_tools, skip_tool_execution_middleware=skip_tool_execution_middleware,
+                               approval=approval)
         duration_ms = _elapsed_ms(start)
         _emit(result, duration_ms=duration_ms)
         return _apply_transform_tool_result_hook(function_name, function_args, result, duration_ms, ids)

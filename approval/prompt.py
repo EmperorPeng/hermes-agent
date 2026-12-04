@@ -20,7 +20,7 @@ logger = logging.getLogger("approval.gate")
 def prompt_dangerous_approval(command: str, description: str, timeout_seconds: int | None = None,
                               allow_permanent: bool = True, approval_callback=None,
                               *, allow_session: bool = True, smart_denied: bool = False,
-                              title: str | None = None) -> str:
+                              title: str | None = None, show_full_review: bool = False) -> str:
     """Prompt the user to approve a dangerous command (CLI only).
 
     allow_permanent=False hides [a]lways. allow_session=False hides
@@ -50,7 +50,8 @@ def prompt_dangerous_approval(command: str, description: str, timeout_seconds: i
     # See #79719.
     with human_input_request("approval", prompt=command) as human, human_wait_window():
         human.outcome = choice = _ask_human(command, description, timeout_seconds, allow_permanent,
-                                            approval_callback, allow_session, smart_denied, title=title)
+                                            approval_callback, allow_session, smart_denied, title=title,
+                                            show_full_review=show_full_review)
         return choice
 
 
@@ -108,7 +109,8 @@ def callback_accepts(callback, keyword: str) -> bool:
 
 
 def _ask_human(command: str, description: str, timeout_seconds: int, allow_permanent: bool,
-               approval_callback, allow_session: bool, smart_denied: bool, title: str | None = None) -> str:
+               approval_callback, allow_session: bool, smart_denied: bool, title: str | None = None,
+               show_full_review: bool = False) -> str:
     # Redact before any user-visible rendering; the original `command` still executes after approval. Same redactor as
     # memory/log sanitization so tokens mask consistently across surfaces.
     from agent.redact import redact_approval_display
@@ -119,10 +121,13 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
 
     if approval_callback is not None:
         try:
+            if show_full_review and not callback_accepts(approval_callback, "show_full_review"):
+                return Unanswered("this approval client cannot show the complete tool call")
             # Non-default scopes only: legacy callbacks lack the newer keywords.
             callback_kwargs = {"allow_permanent": allow_permanent,
                                **({"allow_session": False} if not allow_session else {}),
                                **({"smart_denied": True} if smart_denied else {}),
+                               **({"show_full_review": True} if show_full_review else {}),
                                **({"title": title} if title and callback_accepts(approval_callback, "title") else {})}
             return approval_callback(display_command, display_description, **callback_kwargs)
         except Exception as e:

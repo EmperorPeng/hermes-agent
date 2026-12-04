@@ -1131,17 +1131,20 @@ class GatewayAgent:
         (self._print_fn or print)(text)
 
     def _on_approval(self, payload, stream_callback, starts):
+        from approval.prompt import callback_accepts
         from tools.terminal_tool import _get_approval_callback
         callback = _get_approval_callback()
         choices = list(payload.get("choices") or [])
         choice = "deny"
-        if callback is not None:
+        full_review = payload.get("show_full_review") is True
+        if callback is not None and (not full_review or callback_accepts(callback, "show_full_review")):
             try:
                 choice = callback(payload.get("command") or "", payload.get("description") or "",
                                   allow_permanent="always" in choices, allow_session="session" in choices,
-                                  smart_denied=False)
+                                  smart_denied=False, **({"show_full_review": True} if full_review else {}))
             except TypeError:
-                choice = callback(payload.get("command") or "", payload.get("description") or "")
+                if not full_review:
+                    choice = callback(payload.get("command") or "", payload.get("description") or "")
         if choice not in choices:
             choice = "deny"
         self.connection.call("approval.respond", session_id=self.session_id,

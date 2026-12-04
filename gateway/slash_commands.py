@@ -1283,21 +1283,29 @@ class GatewaySlashCommandsMixin(
         return "\n".join(lines + ["", t("gateway.bundles.invoke_hint")])
 
     def _blocking_approval_or_stale(self, event: MessageEvent, stale_key: str, none_key: str,
-                                    resolve_all: bool = False, choice: str = "once"):
+                                    resolve_all: bool = False, choice: str = "once",
+                                    review_reference: str | None = None):
         """``(session_key, None, request_ids)`` when an agent thread is blocked on approval and the
         sender may answer the approvals this command selects (*choice* names its ``/approve`` or
         ``/deny`` for the chat's slash policy: the bare-word "always" lands here without dispatch's
         gate), else ``(session_key, reply, [])``.
         A pending-approvals entry with no blocked thread is a stale prompt: drop it and say so."""
-        from approval.gate import has_blocking_approval
+        from approval.gate import has_blocking_approval, list_gateway_approvals
         session_key = self._session_key_for_source(event.source)
         if has_blocking_approval(session_key):
             from gateway.relay.admitted_authors import answer_admitted
             from gateway.approval_actor import answerable_request_ids, refusal_text
             from gateway.slash_access import policy_for_runner_source
+            selected_id = None
+            if review_reference is not None:
+                selected_id = next((item["request_id"] for item in list_gateway_approvals(session_key)
+                                    if item.get("tool_review_reference") == review_reference), None)
+                if selected_id is None:
+                    return session_key, t(none_key), []
             ids, requester = answerable_request_ids(
                 session_key, event.sender_id(), resolve_all=resolve_all, choice=choice,
-                admin_ids=policy_for_runner_source(self, event.source), admitted=answer_admitted(event))
+                request_id=selected_id, admin_ids=policy_for_runner_source(self, event.source),
+                admitted=answer_admitted(event))
             return (session_key, refusal_text(requester), []) if requester else (session_key, None, ids)
         _approval_state = self._peek_session_state(session_key)
         if _approval_state is not None and _approval_state.persistent.approvals is not None:
@@ -1308,17 +1316,20 @@ class GatewaySlashCommandsMixin(
     async def _handle_approve_command(self, event: MessageEvent) -> Optional[str]:
         """Handle /approve — unblock waiting agent thread(s). They block inside approval/gate.py;
         signalling the event resumes them so the command executes inline (same flow as the CLI)."""
-        from approval.gate import resolve_gateway_approval
+        from approval.gate import resolve_gateway_typed_approval
         # Args: "all", "all session", "all always", "session", "always" ("always" beats "session").
         args = event.get_command_args().strip().lower().split()
+        reference = args[0] if len(args) == 1 and re.fullmatch(r"[0-9a-f]{32}", args[0]) else None
         session_key, stale, request_ids = self._blocking_approval_or_stale(
-            event, "gateway.approval_expired", "gateway.approve.no_pending", resolve_all="all" in args)
+            event, "gateway.approval_expired", "gateway.approve.no_pending",
+            resolve_all="all" in args, review_reference=reference)
         if stale:
             return stale
         choices = {_APPROVE_CHOICE_BY_ARG[a] for a in args if a in _APPROVE_CHOICE_BY_ARG}
         choice = "always" if "always" in choices else "session" if "session" in choices else "once"
         # Exactly the approvals the sender was checked against, never "the oldest" again.
-        count = sum(resolve_gateway_approval(session_key, choice, request_id=rid) for rid in request_ids)
+        count = sum(resolve_gateway_typed_approval(session_key, choice, rid, review_reference=reference)
+                    for rid in request_ids)
         if not count:
             return t("gateway.approve.no_pending")
         confirmation_text = t(f"gateway.approve.{choice}_{'plural' if count > 1 else 'singular'}", count=count)

@@ -1284,7 +1284,7 @@ def _get_pre_tool_call_directive_details(
 ) -> _PreToolCallDirective:
     """Check ``pre_tool_call`` hooks for ``{"action": "block", "message"}`` (veto; message becomes
     the tool result) or ``{"action": "approve", "message", "rule_key"?}`` (escalate ANY tool to the
-    human-approval gate; ``rule_key`` picks the ``[a]lways`` allowlist grain). Precedence is
+    human-approval gate; ``rule_key`` identifies the policy requesting it). Precedence is
     ``block`` > ``approve`` > none, not registration order: any plugin's valid veto wins over an
     earlier plugin's request for human confirmation (#87420); among approves the first valid one
     wins. Irrelevant returns are ignored."""
@@ -1359,7 +1359,7 @@ def resolve_pre_tool_block(
 
 def _resolve_block_from_details(
     details: _PreToolCallDirective, tool_name: str, *, turn_id: str = "", tool_call_id: str = "",
-    session_id: str = "",
+    session_id: str = "", task_id: str = "", args: Optional[dict[str, Any]] = None,
 ) -> Optional[str]:
     """The ONE place for the fail-closed approval logic: ``block`` blocks with its message; an
     ``approve`` whose gate errors, denies, or times out is blocked; anything else proceeds."""
@@ -1370,11 +1370,23 @@ def _resolve_block_from_details(
     try:
         from approval.gate import request_tool_approval
         from approval.context import reset_current_observability_context, set_current_observability_context
+        from approval.tool_intent import ToolIntentError, current_tool_approval
         approval_tokens = None
         with suppress(Exception):
             approval_tokens = set_current_observability_context(
                 turn_id=turn_id, tool_call_id=tool_call_id, session_id=session_id)
         try:
+            slot = current_tool_approval()
+            if slot is not None:
+                try:
+                    return slot.review(
+                        tool_name, args if args is not None else {},
+                        details.message or f"Plugin requires approval for {tool_name}",
+                        details.rule_key or tool_name, turn_id=turn_id, tool_call_id=tool_call_id,
+                        session_id=session_id, task_id=task_id,
+                    )
+                except ToolIntentError as exc:
+                    return str(exc)
             result = request_tool_approval(tool_name, details.message or "", rule_key=details.rule_key or tool_name)
         finally:
             if approval_tokens is not None:
@@ -1396,7 +1408,8 @@ def _dispatch_pre_tool_call_hooks(
     block/approve message (``None`` to proceed) and merged ``modify`` args (``None`` if none)."""
     details = _get_pre_tool_call_directive_details(tool_name, args, **hook_kwargs)
     block_msg = _resolve_block_from_details(
-        details, tool_name, **{k: hook_kwargs.get(k, "") for k in ("turn_id", "tool_call_id", "session_id")})
+        details, tool_name, args=details.modified_args if details.modified_args is not None else args,
+        **{k: hook_kwargs.get(k, "") or "" for k in ("turn_id", "tool_call_id", "session_id", "task_id")})
     return (block_msg, details.modified_args)
 
 
