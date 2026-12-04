@@ -214,7 +214,7 @@ def bind_worker_context(frame):
             from hermes_cli.kanban_db_dispatch import UNVERIFIED_WORKER_FINGERPRINT, _process_fingerprint
             fingerprint = _process_fingerprint(os.getpid()) or UNVERIFIED_WORKER_FINGERPRINT
             kb._append_event(conn, task.id, 'worker_bound', {'pid': os.getpid(), 'claim_lock': context['claim_lock'],
-                             'started_at': fingerprint}, run_id=context['run_id'])
+                             'started_at': fingerprint, 'cooperative_cancel': True}, run_id=context['run_id'])
             claimed = conn.execute("SELECT payload, created_at FROM task_events WHERE task_id=? AND run_id=? AND kind='claimed' ORDER BY id DESC LIMIT 1",
                                    (task.id, context['run_id'])).fetchone()
     # Heartbeats extend the claim by the TTL the dispatcher claimed it with (a spawned worker
@@ -300,21 +300,29 @@ def _run_worker_turns(agent, frame, history):
                                           **({'task_id': task_id} if task_id else {}),
                                           **({'turn_author': author} if author is not None else {}))
     from hermes_cli.turn_exit import credential_failure_flags, turn_exit_code
+    from hermes_cli.kanban_run_cancel import TurnCancellation, WorkerTurnCancelled
     code, last_output = 1, ''
+    cancel = TurnCancellation(agent, context)
     try:
-        result = _run_task_turns(agent, frame, history, context)
+        with cancel:
+            result = _run_task_turns(agent, frame, history, context, cancel=cancel)
+            cancel.checkpoint()
         code = turn_exit_code(result, kanban_worker=True)
         if isinstance(result, dict):
             # Redact before the tail cut: a cut through a PEM header or a token prefix
             # leaves a body the redactor no longer recognises.
             from hermes_cli import kanban_db as kb
             last_output = kb.redact_review_value(str(result.get('final_response') or ''))[-500:]
-        return result
+    except WorkerTurnCancelled:
+        result = None
     except Exception as exc:
         code = turn_exit_code(None, kanban_worker=True, **credential_failure_flags(exc))
         raise
     finally:
-        _record_worker_result(context, code, last_output)
+        acknowledged = _record_worker_result(context, code, last_output, cancel=cancel)
+    if acknowledged or cancel.decision is not None:
+        return {'failed': True, 'interrupted': True, 'failure_reason': 'operator_cancelled', 'final_response': ''}
+    return result
 
 
 def record_start_failure(frame, exc):
@@ -327,18 +335,27 @@ def record_start_failure(frame, exc):
     _record_worker_result(context, turn_exit_code(None, kanban_worker=True, **credential_failure_flags(exc)), '')
 
 
-def _record_worker_result(context, code, last_output):
+def _record_worker_result(context, code, last_output, *, cancel=None):
     _TURNS_DONE.set()
+    acknowledged = False
     import os
     from hermes_cli.kanban_db_connect import connect_closing
     from hermes_cli import kanban_db as kb
     with connect_closing(Path(context['db'])) as conn, kb.write_txn(conn):
         if _bound_worker_matches(conn, context):
+            if cancel is not None:
+                from hermes_cli.kanban_run_cancel import acknowledge_return
+                # A request can win admission just after the last checkpoint. Its
+                # target has now returned too. Serialize that edge with admission.
+                acknowledged = acknowledge_return(conn, context, cancel.decision)
+                if acknowledged:
+                    code, last_output = 1, ''
             # Closing a run clears its claim/PID and replaces metadata; keep the
             # result in the immutable attempt event stream instead.
             kb._append_event(conn, context['task_id'], 'worker_result',
                 {'pid': os.getpid(), 'claim_lock': context['claim_lock'], 'exit_code': code,
                  'last_output': last_output}, run_id=context['run_id'])
+    return acknowledged
 
 
 def record_worker_loss(policy, reason, *, pid=None, bound=False):
@@ -420,13 +437,18 @@ def _stored_conversation(agent):
     return [message.as_openai_message() for message in store.messages.read_conversation(agent.session_id)]
 
 
-def _run_task_turns(agent, frame, history, context):
+def _run_task_turns(agent, frame, history, context, *, cancel=None):
     from agent.estop import require_fleet_execution_version
     from agent.skill_commands import build_preloaded_skills_prompt
 
     def run_turn(text, conversation):
+        if cancel is not None:
+            cancel.checkpoint()
         require_fleet_execution_version(context.get('fleet_execution_version'))
-        return agent.run_conversation(text, conversation_history=conversation, turn_author=KANBAN_TURN_AUTHOR)
+        result = agent.run_conversation(text, conversation_history=conversation, turn_author=KANBAN_TURN_AUTHOR)
+        if cancel is not None:
+            cancel.checkpoint()
+        return result
 
     skills, loaded, missing = build_preloaded_skills_prompt(context['skills'], task_id=agent.session_id)
     if missing and not loaded:
