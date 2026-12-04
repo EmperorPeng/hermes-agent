@@ -2,7 +2,6 @@ import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import path from 'node:path'
-import { promisify } from 'node:util'
 
 type Remaining = 'work_remaining' | 'no_work_observed' | 'not_applicable' | 'unconfirmed'
 
@@ -19,7 +18,7 @@ export type AdeleStopReceipt =
       'stop_not_observed' | 'stop_receipt_mismatch' | 'review_key_unavailable' }
   | { state: 'available'; fleet: string; stopRequestId: string; generation: number; recordedAt: number }
 
-interface Target {
+export interface Target {
   fleet_id: string
   distro: string
   user: string
@@ -68,7 +67,7 @@ type RunProgress = { state: 'unsupported' | 'unconfirmed' } |
   { state: 'available'; count: number; run: null | { id: number; current: boolean; workState: AttemptState;
     startedAt: number; endedAt: number | null; lastHeartbeatAt: number | null } }
 
-function instant(value: unknown): value is number {
+export function instant(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000
 }
 
@@ -92,8 +91,7 @@ export type AdeleTaskStatus =
   | ({ state: 'available'; status: string; workState: CardState; operatorReview: boolean; progress: RunProgress; dependencies: Dependencies;
        approval: 'recorded' | 'not_recorded' | 'unsupported'; approvalEvent?: number; matchedDecision?: true } & TaskIdentity)
 
-const run = promisify(execFile)
-function targetName(value: unknown): value is string {
+export function targetName(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 256 &&
     !/[\u0000-\u001f\u007f]/.test(value)
 }
@@ -133,7 +131,7 @@ async function readLocalJsonText(file: string, limit: number): Promise<string> {
   }
 }
 
-async function selectedTarget(userData: string): Promise<Target | Extract<AdeleFleetStatus, { state: 'unconfigured' | 'unconfirmed' }>> {
+export async function selectedTarget(userData: string): Promise<Target | Extract<AdeleFleetStatus, { state: 'unconfigured' | 'unconfirmed' }>> {
   const file = path.join(userData, 'adele-fleet.json')
   try {
     return targetFrom(JSON.parse(await readLocalJsonText(file, 8192)))
@@ -143,34 +141,42 @@ async function selectedTarget(userData: string): Promise<Target | Extract<AdeleF
   }
 }
 
-async function readControl(target: Target, action: 'status' | 'stop-receipt' | 'task-status', args: string[]) {
-  const requestId = randomUUID()
+type ControlAction = 'status' | 'stop-receipt' | 'task-status' | 'task-cancel-prepare' | 'task-stop-prepare' |
+  'task-cancel' | 'task-stop-check'
+
+export async function invokeAdeleControl(target: Target, action: ControlAction, args: string[], requestId: string, signed?: string) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'WSLENV'))
   const wsl = path.join(process.env.SystemRoot || 'C:\\Windows', process.arch === 'ia32' ? 'Sysnative' : 'System32', 'wsl.exe')
   const argv = ['--distribution', target.distro, '--user', target.user, '--cd', '/', '--exec',
     target.python, '-I', '-m', 'hermes_cli.adele_control', action, `--fleet-id=${target.fleet_id}`,
-    `--gateway-home=${target.gateway_home}`, `--request-id=${requestId}`, ...args]
-  let output: string
-  let expectedOutcome = 'available'
-  try {
-    output = (await run(wsl, argv, { encoding: 'utf8', timeout: 20_000, maxBuffer: 528384, windowsHide: true, env })).stdout
-  } catch (error) {
-    const failure = error as { code?: unknown; stdout?: unknown }
-    if (failure.code !== 1 || typeof failure.stdout !== 'string') { throw new Error('Gateway unavailable') }
-    expectedOutcome = 'unconfirmed'
-    output = failure.stdout
-  }
+    `--gateway-home=${target.gateway_home}`, ...(signed === undefined ? [`--request-id=${requestId}`] : []), ...args]
+  const { code, output } = await new Promise<{ code: number; output: string }>((resolve, reject) => {
+    const child = execFile(wsl, argv, { encoding: 'utf8', timeout: 20_000, maxBuffer: 528384, windowsHide: true, env },
+      (error, stdout) => {
+        if (error && (error.killed || error.code !== 1)) { reject(new Error('Gateway unavailable')); return }
+        resolve({ code: error ? 1 : 0, output: stdout })
+      })
+    child.stdin?.on('error', () => reject(new Error('Gateway input unavailable')))
+    child.stdin?.end(signed)
+  })
   const envelope = JSON.parse(output)
-  if (envelope?.protocol !== 'adele-control-v1' || envelope.action !== action || envelope.outcome !== expectedOutcome ||
+  if (envelope?.protocol !== 'adele-control-v1' || envelope.action !== action ||
       envelope.fleet_id !== target.fleet_id || envelope.request_id !== requestId) { throw new Error('Unconfirmed response') }
-  if (expectedOutcome === 'available' && (envelope.result?.state !== 'available' ||
+  return { code, envelope }
+}
+
+async function readControl(target: Target, action: 'status' | 'stop-receipt' | 'task-status', args: string[]) {
+  const requestId = randomUUID()
+  const { code, envelope } = await invokeAdeleControl(target, action, args, requestId)
+  if (envelope.outcome !== (code === 0 ? 'available' : 'unconfirmed')) { throw new Error('Unconfirmed response') }
+  if (code === 0 && (envelope.result?.state !== 'available' ||
       envelope.result.fleet_id !== target.fleet_id || envelope.result.request_id !== requestId)) {
     throw new Error('Unconfirmed result')
   }
   return envelope
 }
 
-async function readSignedFields(file: string, fields: readonly string[]): Promise<Record<string, string>> {
+export async function readSignedFields(file: string, fields: readonly string[]): Promise<Record<string, string>> {
   const raw = await readLocalJsonText(file, 16 * 1024)
   const value = JSON.parse(raw)
   // Both decisions are flat objects of strings. Counting tokens also catches a
@@ -191,10 +197,14 @@ async function completionDecision(file: string, fleet: string, board: string, ta
     throw new Error('Invalid signed approval')
   }
   // Match kanban_operator_review.review_digest: sorted keys, compact ASCII JSON.
-  const ascii = JSON.stringify(decision, fields).replace(/[\u007f-\uffff]/g,
-    unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'))
   return { requestId: decision.request_id, reviewDigest: decision.review_digest,
-    digest: createHash('sha256').update(ascii, 'ascii').digest('hex') }
+    digest: signedDigest(decision) }
+}
+
+export function signedDigest(decision: Record<string, string>): string {
+  const ascii = JSON.stringify(decision, Object.keys(decision).sort()).replace(/[\u007f-\uffff]/g,
+    unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'))
+  return createHash('sha256').update(ascii, 'ascii').digest('hex')
 }
 
 export async function readAdeleTaskStatus(userData: string, board: unknown, taskId: unknown, decisionFile?: string): Promise<AdeleTaskStatus> {
