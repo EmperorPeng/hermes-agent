@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { DesktopProfileRoute } from './desktop-profile'
 import type { RunAction, RunSelection } from './adele-run-cancel'
 import type { ProjectCardScope, RecordMode } from './adele-card-project-records'
+import type { MeetingCard } from './adele-card-meeting-times'
 import type { BriefInput } from './adele-work-documents'
 import type { MeasurementDays } from './adele-work-measurements'
 import type { PassageSearch } from './adele-document-passages'
@@ -517,6 +518,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     currentAdeleTaskScope: () => ipcRenderer.invoke('hermes:adele:task-scope'),
     cardProjectRecords: (selection: ProjectCardScope, mode: RecordMode, after: string) =>
       ipcRenderer.invoke('hermes:adele:card-project-records', selection, mode, after),
+    cardMeetingCandidates: (selection: MeetingCard) => ipcRenderer.invoke('hermes:adele:card-meeting-candidates', selection),
     personalWorkDocuments: (input: BriefInput) => ipcRenderer.invoke('hermes:adele:work-document-brief', input),
     workMeasurements: (profile: string, days: MeasurementDays) => ipcRenderer.invoke('hermes:adele:work-measurements', profile, days),
     searchDocumentPassages: (input: PassageSearch) => ipcRenderer.invoke('hermes:adele:document-passages', input),

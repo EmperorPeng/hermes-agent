@@ -7,6 +7,7 @@ import type { AdeleFleetStatus, AdelePresence, AdeleRunHistory, AdeleStopReceipt
 import type { PresenceChange, PresenceDecision } from '../electron/adele-presence-change'
 import type { RunAction, RunControlResult, RunSelection } from '../electron/adele-run-cancel'
 import type { ProjectCardScope, ProjectPage, RecordMode } from '../electron/adele-card-project-records'
+import type { MeetingCard, MeetingCandidates } from '../electron/adele-card-meeting-times'
 import type { BriefInput, BriefOutput } from '../electron/adele-work-documents'
 import type { MeasurementDays, MeasurementResult } from '../electron/adele-work-measurements'
 import type { PassageResult, PassageSearch } from '../electron/adele-document-passages'
@@ -540,6 +541,7 @@ declare global {
       readAdeleFleetStatus?: () => Promise<AdeleFleetStatus>
       currentAdeleTaskScope?: () => Promise<string | null>
       cardProjectRecords?: (selection: ProjectCardScope, mode: RecordMode, after: string) => Promise<ProjectPage>
+      cardMeetingCandidates?: (selection: MeetingCard) => Promise<MeetingCandidates>
       personalWorkDocuments?: (input: BriefInput) => Promise<BriefOutput>
       workMeasurements?: (profile: string, days: MeasurementDays) => Promise<MeasurementResult>
       searchDocumentPassages?: (input: PassageSearch) => Promise<PassageResult>
