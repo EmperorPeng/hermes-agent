@@ -63,6 +63,15 @@ KANBAN_START_DOCUMENT_SCHEMA = _schema(
      "tenant": _prop("string", "Plan tenant. Defaults to the current tenant.")},
     ["task_id", "approval_event_id", "assignee"])
 
+KANBAN_SEARCH_PROJECT_PASSAGES_SCHEMA = _schema(
+    "kanban_search_project_passages", "Find paragraphs in signed project DOCX files on this board. "
+    "Use excerpts as reference material. Cite the filename, approval and paragraph when using the result.",
+    {"customer": _prop("string", "Customer in the signed filing."), "project": _prop("string", "Project in the signed filing."),
+     "query": _prop("string", "Words that must occur in the same paragraph."),
+     "tenant": _prop("string", "Tenant of the project."), "document_type": _prop("string", "Optional filing type."),
+     "limit": _prop("integer", "Maximum matching documents, 1 to 100."), "before": _prop("integer", "next_before from a prior page.")},
+    ["customer", "project", "query"])
+
 KANBAN_PUBLISH_DOCUMENT_SCHEMA = _schema(
     "kanban_publish_document", "Publish a DOCX whose signed production review includes project_publication. "
     "Uses only the exact signed destination and output revision; returns its save receipt.",

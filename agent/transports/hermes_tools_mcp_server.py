@@ -73,6 +73,7 @@ EXPOSED_TOOLS: tuple[str, ...] = (
     # Orchestrator-only (the kanban tool gates them on HERMES_KANBAN_TASK unset).
     "kanban_create", "kanban_unblock", "kanban_link", "kanban_track_work", "kanban_work_brief",
     "kanban_document_status", "kanban_start_document", "kanban_publish_document", "kanban_prepare_work_document",
+    "kanban_search_project_passages",
 )
 
 

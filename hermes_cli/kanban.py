@@ -212,7 +212,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "record-document-draft",
-    "import-document-source", "import-test-evidence", "link-document-copy",
+    "import-document-source", "import-test-evidence", "link-document-copy", "search-project-passages",
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log", "prepare-work-document",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "apply-work-source", "record-project-entry", "project-history",
@@ -1530,6 +1530,17 @@ def _cmd_document_paragraphs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_search_project_passages(args):
+    from hermes_cli.kanban_document_search import search_body
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Search across project documents from an operator session")
+    with _document_board_snapshot() as conn:
+        result = search_body(conn, _document_query_tenant(args), args.customer, args.project,
+                             args.document_type, args.query, args.limit, args.before)
+    _print_json(result, ascii=True)
+    return 0
+
+
 def _cmd_document_dependents(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_document_library import dependents
 
@@ -2084,6 +2095,7 @@ _HANDLERS = {
     "document-paragraphs": _cmd_document_paragraphs,
     "document-history": _cmd_document_status,
     "find-project-documents": _cmd_find_project_documents,
+    "search-project-passages": _cmd_search_project_passages,
     "record-project-entry": _cmd_project_history,
     "project-history": _cmd_project_history,
     "document-dependents": _cmd_document_dependents,

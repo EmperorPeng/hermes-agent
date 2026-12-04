@@ -374,6 +374,16 @@ attachment versions and the recorded source locations and revision metadata. Use
 `--document-type` to narrow the result. A live source freshness check can be requested on
 the selected card with `document-status`. The search reads the selected board directly.
 
+To search the text of signed Word documents, run
+`hermes kanban search-project-passages Contoso Renewal "payment terms" --tenant sales`.
+In chat, ask Adele to find a passage in a named customer project. The search checks each
+retained attachment against its signed revision before reading its paragraphs. Results
+identify the approval, attachment, filename, SHA-256 and one-based paragraph number.
+All words must appear in the same paragraph. Each matching card returns up to five excerpts.
+Use `--before` with the returned `next_before` value for the next page. The search covers
+completed cards and their approved source plans and reports unavailable or changed inputs.
+It reads local board copies on demand and creates no separate text index.
+
 To find other signed handoffs that may need updating, run
 `hermes kanban document-dependents PRODUCTION_ID --tenant sales`. It matches cited source
 locations to recorded project saves, including earlier final copies. Use
