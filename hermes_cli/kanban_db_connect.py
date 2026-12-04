@@ -798,6 +798,7 @@ def connect(db_path: Optional[Path] = None, *, board: Optional[str] = None) -> s
             if resolved not in _INITIALIZED_PATHS:
                 conn.executescript(_kb.SCHEMA_SQL)
                 _migrate_add_optional_columns(conn)
+                _install_document_search_triggers(conn)
                 _install_event_triggers(conn)
                 _install_attention_rollup(conn)
                 identity = _file_identity(path, conn)
@@ -1204,6 +1205,31 @@ def _install_event_triggers(conn: sqlite3.Connection) -> None:
         BEGIN SELECT RAISE(ABORT, 'signed operator completion required'); END""")
 
 
+def _install_document_search_triggers(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+CREATE TRIGGER IF NOT EXISTS forget_search_scope AFTER DELETE ON document_search_scopes BEGIN
+    DELETE FROM document_search_filters WHERE scope_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS forget_search_attachment AFTER DELETE ON task_attachments BEGIN
+    DELETE FROM document_search_filters WHERE attachment_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS forget_changed_search_attachment AFTER UPDATE ON task_attachments BEGIN
+    DELETE FROM document_search_filters WHERE attachment_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS forget_removed_search_card AFTER DELETE ON tasks BEGIN
+    DELETE FROM document_search_filters WHERE task_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS forget_changed_search_card AFTER UPDATE OF status,tenant,title ON tasks
+WHEN OLD.status IS NOT NEW.status OR OLD.tenant IS NOT NEW.tenant OR OLD.title IS NOT NEW.title BEGIN
+    DELETE FROM document_search_filters WHERE task_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS forget_removed_search_approval AFTER DELETE ON task_events
+WHEN OLD.kind='operator_completion_approved' BEGIN
+    DELETE FROM document_search_filters WHERE task_id=OLD.task_id AND approval_id=OLD.id;
+END;
+""")
+
+
 def _rebuild_drifted_tables(conn: sqlite3.Connection) -> None:
     """Rebuild any kanban table whose column types drifted from SCHEMA_SQL.
 
@@ -1249,6 +1275,7 @@ def _rebuild_drifted_tables(conn: sqlite3.Connection) -> None:
             for index_sql in index_sqls:
                 conn.execute(index_sql)
             if table == "task_events":
+                _install_document_search_triggers(conn)
                 _install_event_triggers(conn)
         conn.execute("COMMIT")
     except Exception:

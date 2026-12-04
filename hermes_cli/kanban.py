@@ -212,7 +212,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "record-document-draft",
-    "import-document-source", "import-test-evidence", "link-document-copy", "search-project-passages",
+    "import-document-source", "import-test-evidence", "link-document-copy", "search-project-passages", "prepare-project-search",
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log", "prepare-work-document",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "apply-work-source", "record-project-entry", "project-history", "link-work-project-entry",
@@ -1548,6 +1548,17 @@ def _cmd_search_project_passages(args):
     return 0
 
 
+def _cmd_prepare_project_search(args):
+    from hermes_cli.kanban_document_search_index import configure
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Manage project search preparation from an operator session")
+    with kbc.connect_closing() as conn:
+        result = configure(conn, _document_query_tenant(args), args.customer, args.project,
+                           forget=args.forget, limit=args.limit, before=args.before)
+    _print_json(result, ascii=True)
+    return 0
+
+
 def _cmd_document_dependents(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_document_library import dependents
 
@@ -2103,6 +2114,7 @@ _HANDLERS = {
     "document-history": _cmd_document_status,
     "find-project-documents": _cmd_find_project_documents,
     "search-project-passages": _cmd_search_project_passages,
+    "prepare-project-search": _cmd_prepare_project_search,
     "record-project-entry": _cmd_project_history,
     "link-work-project-entry": _cmd_project_history,
     "project-history": _cmd_project_history,
