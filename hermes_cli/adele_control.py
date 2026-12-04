@@ -16,6 +16,7 @@ from uuid import uuid4
 
 _PROTOCOL = "adele-control-v1"
 _VERBS = {
+    "card-meeting-candidates": "adele-card-meeting-candidates",
     "card-project-records": "adele-card-project-records",
     "work-measurements": "adele-work-measurements",
     "document-passages": "adele-document-passages",
@@ -41,7 +42,7 @@ _VERBS = {
     "observe-tool-exit": "adele-tool-exit-observe",
 }
 _READ_ACTIONS = {"status", "task-status", "task-runs", "task-review", "stop-receipt", "presence-status", "work-document-brief", "work-measurements",
-                 "card-project-records"}
+                 "card-project-records", "card-meeting-candidates"}
 _RUN_PROPOSALS = {"task-stop-prepare": "task-stop-check", "task-cancel-prepare": "task-cancel"}
 _MAX_REQUEST = 16 * 1024
 _MAX_REPLY = 512 * 1024
@@ -267,7 +268,8 @@ def _local_request(args, params) -> dict:
             return _response(args, params, "unconfirmed", code=code if code in known else "stop_receipt_unavailable")
         code = {"task-status": "task_status_unavailable", "task-runs": "task_status_unavailable", "task-review": "task_review_unavailable",
                 "presence-status": "presence_unavailable", "work-document-brief": "work_brief_unavailable",
-                "work-measurements": "work_brief_unavailable", "card-project-records": "project_records_unavailable"}.get(
+                "work-measurements": "work_brief_unavailable", "card-project-records": "project_records_unavailable",
+                "card-meeting-candidates": "meeting_candidates_unavailable"}.get(
             args.action, "stop_state_unavailable")
         if args.action == "task-review" and result.get("code") == "review_key_unavailable":
             code = "review_key_unavailable"
@@ -312,6 +314,12 @@ def _valid_stop_state(stop) -> bool:
 def _available_status(action, params, result) -> bool:
     if result.get("state") != "available":
         return False
+    if action == "card-meeting-candidates":
+        if not all(result.get(k) == v for k, v in params.items()) or not _identifier(result.get("tenant")):
+            return False
+        return (result.get("snapshot") == "no_shared_review" or
+                (result.get("snapshot") == "saved_availability_snapshot" and result.get("calendar_creation") == "not_recorded"
+                 and isinstance(result.get("upcoming"), list) and len(result["upcoming"]) <= 10))
     if action == "card-project-records":
         return (all(result.get(k) == v for k, v in params.items()) and isinstance(result.get("entries"), list)
                 and len(result["entries"]) <= 30 and _identifier(result.get("customer")) and _identifier(result.get("project")))
@@ -498,8 +506,10 @@ def _forward_to_wsl(args, params) -> dict:
         ]
         if args.action in _READ_ACTIONS and "request_id" in params:
             command.append(f"--request-id={params['request_id']}")
-        if args.action in ("task-status", "task-review", "task-runs", "card-project-records"):
+        if args.action in ("task-status", "task-review", "task-runs", "card-project-records", "card-meeting-candidates"):
             command.extend([f"--board={params['board']}", f"--task-id={params['task_id']}"])
+        if args.action == "card-meeting-candidates":
+            command.append(f"--work-profile={params['profile']}")
         if args.action in ("task-runs", "card-project-records"):
             command.append(f"--cursor={params['cursor']}")
         if args.action == "card-project-records":
@@ -590,10 +600,12 @@ def _execute(args) -> dict:
         return _response(args, params, "invalid_request", code="invalid_target")
     if args.action != "card-project-records" and getattr(args, "record_mode", None) is not None:
         return _response(args, params, "invalid_request", code="invalid_target")
-    if args.action == "card-project-records":
+    if args.action in ("card-project-records", "card-meeting-candidates"):
         if not _identifier(args.work_profile) or not args.work_profile.isprintable() or args.work_after is not None:
             return _response(args, params, "invalid_request", code="invalid_target")
-        params.update(profile=args.work_profile, mode=args.record_mode or "current")
+        params["profile"] = args.work_profile
+        if args.action == "card-project-records":
+            params["mode"] = args.record_mode or "current"
     elif args.action == "work-measurements":
         if not _identifier(args.work_profile) or not args.work_profile.isprintable() or args.history_days not in (7, 30) or args.work_after is not None:
             return _response(args, params, "invalid_request", code="invalid_target")
@@ -636,7 +648,7 @@ def _execute(args) -> dict:
         params["cursor"] = "start" if cursor is None else cursor
     elif cursor is not None:
         return _response(args, params, "invalid_request", code="invalid_history_cursor")
-    if args.action in ("task-status", "task-review", "task-runs", "card-project-records") or args.action in _RUN_PROPOSALS:
+    if args.action in ("task-status", "task-review", "task-runs", "card-project-records", "card-meeting-candidates") or args.action in _RUN_PROPOSALS:
         if not valid_task_target(args.board, args.task_id):
             return _response(args, params, "invalid_request", code="invalid_task_target")
         params.update(board=args.board, task_id=args.task_id)
@@ -667,7 +679,7 @@ def _execute(args) -> dict:
         return _stop_status(args, params)
     if args.action in _READ_ACTIONS:
         params["fleet_id"] = args.fleet_id
-        if args.action in ("presence-status", "work-document-brief", "work-measurements", "card-project-records") and "request_id" not in params:
+        if args.action in ("presence-status", "work-document-brief", "work-measurements", "card-project-records", "card-meeting-candidates") and "request_id" not in params:
             params["request_id"] = uuid4().hex
     else:
         try:
