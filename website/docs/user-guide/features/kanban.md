@@ -569,6 +569,18 @@ Use the site's CRM bridge to map the case fields to the deployed CRM schema. The
 delivery binds the case to that URL. Run `hermes kanban support-crm-deliver TASK_ID
 [--tenant TENANT]` to flush pending changes or retry after a timeout.
 
+Boards and profiles sharing a Hermes fleet root also share the delivery record for
+each tenant, Outlook mailbox and original inquiry ID. A second card claiming the
+same inquiry stops before contacting the bridge. Continue updates on the original
+card. Retries on that card reuse its operation ID, version, payload digest and bridge
+URL. A locally retained fleet receipt can complete a pending board update after a
+restart without another POST.
+
+On first delivery after upgrading, Hermes checks routed cases on the current board,
+the standard fleet and profile boards, and the configured Kanban home. Earlier
+delivery records on detached or offline custom boards must be reconciled by the
+operator. Separate fleet roots have independent records.
+
 Hermes POSTs `operation_id`, `case_key`, `tenant`, `payload_sha256` and `payload` with
 a bearer credential and an `Idempotency-Key` equal to the operation ID. The payload
 contains the version, the case-level effort and basis, a summary and the sent-message
