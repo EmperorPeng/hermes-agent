@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import threading
+import time
 import uuid
 
 from approval.clarify_batch import settle_batch
@@ -119,12 +120,14 @@ def ask_viewer(events, session_id, method, params, *, cancelled=lambda: False, t
 
 
 def ask_viewer_result(events, session_id, method, params, *, cancelled=lambda: False, timeout=REQUEST_TIMEOUT_S,
-                      qids=None):
+                      qids=None, wait_for_viewer=False):
     """The same round trip for a structured answer (``clarify``: ``ClarifyResult``): the viewer's
     ``result`` dict, or None on interrupt, timeout, an error response or no attached viewer.
     ``qids`` makes it a batch, which always ends with ``{answers: <locked so far>, outcome}`` once
-    asked: ``lock_answer`` (the ``clarify.lock`` verb) answers it per question."""
-    pending = _ask(events, session_id, method, params, cancelled=cancelled, timeout=timeout, qids=qids)
+    asked: ``lock_answer`` (the ``clarify.lock`` verb) answers it per question. A turn whose submitter
+    negotiated batch clarify can wait for that viewer to reattach."""
+    pending = _ask(events, session_id, method, params, cancelled=cancelled, timeout=timeout, qids=qids,
+                   wait_for_viewer=wait_for_viewer)
     return pending.result if pending is not None else None
 
 
@@ -180,9 +183,10 @@ def lock_answer(request_id, question_id, answer, *, session_ok=lambda session_id
     return remaining
 
 
-def _ask(events, session_id, method, params, *, cancelled, timeout, qids=None, replay=True):
-    if not events.fanout.transports():
+def _ask(events, session_id, method, params, *, cancelled, timeout, qids=None, replay=True, wait_for_viewer=False):
+    if not wait_for_viewer and not events.fanout.transports():
         return None
+    deadline = None if timeout is None else time.monotonic() + timeout
     request_id = f"srq-{uuid.uuid4().hex[:12]}"
     pending = _Pending(session_id, qids, events, method, {"session_id": session_id, **params}, replay)
     with _lock:
@@ -190,15 +194,15 @@ def _ask(events, session_id, method, params, *, cancelled, timeout, qids=None, r
     events.fanout.write({"jsonrpc": "2.0", "id": request_id, "method": method, "params": pending.params})
     from gateway import session_prompt_hooks
     hooked = session_prompt_hooks.request_opened(events, session_id, request_id, method, pending.params, replay)
-    waited = 0.0
     reason = "timeout"
-    while not pending.event.wait(_POLL_S):
-        waited += _POLL_S
+    while not pending.event.is_set():
         if cancelled():
             reason = "interrupted"
             break
-        if timeout is not None and waited >= timeout:
+        remaining = _POLL_S if deadline is None else deadline - time.monotonic()
+        if remaining <= 0:
             break
+        pending.event.wait(min(_POLL_S, remaining))
     with _lock:
         still_open = _open.pop(request_id, None) is pending
         if still_open and pending.qids is not None:

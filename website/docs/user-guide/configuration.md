@@ -3399,6 +3399,8 @@ agent:
 
 When the timeout expires, the agent unblocks with `"outcome": "timed_out"` (answers the user already locked are kept) and continues on its own. On a messaging platform, sending any other message instead of an answer cancels the question at once, and the agent carries on with that message. A clarify prompt is never cut by the generic per-tool deadline (`timeouts.tools.sequential_call`); only `agent.clarify_timeout` bounds the wait.
 
+In an interactive local session using batch questions, the Gateway keeps a question that arrives while the client is disconnected. Reconnect to the same running session before the timeout to see the question and any answers already locked. The deadline continues to run during the disconnection.
+
 ## Context Files (SOUL.md, AGENTS.md)
 
 Hermes uses two different context scopes:

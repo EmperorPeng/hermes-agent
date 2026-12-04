@@ -19,16 +19,18 @@ def ask_clarify_batch(turn, questions) -> dict:
     authority, session_id, _generation = turn._approval_owner
     live = authority.sessions.get(session_id)
     agent = (getattr(turn._ctx, "agent_holder", None) or [None])[0]
-    interrupted = (lambda: bool(getattr(agent, "_interrupt_requested", False))) if agent is not None else (
-        lambda: False)
     if live is None:
         return {"answers": {}, "outcome": "cancelled"}
+
+    def interrupted():
+        return bool(getattr(agent, "_interrupt_requested", False)) or authority.sessions.get(session_id) is not live
+
     wire = [{key: entry.get(key) for key in _QUESTION_KEYS if entry.get(key) is not None} for entry in questions]
     timeout = get_clarify_timeout()
     # ``qids``: the viewer's batch panel locks each answer with ``clarify.lock`` (#140400).
     result = ask_viewer_result(live.event_stream, session_id, "clarify", {"questions": wire},
                                cancelled=interrupted, timeout=timeout if timeout > 0 else None,
-                               qids=[entry["qid"] for entry in questions])
+                               qids=[entry["qid"] for entry in questions], wait_for_viewer=True)
     if result is None:
         return {"answers": {}, "outcome": "cancelled" if interrupted() else "timed_out"}
     answers = result.get("answers")
