@@ -1856,6 +1856,12 @@ All of these are gated by the same dashboard plugin auth as the rest of the kanb
 
 `hermes kanban swarm` creates a durable **Kanban Swarm v1** graph in one shot: a completed root/blackboard card, N parallel worker cards, a verifier card gated on all workers, and a synthesizer card gated on the verifier. Shared swarm context (the "blackboard") is stored as structured JSON comments on the root card so any worker can read it.
 
+Use `--max-parallel N` to set this swarm's worker ceiling. The configured decomposition ceiling
+and any ancestor graph limits also apply. The card budget includes the workers, verifier and
+synthesizer. When the requested topology cannot fit, the entire creation rolls back. Reusing
+the same idempotency key in the same tenant returns the recorded topology. Inspect assignments
+and live slot counts with `hermes kanban routing-status C:/Users/김형우/Adele-Project/hermes-adele-d04_ID --tenant TENANT`.
+
 ```bash
 hermes kanban swarm "Design a multi-region failover plan" \
   --workers researcher,architect,sre \
