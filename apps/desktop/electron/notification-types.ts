@@ -1,3 +1,9 @@
+export interface NotificationFocus {
+  storedSessionId?: string
+  approvalRequest?: string
+  runtimeSessionId?: string
+}
+
 export interface HermesNotification {
   title?: string
   body?: string

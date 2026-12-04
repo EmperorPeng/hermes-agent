@@ -2336,6 +2336,7 @@
     "notifications.native.allowAction",
     "notifications.native.approvalTitle",
     "notifications.native.approvalTitleNamed",
+    "notifications.native.approvalUnavailable",
     "notifications.native.approveAction",
     "notifications.native.backgroundDoneTitle",
     "notifications.native.backgroundFailedTitle",

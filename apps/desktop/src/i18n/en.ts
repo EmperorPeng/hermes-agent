@@ -488,6 +488,7 @@ export const en: Translations = {
     native: {
       approvalTitle: 'Approval needed',
       approvalTitleNamed: session => `Approval needed — ${session}`,
+      approvalUnavailable: 'The approval in this notification is no longer available here.',
       approveAction: 'Approve',
       rejectAction: 'Reject',
       accessTitle: 'Folder access needed',

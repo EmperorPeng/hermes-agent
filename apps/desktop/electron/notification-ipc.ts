@@ -83,7 +83,16 @@ export function registerNativeNotifications({
       const focusSessionId = payload?.focusSessionId || payload?.sessionId
 
       if (focusSessionId) {
-        window.webContents.send('hermes:focus-session', focusSessionId)
+        const approvalRequest = payload.kind === 'approval' ? payload.approvalRequest : undefined
+        if (payload.focusSessionId || approvalRequest) {
+          window.webContents.send('hermes:focus-session', focusSessionId, {
+            storedSessionId: payload.focusSessionId,
+            approvalRequest,
+            runtimeSessionId: window === sourceWindow ? payload.sessionId : undefined
+          })
+        } else {
+          window.webContents.send('hermes:focus-session', focusSessionId)
+        }
       }
 
       if (payload?.activate || payload?.notifyId) {

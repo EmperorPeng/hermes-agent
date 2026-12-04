@@ -40,6 +40,7 @@ import { $gateway } from '@/store/gateway'
 import { reconnectAction } from '@/store/gateway-reconnect'
 import { notifyError } from '@/store/notifications'
 import {
+  $approvalNoticeFocus,
   accessTarget,
   answerApproval,
   approvalCardKey,
@@ -74,9 +75,18 @@ export const PendingApprovalStack: FC = () => {
   const requests = useStore(useMemo(() => sessionApprovalRequests(sessionId), [sessionId]))
   const total = useStore(useMemo(() => sessionApprovalStackSize(sessionId), [sessionId]))
   const reduced = useReducedMotion()
+  const stack = useRef<HTMLElement>(null)
+  const notice = useStore($approvalNoticeFocus)
+  useEffect(() => {
+    if (notice && sessionId === notice.sessionId && requests[0] && approvalCardKey(requests[0]) === notice.card && stack.current) {
+      stack.current.scrollIntoView({ block: 'nearest' })
+      $approvalNoticeFocus.set(null)
+    }
+  }, [notice, requests, sessionId])
 
   return (
     <motion.section
+      ref={stack}
       animate={{ paddingBlock: requests.length ? 8 : 0 }}
       aria-label={t.assistant.approval.jumpToApproval}
       className={cn(
