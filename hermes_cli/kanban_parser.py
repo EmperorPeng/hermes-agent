@@ -314,7 +314,8 @@ _SPECS = [
     _cmd("save-document", [_TASK_ID, _arg("directory", help="Existing destination project directory")],
          help="Save the signed DOCX to a project folder and return its receipt (JSON)"),
     _cmd("document-status", [_TASK_ID, _arg("--review-event", type=int, help="Earlier review event ID (default: latest)"),
-         _arg("--source-directory", help="Compare imported originals inside this local project directory and list dependent outputs")],
+         _arg("--source-directory", help="Compare imported originals inside this local project directory and list dependent outputs"),
+         _arg("--check-drive-sources", action="store_true", help="Compare Microsoft 365 item eTags using a delegated Graph token on stdin")],
          help="Reopen a reviewed DOCX and compare the saved attachments with the recorded versions (JSON)"),
     _cmd("complete", [
         _arg("task_ids", nargs="+", help="One or more task ids (only --result applies to all of them)"),

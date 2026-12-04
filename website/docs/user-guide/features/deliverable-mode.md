@@ -152,6 +152,13 @@ no captured origin, or outside the selected directory, is marked explicitly. The
 with a nonzero status if an input differs or the comparison is incomplete. Use `--review-event ID`
 to compare against a specific past handoff. This check reads files and reports candidates for revision.
 
+For remote originals, pipe a delegated Graph token to
+`hermes kanban document-status PLAN_ID --check-drive-sources`. The report compares the current
+drive item's eTag and size with its import receipt. Changed versions are flagged for review.
+An inaccessible item is reported as unavailable with the HTTP status where available. A mixed
+plan can use both `--check-drive-sources` and `--source-directory` in the same invocation.
+These checks leave the signed snapshots and project copies in place.
+
 The operator inspects the plan with `hermes kanban completion-review PLAN_ID --fleet-id FLEET --key-id KEY`
 and submits the signed decision with `hermes kanban approve-completion PLAN_ID` on standard input.
 Then run `hermes kanban start-document PLAN_ID --assignee PROFILE` with a worker profile from your board.

@@ -127,10 +127,14 @@ def store_source_snapshot(conn, task_id, name, data, mime, origin, author):
         return receipt
 
 
-def _original_state(root, version):
+def _original_state(root, version, graph):
     origin = version.get("origin")
     if not origin:
         return {"status": "untracked"}
+    if origin.get("provider") == "microsoft-graph":
+        return graph.compare_source(version) if graph else {"status": "remote_not_checked"}
+    if root is None:
+        return {"status": "local_not_checked"}
     prefix = root.as_uri()
     if not prefix.endswith("/"):
         prefix += "/"
@@ -151,9 +155,9 @@ def _original_state(root, version):
             "observed_sha256": digest, "observed_size": len(data)}
 
 
-def source_impact(conn, review, directory):
+def source_impact(review, directory, graph, derived):
     """Compare live originals within the selected root and identify handoffs derived from this plan."""
-    root = _project_root(directory)
+    root = _project_root(directory) if directory else None
     originals = []
     for entry in review["files"]:
         if entry["role"] == "output":
@@ -161,13 +165,17 @@ def source_impact(conn, review, directory):
         version = entry["expected"]
         originals.append({"role": entry["role"], "attachment_id": version["attachment_id"],
                           "filename": version["filename"], "expected_sha256": version["sha256"],
-                          "uri": (version.get("origin") or {}).get("uri"), **_original_state(root, version)})
+                          "uri": (version.get("origin") or {}).get("uri"), **_original_state(root, version, graph)})
     statuses = {item["status"] for item in originals}
     result = "match"
     if statuses & {"changed", "missing"}:
         result = "needs_review"
     elif statuses != {"match"}:
         result = "incomplete"
+    return {"status": result, "originals": originals, "production_cards": derived}
+
+
+def derived_production_cards(conn, review):
     plan = review.get("plan") or review
     derived = []
     for child in conn.execute(
@@ -187,4 +195,4 @@ def source_impact(conn, review, directory):
                               (child["id"],))
         derived.append({"task_id": child["id"], "card_status": child["status"], "handoffs": handoffs,
                         "saved_copies": [json.loads(row[0]) for row in copies]})
-    return {"status": result, "originals": originals, "production_cards": derived}
+    return derived

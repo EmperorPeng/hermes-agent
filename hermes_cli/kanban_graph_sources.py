@@ -22,6 +22,12 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+class GraphRequestError(ValueError):
+    def __init__(self, status):
+        super().__init__(f"Microsoft file request failed (HTTP {status})")
+        self.status = status
+
+
 def _segment(value):
     if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9!,._~-]{1,512}", value) or value in (".", ".."):
         raise ValueError("Expected a Microsoft Graph resource ID")
@@ -73,7 +79,7 @@ class GraphFiles:
             with exc:
                 if graph and content and exc.code == 302 and exc.headers.get("Location"):
                     return self._request(exc.headers["Location"], limit, graph=False)
-                raise ValueError(f"Microsoft file request failed (HTTP {exc.code})") from None
+                raise GraphRequestError(exc.code) from None
         except (URLError, OSError, HTTPException):
             raise ValueError("Could not read the Microsoft file service response") from None
         if len(data) > limit:
@@ -91,6 +97,25 @@ class GraphFiles:
         response = self._json(GRAPH + "/me/drives?$select=id&$top=1")
         if not isinstance(response.get("value"), list):
             raise ValueError("Unable to confirm delegated file access")
+
+    def compare_source(self, version):
+        origin = version["origin"]
+        try:
+            drive, item_id = origin["drive_id"], origin["item_id"]
+            uri = GRAPH + "/drives/" + _segment(drive) + "/items/" + _segment(item_id)
+            if uri != origin["uri"]:
+                raise ValueError("The recorded source location and item ID disagree")
+            item = _file(self._json(uri + "?$select=" + FIELDS), drive)
+            if not item or item["item_id"] != item_id:
+                raise ValueError("Could not identify the recorded file in this drive")
+        except GraphRequestError as exc:
+            # A 404 can also conceal an item to which this user no longer has access.
+            return {"status": "unavailable", "http_status": exc.status}
+        except (ValueError, KeyError) as exc:
+            return {"status": "unavailable", "error": str(exc)}
+        matches = item["etag"] == origin["etag"] and item["size"] == version["size"]
+        return {"status": "match" if matches else "changed", "expected_etag": origin["etag"],
+                "observed_etag": item["etag"], "observed_size": item["size"], "last_modified": item["last_modified"]}
 
     def search(self, query, *, drive=None, site=None, limit=30):
         if not query.strip() or limit < 1:

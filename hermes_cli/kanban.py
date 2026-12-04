@@ -969,15 +969,22 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
     import sqlite3
     from contextlib import closing
     from hermes_cli.kanban_document_review import document_status
+    from hermes_cli.kanban_document_sources import derived_production_cards, source_impact
 
     uri = kb.kanban_db_path().resolve().as_uri() + "?mode=ro"
+    directory = getattr(args, "source_directory", None)
+    check_remote = getattr(args, "check_drive_sources", False)
     with closing(sqlite3.connect(uri, uri=True)) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
         status = document_status(conn, args.task_id, args.review_event)
-        if getattr(args, "source_directory", None):
-            from hermes_cli.kanban_document_sources import source_impact
-            status["source_impact"] = source_impact(conn, status, args.source_directory)
+        if directory or check_remote:
+            derived = derived_production_cards(conn, status)
+    if directory or check_remote:
+        graph = _graph_file_session() if check_remote else None
+        if graph:
+            graph.require_user()
+        status["source_impact"] = source_impact(status, directory, graph, derived)
     _print_json(status, ascii=True)
     return 0 if status["files_match"] and status.get("source_impact", {}).get("status", "match") == "match" else 1
 
