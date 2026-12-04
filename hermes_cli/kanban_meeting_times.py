@@ -153,15 +153,16 @@ def review_meeting_times(graph_session, connect, tenant, task):
 
 def card_candidates(conn, task, tenant):
     card = detail(conn, task, tenant)
-    row = conn.execute("SELECT payload FROM task_events WHERE task_id=? AND kind='meeting_candidates_reviewed' "
+    row = conn.execute("SELECT created_at,payload FROM task_events WHERE task_id=? AND kind='meeting_candidates_reviewed' "
                        "AND json_extract(payload,'$.owner')=? AND json_extract(payload,'$.tenant')=? ORDER BY id DESC LIMIT 1",
                        (task, card["owner"], tenant)).fetchone()
-    if not row:
-        return {"task_id": task, "status": "no_shared_review"}
-    review = json.loads(row["payload"])
     now = datetime.now(timezone.utc)
+    if not row:
+        return {"task_id": task, "status": "no_shared_review", "as_of": now.isoformat()}
+    review = json.loads(row["payload"])
     remaining = [slot for slot in review["candidates"] if _timestamp(slot["start"]) > now]
     return {"task_id": task, "status": "saved_availability_snapshot", "checked_at": review["checked_at"],
+            "shared_at": kb._to_epoch(row["created_at"]), "as_of": now.isoformat(),
             "observed_status": review["status"], "duration_minutes": review["duration_minutes"],
             "required_participants": review["required_participants"], "upcoming_candidates": remaining,
             "elapsed_candidates": len(review["candidates"]) - len(remaining)}
