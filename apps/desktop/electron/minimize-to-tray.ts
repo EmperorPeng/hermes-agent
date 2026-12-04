@@ -1,11 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, Tray } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
+
+export const supportsWindowsStartupTask = process.platform === 'win32' && process.windowsStore === true
 
 export interface MinimizeToTrayStatus {
   enabled: boolean
   available: boolean
+  windowsStartupSettings?: boolean
 }
 
 interface Options {
@@ -28,7 +31,11 @@ export function createMinimizeToTray(options: Options) {
   const windows = new Set<BrowserWindow>()
   const hidden = new Set<BrowserWindow>()
 
-  const status = (): MinimizeToTrayStatus => ({ enabled, available: !!tray && !tray.isDestroyed() })
+  const status = (): MinimizeToTrayStatus => ({
+    enabled,
+    available: !!tray && !tray.isDestroyed(),
+    ...(supportsWindowsStartupTask ? { windowsStartupSettings: true } : {})
+  })
 
   const broadcast = () => {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -132,10 +139,10 @@ export function createMinimizeToTray(options: Options) {
     broadcast()
   }
 
-  const apply = async (on: boolean) => {
+  const apply = async (on: boolean, loginTray = false) => {
     enabled = on
 
-    if (!on) {
+    if (!on && !loginTray) {
       restoreHidden()
       destroyTray()
     } else if (!quitting && status().available && process.platform === 'linux' && !stopWatchingHost) {
@@ -298,7 +305,7 @@ export function createMinimizeToTray(options: Options) {
     })
   }
 
-  async function start() {
+  async function start(loginTray = false) {
     let on = false
 
     try {
@@ -307,7 +314,7 @@ export function createMinimizeToTray(options: Options) {
       // Missing or malformed preference preserves ordinary minimize/close.
     }
 
-    const operation = apply(on)
+    const operation = apply(on, loginTray)
     pending = operation.then(
       () => undefined,
       () => undefined
@@ -335,6 +342,13 @@ export function createMinimizeToTray(options: Options) {
   }
 
   ipcMain.handle('hermes:minimize-to-tray:get', status)
+  ipcMain.handle('hermes:windows-startup-settings', () => {
+    if (!supportsWindowsStartupTask) {
+      throw new Error('Windows startup settings require an installed MSIX package.')
+    }
+
+    return shell.openExternal('ms-settings:startupapps')
+  })
   ipcMain.handle('hermes:minimize-to-tray:set', (_event, on) => setEnabled(on === true))
   app.on('will-quit', () => {
     quitting = true

@@ -407,7 +407,7 @@ import { registerMcpOauthCallbackIpc } from './mcp-oauth-callback-ipc'
 import { isMediaCapturePermission } from './media-capture-permission'
 import { createMediaProtocolHandler, MEDIA_PROTOCOL, mediaProtocolDownloadName } from './media-protocol'
 import { fetchLocalMedia } from './media-range'
-import { createMinimizeToTray } from './minimize-to-tray'
+import { createMinimizeToTray, supportsWindowsStartupTask } from './minimize-to-tray'
 import {
   createNativeAccessTokenCoordinator,
   type NativeAccessTokenOptions,
@@ -13040,6 +13040,11 @@ function closeQuickEntryWindow() {
   quickEntryWindow = null
 }
 
+function startConfiguredDesktopBackend(defaultRoute: DesktopProfileRoute | null) {
+  const startup = defaultRoute ? connectDesktopProfileRoute(defaultRoute) : startHermes()
+  startup.catch(error => rememberLog(error.stack || error.message))
+}
+
 function createWindow() {
   const icon = getAppIconPath()
   const savedWindowState = readWindowState()
@@ -13476,8 +13481,7 @@ function createWindow() {
   // shared (backendConnectionState), so the renderer's getConnection() joins
   // this in-flight boot instead of duplicating it; early boot-progress events
   // the renderer misses are recovered by its getBootProgress() pull on mount.
-  const startup = defaultRoute ? connectDesktopProfileRoute(defaultRoute) : startHermes()
-  startup.catch(error => rememberLog(error.stack || error.message))
+  startConfiguredDesktopBackend(defaultRoute)
 
   mainWindow.webContents.once('did-finish-load', () => {
     // Zoom restore is handled by wireCommonWindowHandlers (shared with session
@@ -17169,6 +17173,9 @@ ipcMain.handle('hermes:vscode-theme:search', async (_event, query) => searchMark
 const HERMES_PROTOCOL = DEV_SERVER ? 'hermes-dev' : 'hermes'
 /** Schemes accepted when parsing inbound URLs (dev accepts both). */
 const DEEPLINK_SCHEMES = DEV_SERVER ? ['hermes-dev', 'hermes'] : ['hermes']
+const isLoginTrayLaunch = (argv: readonly string[]) =>
+  supportsWindowsStartupTask && argv.includes('--hermes-login-tray') && !extractDeepLink(argv, DEEPLINK_SCHEMES)
+let loginTrayRequested = isLoginTrayLaunch(process.argv)
 let _pendingDeepLink = null
 let _rendererReadyForDeepLink = false
 // Set by sendOpenUpdatesRequested() when the renderer cannot hear it yet.
@@ -17335,7 +17342,9 @@ if (!isPrimaryInstance) {
     console.error('[hermes] failed to persist --profile launch override:', error)
   }
 
-  app.on('second-instance', (_event, argv) =>
+  app.on('second-instance', (_event, argv) => {
+    if (isLoginTrayLaunch(argv)) return
+    loginTrayRequested = false
     handleSecondInstance(argv, {
       mainWindow,
       launchGuard: macGuardResult,
@@ -17345,7 +17354,7 @@ if (!isPrimaryInstance) {
       focusWindow: activateWindow,
       log: rememberLog
     })
-  )
+  })
 }
 
 // macOS delivers deep links via 'open-url' — register early (can fire before
@@ -17444,7 +17453,7 @@ app.whenReady().then(async () => {
   configureSpellChecker()
   registerPowerResumeListeners()
   keepAwake.restore()
-  void minimizeToTray.start()
+  const trayStartup = minimizeToTray.start(loginTrayRequested)
   mainProcessLagWatchdog.start()
   f12Blocked = readPersistedDisableF12()
   // Before the first profile read: a remembered local profile this HERMES_HOME
@@ -17503,12 +17512,20 @@ app.whenReady().then(async () => {
   // its worker waits for the install marker to clear, then reopens every scope
   // captured by the original transaction before removing the journal entry.
   void resumeManagedSshRecoveries()
-  installApplicationMenuAfterFirstWindow({
-    isMac: IS_MAC,
-    buildMenu: buildApplicationMenu,
-    setApplicationMenu: menu => Menu.setApplicationMenu(menu),
-    createWindow
-  })
+  const loginTrayAvailable = loginTrayRequested && (await trayStartup).available
+  // An explicit relaunch while the tray was starting takes precedence.
+  if (loginTrayAvailable && loginTrayRequested) {
+    if (!mainWindow) startConfiguredDesktopBackend(desktopProfilePreferences.getDefault())
+  } else {
+    installApplicationMenuAfterFirstWindow({
+      isMac: IS_MAC,
+      buildMenu: buildApplicationMenu,
+      setApplicationMenu: menu => Menu.setApplicationMenu(menu),
+      createWindow: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) createWindow()
+      }
+    })
+  }
 
   // Win/Linux cold start: the launching hermes:// URL is in our own argv.
   const _coldStartLink = extractDeepLink(process.argv, DEEPLINK_SCHEMES)

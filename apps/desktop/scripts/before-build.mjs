@@ -167,8 +167,12 @@ function writeMsixExtensions() {
 </uap3:Extension>
 ${aliases}`
 
+  const loginTray = `<desktop:Extension Category="windows.startupTask"
+    EntryPoint="Windows.FullTrustApplication" uap10:Parameters="--hermes-login-tray">
+  <desktop:StartupTask TaskId="HermesLoginTray" Enabled="false" DisplayName="${xmlAttribute(displayName)}" />
+</desktop:Extension>`
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, copilot)
+  fs.writeFileSync(file, [loginTray, copilot].filter(Boolean).join('\n'))
 }
 
 // The manifest fragments above are string templates; a display name or a

@@ -4,13 +4,14 @@ import { Button } from '@/components/ui/button'
 import { useI18n } from '@/i18n'
 import { notifyError } from '@/store/notifications'
 
+import type { MinimizeToTrayStatus } from '../../../electron/minimize-to-tray'
 import { ToggleRow } from './primitives'
 
 export function MinimizeToTraySetting() {
   const { t } = useI18n()
   const c = t.settings.config
   const bridge = window.hermesDesktop?.minimizeToTray
-  const [status, setStatus] = useState<{ enabled: boolean; available: boolean } | null>(null)
+  const [status, setStatus] = useState<MinimizeToTrayStatus | null>(null)
   const [saving, setSaving] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   const revision = useRef(0)
@@ -64,7 +65,7 @@ export function MinimizeToTraySetting() {
     const previous = status
     const version = ++revision.current
     setSaving(true)
-    setStatus({ enabled, available: status?.available ?? false })
+    setStatus({ ...status, enabled, available: status?.available ?? false })
 
     try {
       const next = await bridge.set(enabled)
@@ -94,6 +95,18 @@ export function MinimizeToTraySetting() {
         label={c.minimizeToTrayTitle}
         onChange={enabled => void save(enabled)}
       />
+      {status?.windowsStartupSettings && bridge.openLoginSettings && (
+        <div className="space-y-2">
+          <p className="text-sm text-muted-foreground">{c.loginTrayDesc}</p>
+          <Button
+            onClick={() => void bridge.openLoginSettings?.().catch(error => notifyError(error, c.loginTraySettings))}
+            size="sm"
+            variant="secondary"
+          >
+            {c.loginTraySettings}
+          </Button>
+        </div>
+      )}
       {loadFailed && (
         <Button onClick={() => void load()} size="sm" variant="secondary">
           {t.settings.screenshot.retry}

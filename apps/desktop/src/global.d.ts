@@ -19,6 +19,7 @@ import type { HudModifierApi } from '../electron/hud-modifier-types'
 import type { MachineProfile } from '../electron/machine-profile'
 import type { HermesNotification } from '../electron/notification-types'
 import type { KeepAwakeMode } from '../electron/power-save'
+import type { MinimizeToTrayStatus } from '../electron/minimize-to-tray'
 import type { PresenceSnapshot } from '../electron/presence'
 import type { UpdateHoldWire } from '../electron/update-hold-types'
 import type { UpdateRunReport } from '../electron/updater/update-metrics'
@@ -461,9 +462,10 @@ declare global {
       setKeepAwake?: (mode: KeepAwakeMode) => void
       onKeepAwakeOffer?: (callback: () => void) => () => void
       minimizeToTray?: {
-        get: () => Promise<{ enabled: boolean; available: boolean }>
-        set: (on: boolean) => Promise<{ enabled: boolean; available: boolean }>
-        onChanged: (callback: (status: { enabled: boolean; available: boolean }) => void) => () => void
+        get: () => Promise<MinimizeToTrayStatus>
+        set: (on: boolean) => Promise<MinimizeToTrayStatus>
+        openLoginSettings?: () => Promise<void>
+        onChanged: (callback: (status: MinimizeToTrayStatus) => void) => () => void
       }
       setDisableF12?: (blocked: boolean) => void
       setF12ShortcutActive?: (active: boolean) => void

@@ -996,6 +996,8 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     about: { updates: string; channel: UpdateChannelCopy }
     config: {
       minimizeToTrayTitle: string
+      loginTrayDesc: string
+      loginTraySettings: string
       minimizeToTrayDesc: string
       minimizeToTrayUnavailable: string
       none: string

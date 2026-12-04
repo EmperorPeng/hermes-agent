@@ -1195,6 +1195,8 @@ export const en: Translations = {
     about: { updates: 'Updates', channel: enUpdateChannel },
     config: {
       minimizeToTrayTitle: 'Minimize to tray',
+      loginTrayDesc: 'To start in the notification area when you sign in, enable this app in Windows Startup apps. Your organization may manage this setting.',
+      loginTraySettings: 'Open Windows Startup apps',
       minimizeToTrayDesc:
         'Minimize windows or close the main window to hide them in the system tray (menu bar on macOS) and keep Hermes running. Use Quit Hermes from the tray menu or Cmd+Q to exit. Off by default; applies only to this device.',
       minimizeToTrayUnavailable:
