@@ -1167,6 +1167,11 @@ def _init_memory(agent, _agent_cfg, skip_memory, platform, memory_manager=None):
                 agent._memory_store.load_from_disk()
 
     agent._memory_manager = None  # external memory provider plugin (one at a time, alongside built-in)
+    from agent.adele_model_policy import local_models_required
+    if local_models_required():
+        # Provider plugins can start independent clients and extraction workers at initialize().
+        # A reused manager already owns those clients. Neither belongs to a local-only task.
+        return
     if memory_manager is not None and not skip_memory:
         # A caller rebuilding the agent per turn (gateway api_server) hands back the session's initialized
         # manager: providers keep prefetch/retain state across turns, no initialize_all (#120116).

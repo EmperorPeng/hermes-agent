@@ -26,6 +26,12 @@ memory:
                     # (plugin catalog — run `hermes plugins install <name>` first)
 ```
 
+Adèle tasks that require local inference can use the built-in file store. When creating an
+agent for one of these tasks, Hermes skips external provider startup and reuse of an existing
+provider session. This covers provider discovery, client initialization and provider tools for
+that agent. A compression configured to require an external checkpoint still needs the
+checkpoint before it can proceed.
+
 ## How It Works
 
 When a memory provider is active, Hermes automatically:
