@@ -1408,6 +1408,9 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
             from hermes_cli.kanban_document_storage import receipt_review_event
             review_event = receipt_review_event(conn, args.task_id, save_event, review_event)
         status = document_status(conn, args.task_id, review_event)
+        if status["handoff_integrity"] == "changed":
+            _print_json(status, ascii=True)
+            return 1
         if directory or compare_remote:
             derived = derived_production_cards(conn, status)
     if directory or compare_remote:

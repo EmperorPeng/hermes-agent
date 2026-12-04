@@ -2888,7 +2888,8 @@ def complete_task(
         if not current or bool(current[0]) != reviewed:
             return False
         if reviewed:
-            subject = operator.authorize(operator.snapshot(conn, task_id), signed_completion)
+            review = operator.snapshot(conn, task_id)
+            subject = operator.authorize(review, signed_completion)
             operator.require_unused_request(conn, subject, signed_completion["request_id"])
         if acceptance is not None and not record_acceptance(conn, task_id, acceptance):
             return False
@@ -2920,9 +2921,13 @@ def complete_task(
             sql += " AND current_run_id = ?"
             params = (*params, int(expected_run_id))
         if reviewed:
+            proof = {"subject": subject, "decision": signed_completion, "review_event": review["review_event"]["id"]}
+            from hermes_cli.kanban_document_review import DOCUMENT_CONTRACTS
+            if review["card"]["completion_contract"] in DOCUMENT_CONTRACTS:
+                # Tie subsequent production actions to the handoff that passed signature verification.
+                proof["document_handoff_sha256"] = operator.document_handoff_digest(review["card"], review["run"])
             _append_event(conn, task_id, "operator_completion_approved",
-                          {"subject": subject, "decision": signed_completion, "review_event": review["review_event"]["id"]},
-                          run_id=review["run"]["id"])
+                          proof, run_id=review["run"]["id"])
         if conn.execute(sql, params).rowcount != 1:
             if reviewed:
                 raise operator.OperatorReviewRequired("The reviewed card could not be closed.")

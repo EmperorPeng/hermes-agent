@@ -70,8 +70,8 @@ def save_document(conn, task_id: str, directory: str | None, *, project_route: b
             if (not project_route or row["tenant"] != tenant or approval_event != binding["approval_event_id"]):
                 raise ValueError("Select the signed project publication for this tenant and approval event")
             publication = metadata["document_versions"].get("project_publication")
-            if not publication:
-                raise ValueError("This approval has no signed project destination")
+            if not publication or not row["handoff_digest"]:
+                raise ValueError("This approval has no bound project publication handoff")
             versioned = publication["mode"] == "versioned"
         if project_route:
             from hermes_cli.kanban_document_filing import project_directory

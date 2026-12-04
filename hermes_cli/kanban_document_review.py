@@ -142,7 +142,8 @@ def _attachment_version(conn, directory, attachment_id, *, output, form_policy=N
 
 def _approved_review(conn, task_id, contract):
     row = conn.execute(
-        "SELECT t.title, t.status, t.tenant, a.id AS approval_id, e.id AS review_id, r.summary, r.metadata "
+        "SELECT t.title, t.status, t.tenant, a.id AS approval_id, e.id AS review_id, r.summary, r.metadata, "
+        "json_extract(a.payload,'$.document_handoff_sha256') AS handoff_digest, r.id AS run_id "
         "FROM tasks t JOIN task_events a ON a.task_id=t.id AND a.kind='operator_completion_approved' "
         "JOIN task_events e ON e.task_id=t.id AND e.id=json_extract(a.payload,'$.review_event') "
         "AND e.kind='review_requested' AND e.run_id=a.run_id "
@@ -153,6 +154,12 @@ def _approved_review(conn, task_id, contract):
     ).fetchone()
     if not row:
         raise ValueError(f"The card requires a completed, signed {contract} review on this board")
+    if row["handoff_digest"] is not None:
+        from hermes_cli.kanban_operator_review import document_handoff_digest
+        observed = document_handoff_digest({"id": task_id, "title": row["title"], "tenant": row["tenant"]},
+                                          {"id": row["run_id"], "summary": row["summary"], "metadata": row["metadata"]})
+        if observed != row["handoff_digest"]:
+            raise ValueError("The document handoff differs from the one recorded at operator approval")
     binding = {"task_id": task_id, "review_event_id": row["review_id"], "approval_event_id": row["approval_id"]}
     return row, binding, json.loads(row["metadata"])
 
@@ -448,22 +455,35 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
 
 def document_status(conn, task_id: str, review_event: int | None = None) -> dict:
     """Compare one submitted review's files with the saved copies, independently of card status."""
-    card = conn.execute("SELECT status, completion_contract FROM tasks WHERE id=?", (task_id,)).fetchone()
+    card = conn.execute("SELECT id,title,tenant,status,completion_contract FROM tasks WHERE id=?", (task_id,)).fetchone()
     if not card or card["completion_contract"] not in DOCUMENT_CONTRACTS:
         raise ValueError("Expected a document plan or DOCX card on this board")
     review = conn.execute(
-        "SELECT e.id, e.run_id, r.metadata FROM task_events e JOIN task_runs r "
+        "SELECT e.id, e.run_id, r.summary, r.metadata FROM task_events e JOIN task_runs r "
         "ON r.task_id=e.task_id AND r.id=e.run_id WHERE e.task_id=? AND e.kind='review_requested' "
         "AND (? IS NULL OR e.id=?) ORDER BY e.id DESC LIMIT 1", (task_id, review_event, review_event),
     ).fetchone()
     if not review:
         raise ValueError("No matching submitted document review")
-    versions = json.loads(review["metadata"])["document_versions"]
     approval = conn.execute(
-        "SELECT id FROM task_events WHERE task_id=? AND run_id=? AND kind='operator_completion_approved' "
+        "SELECT id,json_extract(payload,'$.document_handoff_sha256') FROM task_events "
+        "WHERE task_id=? AND run_id=? AND kind='operator_completion_approved' "
         "AND json_extract(payload,'$.review_event')=? ORDER BY id DESC LIMIT 1",
         (task_id, review["run_id"], review["id"]),
     ).fetchone()
+    integrity = "awaiting_approval"
+    if approval:
+        integrity = "not_recorded"
+        if approval[1] is not None:
+            from hermes_cli.kanban_operator_review import document_handoff_digest
+            observed = document_handoff_digest(card, {"id": review["run_id"], "summary": review["summary"],
+                                                      "metadata": review["metadata"]})
+            integrity = "match" if observed == approval[1] else "changed"
+    if integrity == "changed":
+        return {"task_id": task_id, "card_status": card["status"], "review_event_id": review["id"],
+                "review_run_id": review["run_id"], "approval_event_id": approval[0], "handoff_integrity": integrity,
+                "files_match": False, "files": [], "saved_copies": []}
+    versions = json.loads(review["metadata"])["document_versions"]
     directory = _task_directory(conn, task_id)
     plan = versions.get("plan")
     input_directory = _task_directory(conn, plan["task_id"]) if plan else directory
@@ -501,6 +521,7 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
             **({"form_policy": versions["form_policy"]} if "form_policy" in versions else {}),
             **({"design_review": versions["design_review"]} if "design_review" in versions else {}),
             "review_run_id": review["run_id"], "approval_event_id": approval[0] if approval else None,
+            "handoff_integrity": integrity,
             "plan": plan, "render": render, "files_match": all(entry["status"] == "match" for entry in files), "files": files,
             "saved_copies": [{**json.loads(row[1]), "save_event_id": row[0]} for row in saved],
             **({"production_recipe": versions["production_recipe"]} if "production_recipe" in versions else {}),
