@@ -95,9 +95,9 @@ class OutlookSources:
                             else row.get(field) for field in fields})
         return {"kind": kind, "mailbox_id": self.mailbox_id, "matches": matches, "more": False}
 
-    def busy_periods(self, start, end):
+    def _calendar_intervals(self, start, end, extra_fields=""):
         params = {"startDateTime": start.isoformat(), "endDateTime": end.isoformat(),
-                  "$select": "id,start,end,showAs,isCancelled"}
+                  "$select": "id,start,end,showAs,isCancelled" + extra_fields}
         for row in self._rows("calendarView", params, prefer=_PREFER + ', outlook.timezone="UTC"'):
             if row.get("isCancelled") or row.get("showAs") == "free":
                 continue
@@ -112,7 +112,25 @@ class OutlookSources:
                 bounds.append(stamp)
             if bounds[1] < bounds[0]:
                 raise ValueError("Outlook returned an inverted calendar interval")
-            yield tuple(bounds)
+            yield row, tuple(bounds)
+
+    def busy_periods(self, start, end):
+        for _, bounds in self._calendar_intervals(start, end):
+            yield bounds
+
+    def attention_periods(self, start, end):
+        for row, (begin, finish) in self._calendar_intervals(start, end, ",isOnlineMeeting,responseStatus"):
+            if (row.get("responseStatus") or {}).get("response") == "declined":
+                continue
+            if row.get("showAs") == "oof":
+                mode = "away"
+            elif row.get("showAs") == "busy":
+                mode = "meeting" if row.get("isOnlineMeeting") is True else "busy"
+            else:
+                continue
+            left, right = int(max(start, begin).timestamp()), int(min(end, finish).timestamp())
+            if left < right:
+                yield (left, right, mode)
 
     def find_mail(self, query, limit):
         if not query.strip():

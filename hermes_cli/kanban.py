@@ -213,7 +213,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "import-document-source",
     "import-drive-source", "import-outlook-source", "track-work", "update-work", "correct-work-source", "support-log",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
-    "work-presence", "work-feedback", "work-attention", "work-attention-report", "gc",
+    "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
 })
 
 _DELEGATED_CHILD_DENIED_BOARD_ACTIONS: frozenset[str] = frozenset({
@@ -1033,6 +1033,16 @@ def _cmd_work_attention(args):
             result = attention.respond(conn, args.tenant, args.task_id, args.key, args.reaction, args.until)
         elif args.kanban_action == "work-attention-report":
             result = attention.report(conn, args.tenant, args.days)
+        elif args.kanban_action == "work-attention-calendar":
+            from hermes_cli import kanban_attention_calendar as calendar
+            from hermes_cli.kanban_outlook_sources import _timestamp
+            if bool(args.clear) == bool(args.until):
+                raise ValueError("Choose either --until with an end time or --clear")
+            if args.clear:
+                result = calendar.clear(conn, args.tenant)
+            else:
+                end = _timestamp(args.until)
+                result = calendar.refresh(conn, args.tenant, end, _graph_file_session())
         elif args.watch:
             try:
                 attention.watch(conn, args.tenant, args.hours, args.gap_minutes, args.interval,
@@ -1703,6 +1713,7 @@ _HANDLERS = {
     "work-presence": _cmd_work_attention,
     "work-feedback": _cmd_work_attention,
     "work-attention-report": _cmd_work_attention,
+    "work-attention-calendar": _cmd_work_attention,
     "work-plan": _cmd_work_plan,
     "work-detail": _cmd_work_detail,
     "support-log": _cmd_support_log,
