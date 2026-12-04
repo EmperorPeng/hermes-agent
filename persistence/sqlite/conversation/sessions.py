@@ -723,6 +723,12 @@ class SQLiteSessionRepository:
             is_fork_child, source = declared_scope_identity(holder, session_id)
         return DeclaredScopeIdentity(is_fork_child=is_fork_child, source=source)
 
+    def scrub_metadata_credentials(self, *, apply: bool = False, session_id: SessionId | None = None) -> tuple[int, int, int]:
+        from ._store.credential_cleanup import scrub_session_metadata
+        holder = self._store.holder()
+        with refusals(holder, session_id):
+            return scrub_session_metadata(holder, apply=apply, session_id=session_id)
+
     def get_title(self, session_id: SessionId) -> Optional[str]:
         holder = self._store.holder()
         with refusals(holder, session_id):

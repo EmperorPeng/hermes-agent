@@ -1128,6 +1128,10 @@ class SessionRepository(Protocol):
         """``(is_fork_child, source)`` of the row; a missing row reads ``(False, "")``."""
         ...
 
+    def scrub_metadata_credentials(self, *, apply: bool = False, session_id: SessionId | None = None) -> tuple[int, int, int]:
+        """Count scanned sessions, affected sessions and fields requiring manual review."""
+        ...
+
     def get_title(self, session_id: SessionId) -> Optional[str]:
         """The title."""
         ...

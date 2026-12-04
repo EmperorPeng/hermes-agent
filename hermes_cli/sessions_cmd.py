@@ -1097,12 +1097,17 @@ def _cmd_optimize(args, *, persistence=None):
 
 
 def _cmd_scrub_credentials(args, *, persistence=None):
-    scanned, affected, unreadable = persistence.messages.scrub_transcript_credentials(
-        apply=args.apply, session_id=args.session_id)
+    if args.scope == "metadata":
+        scrub = persistence.sessions.scrub_metadata_credentials
+        unit = "session"
+    else:
+        scrub = persistence.messages.scrub_transcript_credentials
+        unit = "message"
+    scanned, affected, unreadable = scrub(apply=args.apply, session_id=args.session_id)
     action = "Updated" if args.apply else "Would update"
-    print(f"Scanned {scanned} message rows. {action} {affected}.")
+    print(f"Scanned {scanned} {unit} rows. {action} {affected}.")
     if unreadable:
-        print(f"Unreadable fields retained for manual review: {unreadable}.")
+        print(f"Fields requiring manual review: {unreadable}.")
         return 1
     return 0
 

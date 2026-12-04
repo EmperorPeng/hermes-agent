@@ -409,6 +409,8 @@ To apply the replacements, stop other Hermes processes using the database and ru
 
 This cleanup covers the current database's logical message records and their normal search entries. Existing backups, exports, SQLite free pages and WAL files can still contain earlier values.
 
+Use `--scope metadata` to scan session titles, stored system prompts, model settings, activity descriptions and handoff or compression errors. The same `--session-id` and `--apply` options work in this scope. If two filtered titles would match, the updated title receives a numeric suffix. A session that shares a prompt switches to a filtered copy. Hermes removes the old prompt when its last session or tool-list reference is gone. Internal model-config markers that require filtering count toward manual review so routing and session lineage can be reconciled.
+
 ### Export Sessions
 
 `hermes sessions export` is one surface for every export format, selected with `--format`:

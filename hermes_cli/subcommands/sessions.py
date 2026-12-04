@@ -179,6 +179,8 @@ def build_sessions_parser(subparsers, *, cmd_sessions: Callable) -> None:
     scrub = sessions_subparsers.add_parser("scrub-credentials",
         help="Find recognized credentials in existing transcript payloads (read-only by default)")
     scrub.add_argument("--session-id", help="Limit the scan to this exact session ID")
+    scrub.add_argument("--scope", choices=["messages", "metadata"], default="messages",
+        help="Scan message payloads (default) or session titles, prompts, model settings and status descriptions")
     _flag(scrub, "--apply", help="Replace recognized credentials in place and update affected search entries")
 
     sessions_clean_markers = sessions_subparsers.add_parser("clean-markers",
