@@ -81,7 +81,7 @@ def _query_private_gateway(home: Path, verb: str, params: dict) -> dict | None:
     with connect_private(home, timeout) as peer:
         peer.sendall(json.dumps(payload, separators=(",", ":")).encode("ascii") + b"\n")
         raw = _read_response_line(lambda: peer.recv(65536), time.monotonic() + timeout)
-    reply = json.loads(raw) if raw and len(raw) <= _MAX_REPLY else None
+    reply = json.loads(raw, object_pairs_hook=_json_object) if raw and len(raw) <= _MAX_REPLY else None
     if (not isinstance(reply, dict) or reply.get("ok") is not True
             or reply.get("id") != 1 or reply.get("protocol") != CONTROL_PROTOCOL_VERSION):
         return None
@@ -106,12 +106,14 @@ def _local_request(args, params) -> dict:
         return _response(args, params, "unconfirmed", code="fleet_unverified")
     if args.action == "status" and result.get("request_id") != params.get("request_id"):
         return _response(args, params, "unconfirmed", code="status_request_unverified")
-    if args.action == "status" and result.get("state") == "available":
+    if args.action == "status" and _available_status(result):
         return _response(args, params, "available", result=result)
     if args.action != "status" and result.get("request_id") == params["request_id"]:
         if result.get("status") == "accepted":
-            if not _matches_tool_receipt(args.action, params, result):
-                return _response(args, params, "unconfirmed", code="tool_review_unverified")
+            if not _matches_receipt(args.action, params, result):
+                code = ("tool_review_unverified" if args.action in ("observe-tool-exit", "reconcile-tool")
+                        else "control_receipt_unverified")
+                return _response(args, params, "unconfirmed", code=code)
             return _response(args, params, "accepted", result=result)
         if result.get("status") == "rejected" and code == "control_conflict":
             return _response(args, params, "rejected", code=code, result=result)
@@ -133,16 +135,50 @@ def _wsl_executable() -> Path:
     raise FileNotFoundError("WSL executable unavailable")
 
 
-def _matches_tool_receipt(action, params, result) -> bool:
-    if action not in ("observe-tool-exit", "reconcile-tool"):
+def _valid_stop_state(stop) -> bool:
+    return (isinstance(stop, dict) and _identifier(stop.get("authority_epoch"))
+            and type(stop.get("latched")) is bool
+            and type(stop.get("generation")) is int and stop["generation"] >= 1
+            and type(stop.get("state_revision")) is int and stop["state_revision"] >= stop["generation"]
+            and _identifier(stop.get("engaged_at")))
+
+
+def _available_status(result) -> bool:
+    return (result.get("state") == "available" and "stop" in result
+            and (result["stop"] is None or _valid_stop_state(result["stop"])))
+
+
+def _matches_stop_receipt(action, params, result) -> bool:
+    stop = result.get("stop")
+    if not _valid_stop_state(stop) or stop["latched"] != (action != "rearm"):
+        return False
+    if action == "stop":
         return True
+    generation = params.get("generation")
+    if type(generation) is not int or generation < 1 or params.get("authority_epoch") != stop["authority_epoch"]:
+        return False
+    if action == "review":
+        return stop["generation"] == generation and _identifier(result.get("review_id"))
+    return (stop["generation"] == generation + 1 and _identifier(params.get("review_id"))
+            and result.get("review_id") == params["review_id"])
+
+
+def _matches_receipt(action, params, result) -> bool:
+    if action != "observe-tool-exit" and type(result.get("replayed")) is not bool:
+        return False
+    if action in ("stop", "review", "rearm"):
+        return _matches_stop_receipt(action, params, result)
+    if action == "reconcile-codex":
+        return _identifier(params.get("hold_id")) and result.get("hold_id") == params["hold_id"]
+    if action not in ("observe-tool-exit", "reconcile-tool"):
+        return False
     if not _identifier(params.get("receipt_id")) or result.get("receipt_id") != params["receipt_id"]:
         return False
     observation = result.get("exit_observation_id")
     if action == "observe-tool-exit":
         return isinstance(observation, str) and re.fullmatch(r"[0-9a-f]{32}", observation) is not None
     return (observation == params.get("exit_observation_id") and params.get("outcome") in ("applied", "no_effect")
-            and result.get("outcome") == params["outcome"] and type(result.get("replayed")) is bool)
+            and result.get("outcome") == params["outcome"])
 
 
 def _valid_wsl_response(args, params, value, returncode: int) -> bool:
@@ -158,9 +194,9 @@ def _valid_wsl_response(args, params, value, returncode: int) -> bool:
         if not isinstance(result, dict) or result.get("fleet_id") != args.fleet_id:
             return False
         if args.action == "status":
-            return (outcome == "available" and result.get("state") == "available"
+            return (outcome == "available" and _available_status(result)
                     and result.get("request_id") == params.get("request_id"))
-        if not _matches_tool_receipt(args.action, params, result):
+        if not _matches_receipt(args.action, params, result):
             return False
         return (outcome == "accepted" and result.get("status") == "accepted"
                 and result.get("request_id") == params["request_id"])
@@ -184,7 +220,8 @@ def _forward_to_wsl(args, params) -> dict:
             command, input=body, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20,
             env=environment, creationflags=subprocess.CREATE_NO_WINDOW,
         )
-        reply = json.loads(completed.stdout) if len(completed.stdout) <= _MAX_REPLY + 4096 else None
+        reply = (json.loads(completed.stdout, object_pairs_hook=_json_object)
+                 if len(completed.stdout) <= _MAX_REPLY + 4096 else None)
     except subprocess.TimeoutExpired:
         return _response(args, params, "unconfirmed", code="wsl_timeout")
     except OSError:

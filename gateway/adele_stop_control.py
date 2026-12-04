@@ -244,6 +244,7 @@ def register_control_verbs(server, home: Path) -> None:
                 state, replayed = record_rearm(
                     root, subject=subject, required_homes=_required_gateways(policy),
                     trusted_reviewers=_trusted_reviewers(policy), **request)
+                review_id = request["review_id"]
         except StopControlConflict as exc:
             return {"status": "rejected", "code": "control_conflict", "reason": str(exc), **identity}
         except StopStateUnavailable:
