@@ -97,7 +97,8 @@ def _fetch(key, rule, keep_running):
             continue
         articles.append({"state": "available", "url": article["canonical_url"], "title": kb.redact_review_value(article["title"])[:250],
                          "revision": article["revision"], "updated_at": article["updated_at"],
-                         "document_id": article["document_id"], "excerpt": article["excerpt"]})
+                         "document_id": article["document_id"], "excerpt": article["excerpt"],
+                         "selected_url": article["selected_url"], "content_sha256": article["content_sha256"]})
     return articles
 
 
@@ -144,6 +145,8 @@ def run_once(*, scope=None, keep_running=lambda: True):
 
 
 def for_work(conn, tenant, items):
+    if not items:
+        return {}
     rules = {k: v for k, v in topics().items() if v["board"] == kb.get_current_board() and v["tenant"] == tenant}
     if not rules or not items:
         return {}
@@ -171,6 +174,69 @@ def for_work(conn, tenant, items):
                     brief.update(articles=articles, revision=review_digest([key, articles]))
             by_task.setdefault(item["id"], []).append(brief)
     return by_task
+
+
+def prune(conn):
+    """Remove inactive or revoked topics when the operator sweeps this board."""
+    active = topics()
+    now = int(time.time())
+    with kb.write_txn(conn):
+        rows = conn.execute("SELECT rule_id FROM work_research_briefs WHERE owner=?", (_owner(),)).fetchall()
+        removed = 0
+        for (key,) in rows:
+            rule = active.get(key)
+            if not rule or rule["board"] != kb.get_current_board() or not _candidate(conn, rule, now):
+                removed += conn.execute("DELETE FROM work_research_briefs WHERE rule_id=?", (key,)).rowcount
+    return removed
+
+
+def research_source_reader(conn, status):
+    """Use only articles read from the selected, hash-matched board snapshot."""
+    from functools import lru_cache
+    from hermes_cli.kanban_document_review import _attachment_version, _task_directory
+    from hermes_cli.kanban_learn import article_url
+    from hermes_cli.kanban_learn_review import _observation, _read
+
+    task = (status.get("plan") or status)["task_id"]
+    directory = _task_directory(conn, task)
+    sources = {}
+    for entry in status["files"]:
+        expected = entry["expected"]
+        if entry["role"] != "source" or (expected.get("origin") or {}).get("provider") != "work-research":
+            continue
+        aid = expected["attachment_id"]
+        try:
+            current, size, data = _attachment_version(conn, directory, aid, output=False)
+            if current == expected and size == len(data):
+                records = json.loads(data)["articles"]
+                if isinstance(records, list) and 1 <= len(records) <= 2 and all(isinstance(a, dict) for a in records):
+                    sources[aid] = records
+        except (ValueError, OSError, KeyError, TypeError, RuntimeError):
+            continue
+    read = lru_cache(maxsize=32)(_read)
+
+    def compare(version):
+        observations = []
+        for pin in sources.get(version["attachment_id"], []):
+            try:
+                url = article_url(pin["url"])
+                if "content_sha256" in pin and "selected_url" in pin:
+                    result = _observation({**pin, "canonical_url": url}, read)
+                    observations.append({"url": url, **result})
+                else:
+                    # The original format pinned identity and revision at the canonical URL.
+                    result = read(url)
+                    article = result.get("article", {})
+                    state = ("unchanged" if article.get("revision") == pin["revision"]
+                             and article.get("document_id") == pin["document_id"] else "needs_recheck")
+                    observations.append({"url": url, "state": state})
+            except (KeyError, ValueError, TypeError):
+                observations.append({"state": "unavailable"})
+        states = {o["state"] for o in observations}
+        overall = ("changed" if states & {"updated", "moved", "redirected", "different_document", "address_gone"}
+                   else "match" if states == {"unchanged"} else "unavailable")
+        return {"status": overall, "articles": observations}
+    return compare
 
 
 def attach(conn, work_id, plan_id, topic_id, revision, tenant):

@@ -6,13 +6,13 @@ import sqlite3
 from sqlite_support import read_only_db_uri
 
 
-_TABLES = {"document_search_filters", "document_search_scopes"}
+_TABLES = {"document_search_filters", "document_search_scopes", "work_research_briefs"}
 
 
 def has_search_tables(path):
     with closing(sqlite3.connect(read_only_db_uri(path), uri=True)) as conn:
         found = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN "
-                             "('task_attachments','tasks','document_search_scopes','document_search_filters')")
+                             "('task_attachments','tasks','document_search_scopes','document_search_filters','work_research_briefs')")
         names = {row[0] for row in found}
         return {"tasks", "task_attachments"} <= names and bool(names & _TABLES)
 
@@ -33,7 +33,7 @@ def strip_staged_search(path):
 
         conn.set_authorizer(permit)
         with conn:
-            for table in ("document_search_filters", "document_search_scopes"):
+            for table in ("document_search_filters", "document_search_scopes", "work_research_briefs"):
                 if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
                     conn.execute(f"DELETE FROM {table}")
                     if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
