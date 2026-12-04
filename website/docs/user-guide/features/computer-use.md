@@ -341,6 +341,15 @@ lists. Resuming from the panel only admits new requests. In a terminal, use
 `hermes config get computer_use.capture_after_policy` to inspect the policy.
 The Settings config editor and `hermes config set` can edit individual lists.
 
+On Windows and Linux, Hermes checks available physical memory before discovering
+the follow-up window or requesting a frame. Under the gateway's existing
+critical memory-pressure tier, the action receipt includes
+`follow_up_capture: deferred` and `follow_up_reason: critical_memory_pressure`.
+That observation is skipped. The next requested follow-up takes a new sample.
+WSL uses the Linux guest's available memory. An unavailable measurement leaves
+the usual observation policy in effect. Explicit capture requests keep their
+usual permission checks.
+
 App entries match the driver's app name exactly, ignoring case. `exclude_apps`
 takes priority over `allow_apps`. The defaults exclude named password managers
 and titles containing password or passkey terms. A null allow list permits all

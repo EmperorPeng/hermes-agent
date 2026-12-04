@@ -185,6 +185,8 @@ _PROPERTIES: dict[str, Any] = {
         "description": (
             "Request a follow-up capture of the same window after the action. The profile's "
             "capture_after_policy can withhold the image and elements while returning the action result. "
+            "Critical memory pressure can defer the observation. Use the action receipt; a deferred observation "
+            "does not mean the input failed and is not a reason to repeat it. "
             "If withheld, proceed with the action receipt or ask the operator before inspecting that window."
         ),
     },
