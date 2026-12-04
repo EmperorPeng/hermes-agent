@@ -394,7 +394,7 @@ def _restore_destination_epoch(dst: Path) -> int:
 
 @contextmanager
 def _restore_epoch_source(src: Path, dst: Path, retirements=None):
-    """Stage the epoch floor and destination's permanent session retirements before publication.
+    """Stage the epoch floor and destination's deletion and retention records before publication.
 
     Updating the destination after backup() would leave a crash window that
     reuses an older worker epoch. Never modify the user's source snapshot.
@@ -427,7 +427,8 @@ def _restore_epoch_source(src: Path, dst: Path, retirements=None):
                     ON CONFLICT(singleton) DO UPDATE SET epoch=excluded.epoch,
                     instance_id=excluded.instance_id""", (floor,))
             if retirements:
-                _restore_retirement.apply_retirements(conn, retirements, dst.parent)
+                _restore_retirement.apply_retirements(
+                    conn, retirements.permanent, dst.parent, pruned=retirements.pruned_cli)
             conn.commit()
         prepared.chmod(src.stat().st_mode)
         yield prepared
@@ -483,7 +484,7 @@ def _restore_db_pages(src: Path, dst: Path, before_publish: Optional[Callable[[]
                 dst_conn.execute("PRAGMA locking_mode=EXCLUSIVE")
                 dst_conn.execute("BEGIN EXCLUSIVE")
                 dst_conn.commit()
-                check_retirements(_restore_retirement.read_retirements(dst_conn))
+                check_retirements(_restore_retirement.read_restore_records(dst_conn))
         if publish is None:
             try:
                 # Force a WAL checkpoint so the backup starts from a clean

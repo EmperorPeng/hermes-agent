@@ -814,7 +814,8 @@ def _import_zip(args, source, *, encrypted=False, ledger=None) -> Optional[int]:
                 return 1
             members.remove("state.db")
             members.insert(0, "state.db")
-            print(f"Applying {len(ledger.records)} permanent session deletion records during restore.")
+            print(f"Applying {len(ledger.records)} permanent session deletions and "
+                  f"{len(ledger.pruned)} expired CLI session records during restore.")
         selection_overwrites = False
         if selected:
             if getattr(args, "keep_host", False) or getattr(args, "messaging_off", False):
