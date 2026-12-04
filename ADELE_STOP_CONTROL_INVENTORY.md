@@ -70,6 +70,8 @@ hermes adele-control status --fleet-id adele-local --gateway-home /home/operator
 - 상태 응답의 `codex_usage`는 예약이 활성인지 또는 종료 미확인 보류가 있는지 보여 준다. `reconcile-codex`는 `adele-codex-usage-reconcile` 권한이 있는 운영자가 공급자 결과를 확인한 후 사용한다. 서명 대상은 동일한 `adele-stop-v1` 규칙으로 `verb`에 `adele-codex-usage-reconcile`을 넣는다. 요청 필드는 `fleet_id`, `key_id`, `request_id`, `hold_id`, `evidence_ref`, `signature`이다. 일치하는 보류만 해제할 수 있으며 전역 중지 상태는 계속 적용된다. 재가동 검토의 `codex_model_operations` 관측은 활성 Codex App Server 예약을 확인한다.
 - 운영자가 보관한 공급자 종료 이벤트가 있으면 같은 접속 옵션으로 `hermes adele-control reconcile-codex-prepare --fleet-id FLEET --gateway-home HOME --key-id KEY --hold-id HOLD`를 사용한다. 표준 입력은 UTF-8 JSON 이벤트 하나이며 최대 1 MiB다. 명령은 현재 플릿에서 해당 보류를 다시 조회한다. App Server의 `turn/completed`는 스레드·턴 ID와 종료 상태를, Responses 스트림은 응답 ID와 종료 이벤트 종류·상태를 대조한다. 턴 ID를 확보하지 못한 보류, 활성 예약, 불일치 이벤트에는 서명안을 생성하지 않는다.
 - `prepared` 결과에는 종료 상태, 대상 턴 및 서명할 `result.sign`이 담긴다. `evidence_ref`는 입력 원본 바이트의 SHA-256이다. 이벤트 원문은 호출자 쪽에서만 처리한다. 운영자가 원문 출처를 확인하고 해당 서명안을 서명한 뒤 기존 `reconcile-codex` 명령에 제출해야 보류가 해제된다. 준비 명령은 공급자 계정에 접속하거나 보류 상태를 변경하지 않는다.
+- 서명된 해제 요청 JSON을 보관하면 다음 예약이 시작된 뒤에도 같은 플릿·Gateway 프로필에서 `hermes adele-control codex-receipt --fleet-id FLEET --gateway-home HOME`에 그 JSON을 표준 입력으로 전달해 처리 결과를 조회할 수 있다. 조회 시점에도 원래 운영자 키에 해제 권한이 있어야 한다. 영수증은 `operator_reconciled`, 예약 ID, 작업 종류, 해제 시각, 서명된 결정의 SHA-256을 반환한다. 같은 해제 요청을 다시 제출하면 이미 기록한 결과를 반환한다. 조회와 재제출 모두 진행 중인 다른 예약에 영향을 주지 않는다.
+- 호스트 감사 저장소에는 원래 요청, 대화, 공급자 이벤트, 스레드·턴 ID를 복사하지 않는다. 해결 뒤 180일이 지나면 영수증 조회가 만료되고 실행 중인 Gateway의 정기 정리에서 삭제된다. 미해결 보류는 정리 대상에서 제외한다. 보관 기능이 생기기 전에 덮어쓴 예약은 복구할 수 없다. 이전 형식의 기록에는 처리 프로필이 없어 과거 영수증으로 이관하지 않는다.
 
 ### Kanban 카드 상태 조회
 

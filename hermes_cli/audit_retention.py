@@ -12,6 +12,7 @@ from utils.files import fsync_directory, unlink_files_older_than
 
 
 _holder = threading.local()
+AUDIT_RETENTION_DAYS = 180
 
 
 def audit_file_lock(path):
@@ -38,7 +39,7 @@ def sweep_audit_files(base, recognize, *, backups=0, temp_prefix, parse_timestam
     if base.parent.resolve() != base.parent or base.with_suffix(".lock").is_symlink():
         return
     unlink_files_older_than(base.parent, temp_prefix + "*.tmp", 24 * 3600)
-    cutoff = datetime.now(UTC) - timedelta(days=180)
+    cutoff = datetime.now(UTC) - timedelta(days=AUDIT_RETENTION_DAYS)
     for index in range(backups + 1):
         path = base.with_name(f"{base.name}.{index}") if index else base
         if path.is_file() and not path.is_symlink():

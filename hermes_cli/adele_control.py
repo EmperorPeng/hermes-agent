@@ -39,6 +39,7 @@ _VERBS = {
     "review": "adele-recovery-review",
     "rearm": "adele-rearm",
     "reconcile-codex": "adele-codex-usage-reconcile",
+    "codex-receipt": "adele-codex-usage-receipt",
     "reconcile-tool": "adele-tool-dispatch-reconcile",
     "observe-tool-exit": "adele-tool-exit-observe",
 }
@@ -243,6 +244,10 @@ def _local_request(args, params) -> dict:
             return _response(args, params, "rejected", code=code)
     if result.get("fleet_id") != args.fleet_id:
         return _response(args, params, "unconfirmed", code="fleet_unverified")
+    if args.action == "codex-receipt":
+        if _confirmed_codex_receipt(params, result):
+            return _response(args, params, "available", result=result)
+        return _response(args, params, "unconfirmed", code="codex_receipt_unavailable")
     if args.action == "document-passages":
         if _valid_passages_reply(params, result):
             return _response(args, params, "available", result=result)
@@ -468,6 +473,14 @@ def _matches_receipt(action, params, result) -> bool:
             and result.get("outcome") == params["outcome"])
 
 
+def _confirmed_codex_receipt(params, result):
+    from hermes_cli.kanban_operator_review import review_digest
+    return (result.get("state") == "available" and result.get("resolution") == "operator_reconciled"
+            and result.get("hold_id") == params.get("hold_id") and result.get("request_id") == params["request_id"]
+            and result.get("decision_sha256") == review_digest(params) and _identifier(result.get("operation"))
+            and _identifier(result.get("resolved_at")))
+
+
 def _valid_passages_reply(params, result):
     from hermes_cli.kanban_operator_review import review_digest
     return (result.get("state") == "available" and result.get("request_id") == params["request_id"]
@@ -489,6 +502,8 @@ def _valid_wsl_response(args, params, value, returncode: int) -> bool:
         result = value.get("result")
         if not isinstance(result, dict) or result.get("fleet_id") != args.fleet_id:
             return False
+        if args.action == "codex-receipt":
+            return outcome == "available" and _confirmed_codex_receipt(params, result)
         if args.action == "document-passages":
             return outcome == "available" and _valid_passages_reply(params, result)
         if args.action in ("document-inspect", "document-publish"):
@@ -760,7 +775,7 @@ def command(args) -> int:
 
 def _add_arguments(parser) -> None:
     parser.add_argument("action", choices=(*_VERBS, "approval-status", "stop-status", "reconcile-codex-prepare", *_RUN_PROPOSALS),
-                        help="Supply signed requests for mutations, approval-status, stop-status and task-stop-check on stdin")
+                        help="Supply signed JSON on stdin for mutations, codex-receipt, approval-status, stop-status and task-stop-check")
     parser.add_argument("--fleet-id", required=True, help="Fleet identity configured by the operator")
     parser.add_argument("--request-id", help="Optional correlation ID for a query or a locally prepared proposal")
     parser.add_argument("--board", help="Explicit Kanban board slug for a card query")
