@@ -650,6 +650,10 @@ chats decide who replies: [Bot Mode: A Roster of Agents](./bot-mode.md).
 - **Custom zoom shortcuts** — zoom the interface in half-step increments for finer control over text size.
 - **UI language switcher** — change the app's interface language in-app: English, Simplified Chinese (zh-Hans), Traditional Chinese (zh-Hant), Japanese, Arabic (RTL), and Russian.
 
+### Opening an approval notification
+
+Click the body of a Windows approval notification to open its conversation. If several requests are pending there, Hermes brings the request named by that notification to the front of the approval stack. You can review it before choosing an answer. If Hermes can no longer find that request in the original window, it tells you so.
+
 ### Sessions & profiles
 
 - **Session-list overhaul** — a reworked session list with archiving and general session hygiene to keep the list manageable as it grows.

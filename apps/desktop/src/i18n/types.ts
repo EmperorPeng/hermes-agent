@@ -519,6 +519,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     native: {
       approvalTitle: string
       approvalTitleNamed: (session: string) => string
+      approvalUnavailable: string
       approveAction: string
       rejectAction: string
       accessTitle: string

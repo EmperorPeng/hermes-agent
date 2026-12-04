@@ -9,6 +9,7 @@ import { commandFocusedTerminal, wordEraseFocusedTerminal } from '@/app/right-si
 import { openConnectionDoneLink } from '@/components/assistant-ui/connector-tool'
 import { $diskPluginsScanPending } from '@/contrib/runtime-loader'
 import { getSession } from '@/hermes'
+import { translateNow } from '@/i18n'
 import { resolveDeepLinkAction } from '@/lib/deeplink-routes'
 import { pathFromHermesDeepLink, resolveHermesOpenPath } from '@/lib/hermes-open-target'
 import { storedSessionIdForNotification } from '@/lib/session-ids'
@@ -32,7 +33,9 @@ import {
 } from '@/store/native-notifications'
 import { requestPluginCatalogInstallFromDeepLink } from '@/store/plugin-catalog-install'
 import { openPluginInstallRequest } from '@/store/plugin-install-request'
+import { notify } from '@/store/notifications'
 import { openFolderAsProject } from '@/store/projects'
+import { $approvalNoticeFocus, revealApprovalNotice } from '@/store/prompts'
 import {
   $selectedStoredSessionId,
   forgetSessionOwnerHintsForSession,
@@ -439,11 +442,22 @@ export function useDesktopIntegrations({
   // on screen. Runtime id is translated to the stored id the chat route is
   // keyed by; action buttons resolve in place.
   useEffect(() => {
-    const unsubscribe = window.hermesDesktop?.onFocusSession?.(sessionId => {
+    const unsubscribe = window.hermesDesktop?.onFocusSession?.((sessionId, target) => {
       if (sessionId) {
         // Reloads and runtime recovery can leave only the shared mirror bound.
         const viaLocalMap = storedSessionIdForNotification(sessionId, runtimeIdByStoredSessionId.current)
-        const storedId = viaLocalMap !== sessionId ? viaLocalMap : (storedSessionIdForRuntimeId(sessionId) ?? sessionId)
+        const storedId = target?.storedSessionId ??
+          (viaLocalMap !== sessionId ? viaLocalMap : (storedSessionIdForRuntimeId(sessionId) ?? sessionId))
+        $approvalNoticeFocus.set(null)
+        if (target?.approvalRequest) {
+          const runtime = target.runtimeSessionId
+          const liveOwner = runtime && (storedSessionIdForRuntimeId(runtime) ??
+            storedSessionIdForNotification(runtime, runtimeIdByStoredSessionId.current))
+          if (!runtime || liveOwner !== storedId || !revealApprovalNotice(runtime, target.approvalRequest)) {
+            notify({ kind: 'info', message: translateNow('notifications.native.approvalUnavailable') })
+            if (!target.storedSessionId) { return }
+          }
+        }
 
         // A notification reveals a tab; it must not reclassify a Bot chat.
         const scope =

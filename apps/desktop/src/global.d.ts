@@ -17,7 +17,7 @@ import type { DocumentAction, DocumentResult, DocumentSelection } from '../elect
 import type { ScreenshotApi } from '../electron/command-screenshot-types'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
 import type { MachineProfile } from '../electron/machine-profile'
-import type { HermesNotification } from '../electron/notification-types'
+import type { HermesNotification, NotificationFocus } from '../electron/notification-types'
 import type { KeepAwakeMode } from '../electron/power-save'
 import type { MinimizeToTrayStatus } from '../electron/minimize-to-tray'
 import type { PresenceSnapshot } from '../electron/presence'
@@ -769,7 +769,7 @@ declare global {
        *  Electron re-checks containment and refuses unified-package halves. */
       removeDesktopPlugin?: (payload: { name: string }) => Promise<{ ok: boolean; path?: string; error?: string }>
       onWindowStateChanged?: (callback: (payload: HermesWindowState) => void) => () => void
-      onFocusSession?: (callback: (sessionId: string) => void) => () => void
+      onFocusSession?: (callback: (sessionId: string, target?: NotificationFocus) => void) => () => void
       onNotificationAction?: (callback: (payload: { actionId: string; sessionId?: string }) => void) => () => void
       /** Plugin (and other session-less) notification body/action activation. */
       onNotificationActivate?: (

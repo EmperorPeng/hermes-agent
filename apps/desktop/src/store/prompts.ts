@@ -272,6 +272,21 @@ $approvalQueues.listen(queues => {
   )
 })
 const $approvalStackSizes = atom<Record<string, number>>({})
+export const $approvalNoticeFocus = atom<{ sessionId: string; card: string } | null>(null)
+
+/** Bring an explicitly opened notification's live card to the front of its local stack. */
+export function revealApprovalNotice(sessionId: string, card: string): boolean {
+  const queues = $approvalQueues.get()
+  const key = keyFor(sessionId)
+  const queue = queues[key]
+  const index = queue?.findIndex(item => approvalCardKey(item) === card) ?? -1
+  if (!queue || index < 0) { return false }
+  if (index > 0) {
+    $approvalQueues.set({ ...queues, [key]: [queue[index]!, ...queue.slice(0, index), ...queue.slice(index + 1)] })
+  }
+  $approvalNoticeFocus.set({ sessionId, card })
+  return true
+}
 // A replay started before a response/reset cannot resurrect the answered card.
 let approvalRevision = 0
 const sessionApprovalRevisions = new Map<string, number>()
@@ -283,6 +298,7 @@ const approval = {
   reset() {
     approvalRevision += 1
     sessionApprovalRevisions.clear()
+    $approvalNoticeFocus.set(null)
     $approvalStackSizes.set({})
     $approvalQueues.set({})
   },
@@ -349,6 +365,10 @@ const approval = {
     }
 
     if (changed) {
+      const focus = $approvalNoticeFocus.get()
+      if (focus && !next[keyFor(focus.sessionId)]?.some(item => approvalCardKey(item) === focus.card)) {
+        $approvalNoticeFocus.set(null)
+      }
       $approvalQueues.set(next)
     }
   }
