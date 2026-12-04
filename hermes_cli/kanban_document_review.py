@@ -169,12 +169,48 @@ def start_document(conn, plan_id: str, *, assignee: str | None, author: str) -> 
             "card with kanban_attach. Submit kanban_request_review with your findings and metadata.document."
             "output_attachment_id set to the new attachment ID."
         )
+        if inputs.get("render_engine"):
+            body += (
+                f" Render the submitted DOCX with docx_render.py --engine {inputs['render_engine']}. "
+                "Inspect the page images and attach preview.pdf and render.json to this production card. "
+                "In metadata.document.render include pdf_attachment_id and receipt_attachment_id."
+            )
         child = kb.create_task(conn, title=f"Produce DOCX: {plan['title']}", body=body,
                                assignee=assignee, created_by=author, parents=(plan_id,), creator_task_id=plan_id,
                                workspace_kind="scratch", skills=["microsoft-office"], completion_contract=CONTRACT)
         kb._append_event(conn, child, "document_production_started", binding)
         kb._append_event(conn, plan_id, "document_production_created", {**binding, "production_task_id": child})
         return child
+
+
+def _render_versions(conn, directory, spec, versions, output_id, required_engine):
+    if not isinstance(spec, dict):
+        raise ValueError("Supply the PDF and renderer receipt attachment IDs in metadata.document.render")
+    files = {}
+    for role in ("pdf", "receipt"):
+        aid = spec.get(role + "_attachment_id")
+        if type(aid) is not int or aid < 1 or aid in versions or any(v["attachment_id"] == aid for v in files.values()):
+            raise ValueError("Render evidence needs two distinct attachments separate from the document and its inputs")
+        version, size, data = _attachment_version(conn, directory, aid, output=False)
+        if size != len(data):
+            raise ValueError("Render evidence differs from its attachment record")
+        if role == "pdf":
+            if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-1024:]:
+                raise ValueError("The attached preview must be a PDF")
+        else:
+            if len(data) > 65536:
+                raise ValueError("Render receipt exceeds 64 KiB")
+            receipt = json.loads(data)
+        files[role] = version
+    if (not isinstance(receipt, dict) or receipt.get("engine") not in ("word", "libreoffice")
+            or (required_engine and receipt["engine"] != required_engine)
+            or not isinstance(receipt.get("engine_version"), str) or not receipt["engine_version"].strip()
+            or type(receipt.get("page_count")) is not int or receipt["page_count"] < 1
+            or receipt.get("output_sha256") != versions[output_id]["sha256"]
+            or receipt.get("pdf_sha256") != files["pdf"]["sha256"]):
+        raise ValueError("The render receipt must identify the selected DOCX, preview PDF, engine, version and pages")
+    return {**files, "engine": receipt["engine"], "engine_version": receipt["engine_version"],
+            "page_count": receipt["page_count"]}
 
 
 def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, contract: str) -> dict:
@@ -187,7 +223,11 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
     directory = input_directory = _task_directory(conn, task_id)
     binding = None
     reviewer = None
+    render_engine = None
     if contract == PLAN_CONTRACT:
+        render_engine = spec.get("render_engine")
+        if render_engine not in (None, "word", "libreoffice") or "render" in spec:
+            raise ValueError("Choose word or libreoffice in the plan; submit render evidence on the production card")
         importance = spec.get("importance", "standard")
         if importance not in ("standard", "important-customer"):
             raise ValueError("Document importance must be standard or important-customer")
@@ -198,7 +238,7 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
         elif "reviewer_profile" in spec:
             raise ValueError("Set importance to important-customer to designate an independent reviewer")
     if contract == CONTRACT:
-        if "importance" in spec or "reviewer_profile" in spec:
+        if "importance" in spec or "reviewer_profile" in spec or "render_engine" in spec:
             raise ValueError("Select the document review policy in the production plan before signing")
         started = conn.execute("SELECT payload FROM task_events WHERE task_id=? AND kind='document_production_started'",
                                (task_id,)).fetchone()
@@ -211,6 +251,7 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
                 raise ValueError("Production inputs come from the signed plan. Supply only the output attachment ID.")
             approved = plan_metadata["document_versions"]
             reviewer = approved.get("independent_reviewer")
+            render_engine = approved.get("render_engine")
             sources = [item["attachment_id"] for item in approved["sources"]]
             template = approved["template"]["attachment_id"] if approved["template"] else None
             input_directory = _task_directory(conn, binding["task_id"])
@@ -237,6 +278,10 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
                 "template": versions.get(template)}
     if reviewer:
         manifest["independent_reviewer"] = reviewer
+    if render_engine:
+        manifest["render_engine"] = render_engine
+    if contract == CONTRACT and ("render" in spec or render_engine):
+        manifest["render"] = _render_versions(conn, directory, spec.get("render"), versions, output, render_engine)
     if binding:
         if manifest["sources"] != approved["sources"] or manifest["template"] != approved["template"]:
             raise ValueError("The original source or template differs from the signed plan")
@@ -271,8 +316,11 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
         roles.insert(0, ("output", versions["output"]))
     if versions["template"]:
         roles.append(("template", versions["template"]))
+    render = versions.get("render")
+    if render:
+        roles.extend((("render_pdf", render["pdf"]), ("render_receipt", render["receipt"])))
     for role, expected in roles:
-        location = directory if role == "output" else input_directory
+        location = input_directory if role in ("source", "template") else directory
         entry = {"role": role, "task_id": location.name, "expected": expected}
         try:
             observed, size, _ = _attachment_version(conn, location, expected["attachment_id"], output=role == "output")
@@ -287,6 +335,6 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
     from hermes_cli.kanban_document_quality import quality_status
     return {"task_id": task_id, "card_status": card["status"], "review_event_id": review["id"],
             "review_run_id": review["run_id"], "approval_event_id": approval[0] if approval else None,
-            "plan": plan, "files_match": all(entry["status"] == "match" for entry in files), "files": files,
+            "plan": plan, "render": render, "files_match": all(entry["status"] == "match" for entry in files), "files": files,
             "saved_copies": [json.loads(row[0]) for row in saved],
             "independent_review": quality_status(conn, task_id, review["id"]) if plan and versions.get("independent_reviewer") else None}

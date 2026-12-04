@@ -198,6 +198,22 @@ At submission and at signed completion Hermes compares the original source and t
 the plan approval. Use `hermes kanban document-status PRODUCTION_ID` to see the plan receipt,
 the card that owns each file, and whether the saved bytes still match.
 
+**Page layout evidence.** In the plan handoff, set `metadata.document.render_engine` to
+`word` for desktop Microsoft Word on Windows or `libreoffice` for Writer. This binds the
+renderer choice to the signed plan. The producer runs the Office skill's `docx_render.py` on
+the saved DOCX, inspects the page images and attaches both `preview.pdf` and `render.json`
+to the production card. For example, if the output is attachment 3, the preview is 4, and
+the receipt is 5, use the following review metadata:
+
+```json
+{"document":{"output_attachment_id":3,"render":{"pdf_attachment_id":4,"receipt_attachment_id":5}}}
+```
+
+Hermes compares the receipt's DOCX and PDF hashes to the board copies at handoff and signed
+completion. The receipt records the engine version and page count reported by the renderer.
+The reviewer can open the referenced PDF and record visual findings by page. Plans without
+a required renderer can include the same evidence voluntarily.
+
 ### Independent review for important customer documents
 
 Select the quality route in the plan handoff before signing. For example, with a reviewer profile

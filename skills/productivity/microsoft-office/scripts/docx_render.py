@@ -113,11 +113,11 @@ def render(path, outdir, engine, expected_hash):
                     page.close()
         finally:
             document.close()
-        result = {"engine": engine, "engine_version": engine_version, "output_sha256": digest,
-                  "pdf": str(pdf), "pdf_sha256": hashlib.sha256(pdf.read_bytes()).hexdigest(),
-                  "page_count": len(pages), "pages": pages}
-        (output / "render.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-        return result
+        receipt = {"engine": engine, "engine_version": engine_version, "output_sha256": digest,
+                   "pdf_sha256": hashlib.sha256(pdf.read_bytes()).hexdigest(), "page_count": len(pages)}
+        receipt_path = output / "render.json"
+        receipt_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+        return {**receipt, "receipt": str(receipt_path), "pdf": str(pdf), "pages": pages}
     except BaseException:
         shutil.rmtree(output)
         raise

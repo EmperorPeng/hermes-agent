@@ -162,7 +162,7 @@ def source_impact(review, directory, remote_readers, derived):
     root = _project_root(directory) if directory else None
     originals = []
     for entry in review["files"]:
-        if entry["role"] == "output":
+        if entry["role"] not in ("source", "template"):
             continue
         version = entry["expected"]
         originals.append({"role": entry["role"], "attachment_id": version["attachment_id"],
