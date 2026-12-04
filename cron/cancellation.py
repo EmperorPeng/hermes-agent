@@ -30,6 +30,7 @@ from cron.executions import cancellable_execution
 _MARKER_TTL_SECONDS = 24 * 3600
 
 _DEFAULT_REASON = "cancelled on request (hermes cron cancel)"
+_UNBOUND_VERSION = object()
 
 
 def _cancels_dir() -> Path:
@@ -152,14 +153,19 @@ class CancelRequest:
     source itself through the cancellation event protocol.
     """
 
-    def __init__(self, execution_id: str, *, observe_fleet_stop: bool = False) -> None:
+    def __init__(
+        self, execution_id: str, *, observe_fleet_stop: bool = False,
+        fleet_stop_version: str | None | object = _UNBOUND_VERSION,
+    ) -> None:
         self.execution_id = str(execution_id or "")
         self._observe_fleet_stop = observe_fleet_stop
         self._fleet_stop_seen = False
+        self._fleet_version_bound = fleet_stop_version is not _UNBOUND_VERSION
+        self.fleet_stop_version = fleet_stop_version if isinstance(fleet_stop_version, str) else None
         self._reason: Optional[str] = None
 
     def is_set(self) -> bool:
-        if self._fleet_stop_seen or cancel_requested(self.execution_id):
+        if self._fleet_stop_seen:
             return True
         if self._observe_fleet_stop:
             try:
@@ -168,9 +174,16 @@ class CancelRequest:
                 state = read_fleet_stop()
             except Exception as exc:
                 raise CancellationStateUnavailable("Adele fleet stop state could not be verified") from exc
-            if state is not None and state.latched:
+            version = state.execution_version if state is not None else None
+            if (
+                (state is not None and state.latched)
+                or (self._fleet_version_bound and version != self.fleet_stop_version)
+            ):
                 self._fleet_stop_seen = True
-        return self._fleet_stop_seen
+            if not self._fleet_version_bound:
+                self.fleet_stop_version = version
+                self._fleet_version_bound = True
+        return self._fleet_stop_seen or cancel_requested(self.execution_id)
 
     def set(self) -> None:  # pragma: no cover — protocol shape only
         raise NotImplementedError("a cancel request is set by the requesting process, not the run")

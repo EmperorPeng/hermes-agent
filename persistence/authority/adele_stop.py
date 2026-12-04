@@ -7,6 +7,7 @@ caller that service has already authenticated and authorized.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sqlite3
 import stat
@@ -15,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from hermes_cli.sqlite_util import open_db, transaction
+from hermes_cli.sqlite_util import add_column_if_missing, open_db, transaction
 
 _DIRECTORY = "adele-control"
 _DATABASE = "stop.db"
@@ -36,6 +37,10 @@ class StopState:
     state_revision: int
     latched: bool
     engaged_at: str
+
+    @property
+    def execution_version(self) -> str:
+        return f"{self.authority_epoch}:{self.generation}"
 
 
 def _database(root: Path) -> Path | None:
@@ -114,6 +119,54 @@ def _create_schema(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _ensure_recovery_schema(conn: sqlite3.Connection) -> None:
+    # First-generation stop-only stores already have their receipt rows.
+    add_column_if_missing(conn, "stop_requests", "command", "command TEXT NOT NULL DEFAULT 'stop'")
+    add_column_if_missing(conn, "stop_requests", "latched", "latched INTEGER NOT NULL DEFAULT 1")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS stop_recovery_reviews (
+            review_id TEXT PRIMARY KEY,
+            authority_epoch TEXT NOT NULL,
+            generation INTEGER NOT NULL,
+            state_revision INTEGER NOT NULL,
+            reviewer TEXT NOT NULL,
+            evidence_ref TEXT NOT NULL,
+            reviewed_at TEXT NOT NULL
+        )
+    """)
+
+
+def _request_receipt(
+    conn: sqlite3.Connection, *, subject: str, request_id: str, command: str, meaning: str,
+) -> StopState | None:
+    row = conn.execute("SELECT * FROM stop_requests WHERE subject=? AND request_id=?",
+                       (subject, request_id)).fetchone()
+    if row is None:
+        return None
+    if row["command"] != command or row["meaning"] != meaning:
+        raise StopControlConflict("Adele control request ID was reused with different meaning")
+    return StopState(row["authority_epoch"], row["generation"], row["state_revision"],
+                     bool(row["latched"]), row["engaged_at"])
+
+
+def _save_receipt(
+    conn: sqlite3.Connection, subject: str, request_id: str, command: str, meaning: str,
+    state: StopState,
+) -> None:
+    conn.execute(
+        """INSERT INTO stop_requests (subject, request_id, command, meaning, authority_epoch,
+                                      generation, state_revision, engaged_at, latched)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (subject, request_id, command, meaning, state.authority_epoch, state.generation,
+         state.state_revision, state.engaged_at, int(state.latched)),
+    )
+
+
+def _validate_identifier(value: str) -> None:
+    if not isinstance(value, str) or not value.strip() or len(value) > 256:
+        raise ValueError("Adele control identifiers must be nonempty and bounded")
+
+
 def _stop_writer(root: Path) -> tuple[sqlite3.Connection, bool]:
     directory = root / _DIRECTORY
     try:
@@ -138,8 +191,7 @@ def record_emergency_stop(
 ) -> tuple[StopState, bool]:
     """Latch the fleet and atomically record the receipt for this authorized request."""
     for value in (subject, request_id):
-        if not isinstance(value, str) or not value.strip() or len(value) > 256:
-            raise ValueError("Adele stop subject and request ID must be nonempty and bounded")
+        _validate_identifier(value)
     if not isinstance(reason, str) or len(reason) > 1024:
         raise ValueError("Adele stop reason must be a string of at most 1024 characters")
     # The receipt needs the meaning for dedupe. Keeping a digest avoids retaining
@@ -150,16 +202,11 @@ def record_emergency_stop(
         with transaction(writer, immediate=True) as conn:
             if created:
                 _create_schema(conn)
-            prior = conn.execute(
-                "SELECT * FROM stop_requests WHERE subject=? AND request_id=?",
-                (subject, request_id),
-            ).fetchone()
+            _ensure_recovery_schema(conn)
+            prior = _request_receipt(conn, subject=subject, request_id=request_id,
+                                     command="stop", meaning=meaning)
             if prior is not None:
-                if prior["meaning"] != meaning:
-                    raise StopControlConflict("Adele stop request ID was reused with different meaning")
-                receipt = StopState(prior["authority_epoch"], prior["generation"],
-                                    prior["state_revision"], True, prior["engaged_at"])
-                return receipt, True
+                return prior, True
 
             previous = None if created else _current(conn)
             state = StopState(
@@ -174,11 +221,91 @@ def record_emergency_stop(
                      state_revision=excluded.state_revision, latched=1, engaged_at=excluded.engaged_at""",
                 (state.authority_epoch, state.generation, state.state_revision, state.engaged_at),
             )
-            conn.execute(
-                """INSERT INTO stop_requests VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (subject, request_id, meaning, state.authority_epoch, state.generation,
-                 state.state_revision, state.engaged_at),
-            )
+            _save_receipt(conn, subject, request_id, "stop", meaning, state)
             return state, False
     except (OSError, sqlite3.Error) as exc:
         raise StopStateUnavailable("Unable to record Adele fleet stop") from exc
+
+
+def _open_existing_writer(root: Path) -> sqlite3.Connection:
+    path = _database(root)
+    if path is None:
+        raise StopControlConflict("Adele fleet stop has not been provisioned")
+    return _existing_database(path, read_only=False)
+
+
+def _require_current_stop(state: StopState, authority_epoch: str, generation: int) -> None:
+    if state.authority_epoch != authority_epoch:
+        raise StopControlConflict("Adele recovery refers to a stale authority")
+    if state.generation != generation:
+        raise StopControlConflict("Adele recovery refers to a stale stop generation")
+    if not state.latched:
+        raise StopControlConflict("Adele fleet stop is not active")
+
+
+def record_recovery_review(
+    root: Path, *, reviewer: str, authority_epoch: str, generation: int, evidence_ref: str,
+) -> str:
+    """Persist the reference to a completed review verified by the recovery authority.
+
+    Only the trusted recovery service may call this after checking the cause,
+    executor dispositions, external effects, and scope. A transport request's
+    unverified evidence reference is insufficient.
+    """
+    for value in (reviewer, authority_epoch, evidence_ref):
+        _validate_identifier(value)
+    if type(generation) is not int or generation < 1:
+        raise ValueError("Invalid Adele stop generation")
+    try:
+        with transaction(_open_existing_writer(root), immediate=True) as conn:
+            _ensure_recovery_schema(conn)
+            state = _current(conn)
+            _require_current_stop(state, authority_epoch, generation)
+            review_id = uuid4().hex
+            conn.execute(
+                """INSERT INTO stop_recovery_reviews
+                   (review_id, authority_epoch, generation, state_revision, reviewer, evidence_ref, reviewed_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (review_id, authority_epoch, generation, state.state_revision, reviewer,
+                 evidence_ref, datetime.now(UTC).isoformat()),
+            )
+            return review_id
+    except (OSError, sqlite3.Error) as exc:
+        raise StopStateUnavailable("Unable to record Adele recovery review") from exc
+
+
+def record_rearm(
+    root: Path, *, subject: str, request_id: str, authority_epoch: str, generation: int, review_id: str,
+) -> tuple[StopState, bool]:
+    """Release the latch in a new generation after a verified review."""
+    for value in (subject, request_id, authority_epoch, review_id):
+        _validate_identifier(value)
+    if type(generation) is not int or generation < 1:
+        raise ValueError("Invalid Adele stop generation")
+    meaning = hashlib.sha256(json.dumps([authority_epoch, generation, review_id]).encode("utf-8")).hexdigest()
+    try:
+        with transaction(_open_existing_writer(root), immediate=True) as conn:
+            _ensure_recovery_schema(conn)
+            prior = _request_receipt(conn, subject=subject, request_id=request_id,
+                                     command="rearm", meaning=meaning)
+            if prior is not None:
+                return prior, True
+            previous = _current(conn)
+            _require_current_stop(previous, authority_epoch, generation)
+            reviewed = conn.execute(
+                """SELECT 1 FROM stop_recovery_reviews WHERE review_id=? AND authority_epoch=?
+                   AND generation=? AND state_revision=?""",
+                (review_id, authority_epoch, generation, previous.state_revision),
+            ).fetchone()
+            if reviewed is None:
+                raise StopControlConflict("Adele recovery requires a current verified review")
+            state = StopState(authority_epoch, generation + 1, previous.state_revision + 1,
+                              False, previous.engaged_at)
+            conn.execute(
+                "UPDATE stop_state SET latched=0, generation=?, state_revision=? WHERE singleton=1",
+                (state.generation, state.state_revision),
+            )
+            _save_receipt(conn, subject, request_id, "rearm", meaning, state)
+            return state, False
+    except (OSError, sqlite3.Error) as exc:
+        raise StopStateUnavailable("Unable to record Adele fleet rearm") from exc

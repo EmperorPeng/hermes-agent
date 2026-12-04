@@ -66,11 +66,14 @@ def run_canonical_job(job, *, extra_prompt=None, cancel_event=None, execution_id
               'extra_prompt': extra_prompt}
     root = get_hermes_home() / 'cron' / 'admissions'
     journal = journal_path(params['job_id'], params['request_id'])
-    record = {'params': params, 'receipt': None}
+    stop_version = job.get('_adele_stop_version')
+    record = {'params': params, 'receipt': None, 'adele_stop_version': stop_version}
     if journal.exists():
         record = json.loads(journal.read_text(encoding='utf-8-sig'))
         if record['params'] != params:
             raise CronExecutionUnknown('cron admission identity conflict')
+        if record.get('adele_stop_version') != stop_version:
+            raise CronExecutionUnknown('cron admission predates the current Adele stop generation')
     attempted = journal.exists()
     owner = owner_for_home(get_hermes_home())
 
@@ -158,6 +161,7 @@ def reconcile_pending(*, allow_connect=True):
     With allow_connect=False, a headless tick leaves durable receipts for the next
     live owner instead of ensuring or spawning a gateway.
     """
+    from agent.estop import fleet_execution_is_current
     from gateway.session_cron import owner_for_home, operation
     from hermes_constants import get_hermes_home
     from hermes_cli.gateway_client import connect_gateway
@@ -185,6 +189,11 @@ def reconcile_pending(*, allow_connect=True):
                 # The firer booked this attempt's terminal outcome itself (ownership lost, shutdown
                 # interrupt, a crashed tail): the receipt is not a result to save or deliver again.
                 journal.unlink(missing_ok=True)
+                continue
+            stop_version = record.get('adele_stop_version')
+            if not fleet_execution_is_current(stop_version):
+                # Keep evidence for recovery instead of replaying delivery or
+                # promoting an old result into the current job's final status.
                 continue
             if 'refusal' in record:
                 state = {'status': 'terminal', 'result': record['refusal'], 'job': record['job']}
@@ -217,9 +226,12 @@ def reconcile_pending(*, allow_connect=True):
                     record['pause_recorded'] = _pause_identity(pause_job(params['job_id'], reason=reason))
                     atomic_json_write(journal, record, mode=0o600, fsync_dir=True)
                 continue
+            if not fleet_execution_is_current(stop_version):
+                continue
             success, output, answer, error = state['result']
             job = dict(state['job'], **(state.get('job_flags') or {}))
             job['execution_id'] = params['request_id']
+            job['_adele_stop_version'] = stop_version
             # The same result verdicts as the ordinary tail: an agent-declared [CRON_FAILURE] and a
             # blank answer are failures, whichever process books them.
             success, error, declared = _apply_agent_failure_marker(job, success, error, answer)

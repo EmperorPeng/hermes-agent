@@ -1821,6 +1821,14 @@ def _deliver_result(
     ``failure_deliver`` override when present (NS-788). Returns None on success, else an error."""
     job.pop("_bot_chat_delivery_receipts", None)
     job.pop("_notification_all_targets_suppressed", None)
+    if job.get("execution_id"):
+        from agent.estop import fleet_execution_is_current
+
+        # A pending result may outlive a stop and rearm or an authority restart.
+        # A claim on the delivery row does not authorize sending that result.
+        if not fleet_execution_is_current(job.get("_adele_stop_version")):
+            job["_notification_all_targets_suppressed"] = True
+            return None
     skipped: list = []
     targets = _resolve_delivery_targets(job, for_failure=for_failure, skipped=skipped)
     if not targets:

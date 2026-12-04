@@ -62,6 +62,14 @@ def read_fleet_stop() -> StopState | None:
     return read_stop_state(_canonical_root())
 
 
+def fleet_execution_is_current(version: str | None) -> bool:
+    """Check that a saved execution can still publish under the current latch."""
+    state = read_fleet_stop()
+    if state is None:
+        return version is None
+    return not state.latched and version == state.execution_version
+
+
 def fleet_stop_holds() -> bool:
     """Check the Adele latch independently of legacy pause markers."""
     try:

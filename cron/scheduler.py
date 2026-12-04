@@ -2712,7 +2712,24 @@ def run_one_job(
     execution_id = str(job["execution_id"])
     note_cron_execution(job)
     external_owner = os.environ.get("_HERMES_CRON_EXTERNAL_WORKER") == execution_id
+    launch_allowed = True
     if not external_owner:
+        from agent.estop import read_fleet_stop
+
+        try:
+            fleet = read_fleet_stop()
+        except Exception:
+            # The shared body below records a verifiable result or unknown state.
+            # Do not launch a detached worker while stop state is unavailable.
+            launch_allowed = False
+        else:
+            job["_adele_stop_version"] = fleet.execution_version if fleet is not None else None
+            launch_allowed = fleet is None or not fleet.latched
+    elif "_adele_stop_version" not in job:
+        # Payloads written before the stop store existed belong to the
+        # unprovisioned generation, not the worker's newer observation.
+        job["_adele_stop_version"] = None
+    if not external_owner and launch_allowed:
         try:
             handed_off = _launch_external_cron_worker(job)
         except Exception as handoff_error:
@@ -3183,7 +3200,10 @@ def _run_one_job_body(
     job = dict(job, execution_id=execution_id)
     # The execution id is resolved BEFORE the fence so ``hermes cron cancel`` can join the same
     # cancel seam: the marker it writes is polled by whichever process owns this attempt.
-    cancel_request = CancelRequest(execution_id, observe_fleet_stop=True)
+    fleet_options = (
+        {"fleet_stop_version": job["_adele_stop_version"]} if "_adele_stop_version" in job else {}
+    )
+    cancel_request = CancelRequest(execution_id, observe_fleet_stop=True, **fleet_options)
     fence = _FireOwnership(job, claim_lost, transport_cancel, cancel_request)
     fire_owner = fence.owner
     _side_effect_fence = fence.side_effect_fence
@@ -3250,6 +3270,10 @@ def _run_one_job_body(
             "defer_agent_teardown": _deferred_agents,
             "extra_prompt": extra_prompt,
             "execution_id": execution_id}
+        # Bind the delivery to the same authority and generation as the attempt.
+        # A stop followed by rearm must still invalidate this attempt's output.
+        cancel_request.is_set()
+        job["_adele_stop_version"] = cancel_request.fleet_stop_version
         if fence.cancel_event is not None:
             _run_kwargs["cancel_event"] = fence.cancel_event
         outcome = _run_job_unless_cancelled(
