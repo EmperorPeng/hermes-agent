@@ -323,6 +323,26 @@ app never comes to front.
 
 ## Receiving the actual screenshot
 
+For `capture_after=true`, Hermes checks the target window's current app name and
+title locally before reading its pixels or accessibility tree. To limit automatic
+follow-ups to work apps, set the profile's `computer_use.capture_after_policy`:
+
+```yaml
+computer_use:
+  capture_after_policy:
+    allow_apps: ["Calculator", "Microsoft Word"]
+    exclude_title_contains: ["password", "passkey", "비밀번호", "암호", "Payroll"]
+```
+
+App entries match the driver's app name exactly, ignoring case. `exclude_apps`
+takes priority over `allow_apps`. The defaults exclude named password managers
+and titles containing password or passkey terms. A null allow list permits all
+other identified apps and an empty list pauses all follow-ups. If the policy or
+the required window metadata is unavailable, the action returns
+`follow_up_capture: withheld`. This check uses the target's process and window
+IDs. It cannot detect sensitive fields that have no signal in the window metadata.
+An explicit `capture` action follows the configured computer-use permissions.
+
 During ordinary computer control the model receives the capture for the active
 task. Saving a shareable screenshot and saving an untruncated accessibility tree
 are independent profile settings. Both default to `false`.
