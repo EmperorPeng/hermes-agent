@@ -40,10 +40,13 @@ except ImportError:
     httpx = None  # type: ignore[assignment]
 
 from gateway.config import Platform, PlatformConfig
+from gateway.attachment_privacy import AttachmentPrivacyError, validate_attachment_bytes, validate_attachment_name
 from gateway.platforms._shared import config_connected_extra
 from gateway.platforms._shared import secrets_match
 from agent.i18n import t
-from gateway.platforms.base import BasePlatformAdapter, ExecApprovalPrompt, SendResult, transcode_to_ogg_opus
+from gateway.platforms.base import (
+    BasePlatformAdapter, ExecApprovalPrompt, SendResult, transcode_to_ogg_opus, validate_inbound_media_size,
+)
 from gateway.platforms.base_exec_approval import ea_header_text
 from gateway.platforms.helpers import bounded_put, caption_is_command
 from gateway.platforms.event import MessageEvent, MessageType
@@ -52,6 +55,7 @@ from gateway.platforms.access_policy_mixin import OPTIN_TRUTHY as _OPTIN_TRUTHY
 from gateway.platforms.media_cache import ext_for_mime
 from gateway import rich_sent_store
 from hermes_constants import get_hermes_dir, mkdir_under_hermes_home
+from utils.files import atomic_write_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -688,7 +692,8 @@ class WhatsAppCloudAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
             return None
         return resp
 
-    async def _download_media_to_cache(self, media_id: str, *, ext_hint: Optional[str] = None) -> tuple[Optional[str], Optional[str]]:
+    async def _download_media_to_cache(self, media_id: str, *, ext_hint: Optional[str] = None,
+                                       filename: str = "") -> tuple[Optional[str], Optional[str]]:
         """Two-step Graph download: ``GET /<id>`` → signed temp URL (~5 min) → bytes.
         Returns ``(local_path, mime_type)`` or ``(None, None)`` on any failure (logged)."""
         if self._http_client is None:
@@ -714,10 +719,20 @@ class WhatsAppCloudAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         blob_resp = await self._graph_get(temp_url, headers, "bytes", media_id)
         if blob_resp is None:
             return None, None
-        out_path = _INBOUND_MEDIA_CACHE / f"{media_id}{ext_hint or _ext_for_mime(mime) or '.bin'}"
+        ext = ext_hint or _ext_for_mime(mime) or ".bin"
+        if not re.fullmatch(r"\.[A-Za-z0-9._-]+", ext):
+            return None, None
+        out_path = _INBOUND_MEDIA_CACHE / f"{media_id}{ext}"
         try:
+            validate_inbound_media_size(len(blob_resp.content))
+            await asyncio.to_thread(
+                validate_attachment_bytes, blob_resp.content, filename=filename or out_path.name, mime=mime,
+            )
             mkdir_under_hermes_home(_INBOUND_MEDIA_CACHE)  # a dead profile home drops the media
-            out_path.write_bytes(blob_resp.content)
+            await asyncio.to_thread(atomic_write_bytes, out_path, blob_resp.content, mode=0o600)
+        except ValueError:
+            logger.warning("[whatsapp_cloud] inbound attachment rejected before cache write")
+            return None, None
         except OSError:
             logger.exception("[whatsapp_cloud] failed to write cached media (id=%s)", media_id)
             return None, None
@@ -1011,7 +1026,14 @@ class WhatsAppCloudAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         media_id, inbound_mime = str(inner.get("id") or "").strip(), str(inner.get("mime_type") or "").strip()
         if not media_id:
             return [], [], body
-        local_path, dl_mime = await self._download_media_to_cache(media_id, ext_hint=_ext_for_mime(inbound_mime))
+        fname = str(inner.get("filename") or "").strip() if msg_type_str == "document" else ""
+        try:
+            validate_attachment_name(media_id)
+            validate_attachment_name(fname)
+        except AttachmentPrivacyError:
+            return [], [], body
+        local_path, dl_mime = await self._download_media_to_cache(
+            media_id, ext_hint=_ext_for_mime(inbound_mime), filename=fname)
         if local_path:
             logger.info("[whatsapp_cloud] cached inbound %s media: %s", msg_type_str, local_path)
         else:
@@ -1019,7 +1041,6 @@ class WhatsAppCloudAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                 "[whatsapp_cloud] failed to download inbound %s (id=%s) — agent will see message metadata but not the binary",
                 msg_type_str, media_id,
             )
-        fname = str(inner.get("filename") or "").strip() if msg_type_str == "document" else ""
         body = body or (f"[Document: {fname}]" if fname else body)
         if not local_path:
             return [], [], body

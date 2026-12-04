@@ -1,7 +1,6 @@
 """API image parts become committed media references that outlive the transient turn."""
 import base64
 import hashlib
-import os
 from pathlib import Path
 
 from session_rules.api_payloads import MIME_EXT, RETAINED, data_url_bytes
@@ -22,7 +21,9 @@ def commit_api_images(content):
     from gateway.platforms.base import get_image_cache_dir
     from gateway.platforms.base import get_inbound_media_max_bytes
     from gateway.session_ingress_media import capture_native_media, sniff_image_mime
+    from gateway.attachment_privacy import AttachmentPrivacyError, validate_attachment_bytes
     from persistence.core.errors import AuthorityRefusal
+    from utils.files import atomic_write_bytes
     # The bytes decide the committed type: SDKs often label JPEG bytes ``data:image/png`` and
     # main forwarded those to the provider; only bytes that are no supported image are refused.
     images = [(sniff_image_mime(decoded[1]), decoded[1])
@@ -33,13 +34,16 @@ def commit_api_images(content):
     if (len(images) > _IMAGE_LIMIT or (limit and sum(len(data) for _, data in images) > limit)
             or any(mime is None for mime, _ in images)):
         raise AuthorityRefusal('invalid_params')
+    try:
+        for mime, data in images:
+            validate_attachment_bytes(data, mime=mime)
+    except AttachmentPrivacyError as exc:
+        raise AuthorityRefusal('invalid_params') from exc
     staged = []
     for mime, data in images:
         path = Path(get_image_cache_dir()).resolve() / ('api_' + hashlib.sha256(data).hexdigest()[:32] + MIME_EXT[mime])
         if not path.exists():
-            temporary = path.with_name(f'{path.name}.{os.getpid()}.tmp')
-            temporary.write_bytes(data)
-            os.replace(temporary, path)
+            atomic_write_bytes(path, data, mode=0o600)
         staged.append(path)
     return capture_native_media(staged)
 
