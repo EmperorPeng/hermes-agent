@@ -219,7 +219,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "review-support-hypothesis",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "support-crm-review", "correct-support-crm",
-    "apply-work-source", "record-project-entry", "project-history", "link-work-project-entry",
+    "apply-work-source", "inspect-project-pr", "record-project-entry", "project-history", "link-work-project-entry",
     "review-personal-mail", "personal-mail-drafts",
     "review-support-inquiry",
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence", "refresh-work-research", "attach-work-research",
@@ -1155,10 +1155,23 @@ def _cmd_project_history(args):
     if pinned and args.tenant != pinned:
         raise ValueError("Select the assigned tenant")
     scope = project_scope(args.tenant, args.customer, args.project)
-    if args.kanban_action == "record-project-entry":
+    if args.kanban_action == "inspect-project-pr":
+        from hermes_cli.kanban_project_pull_request import inspect
+        result = inspect(args.workspace, args.pull_request, scope, _profile_author())
+    elif args.kanban_action == "record-project-entry":
         data = _work_input()
+        author = _profile_author()
+        reviewed = None
+        selection = [getattr(args, key, None) for key in ("workspace", "pull_request", "pr_revision")]
+        if any(value is not None for value in selection):
+            if not all(selection):
+                raise ValueError("Supply workspace, pull request and the reviewed PR revision together.")
+            from hermes_cli.kanban_project_pull_request import inspect
+            reviewed = inspect(args.workspace, args.pull_request, scope, author)
+            if reviewed["revision"] != args.pr_revision:
+                raise ValueError("The selected PR, checkout, identity or project changed. Inspect the PR again.")
         with kbc.connect_closing() as conn:
-            result = record(conn, scope, data, _profile_author())
+            result = record(conn, scope, data, author, reviewed_pr=reviewed)
     elif args.kanban_action == "link-work-project-entry":
         with kbc.connect_closing() as conn:
             result = link_work(conn, scope, args.task_id, args.entry_key, args.bind_task, _profile_author())
@@ -2328,6 +2341,7 @@ _HANDLERS = {
     "search-project-passages": _cmd_search_project_passages,
     "cite-project-passage": _cmd_cite_project_passage,
     "prepare-project-search": _cmd_prepare_project_search,
+    "inspect-project-pr": _cmd_project_history,
     "record-project-entry": _cmd_project_history,
     "link-work-project-entry": _cmd_project_history,
     "project-history": _cmd_project_history,
@@ -2518,8 +2532,12 @@ def run_slash(rest: str) -> str:
                 "| hermes kanban review-support-inquiry TASK_ID MAILBOX_ID ITEM_ID --change-key CHANGE_KEY --tenant TENANT\n"
                 "접수 결과는 /kanban support-brief TASK_ID --tenant TENANT에서 확인하세요.")
 
+    if getattr(args, "kanban_action", None) == "inspect-project-pr":
+        return ("Inspect the selected checkout from its local terminal: hermes kanban inspect-project-pr "
+                "CUSTOMER PROJECT --tenant TENANT --workspace . --pull-request PR_URL")
     if getattr(args, "kanban_action", None) == "record-project-entry":
-        return "Pipe the entry JSON into hermes kanban record-project-entry CUSTOMER PROJECT --tenant TENANT in a local terminal."
+        return ("Pipe the entry JSON into hermes kanban record-project-entry CUSTOMER PROJECT --tenant TENANT in a local terminal. "
+                "To attach a reviewed PR, include --workspace PATH --pull-request PR_URL --pr-revision REV.")
 
     if getattr(args, "kanban_action", None) in {"service-health-issues", "attach-service-health", "check-service-health"}:
         commands = {

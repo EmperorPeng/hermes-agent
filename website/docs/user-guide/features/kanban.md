@@ -415,6 +415,22 @@ the selected board's project history. Filter with `--kind decision`, look up
 one record with `--key KEY`, or use `--current` for the latest records in each
 revision chain. Use the returned `next_before` as `--before` to continue.
 
+To cite a GitHub PR in a requirement, issue or decision, open the selected
+Git checkout's root folder in VS Code and run this command in its terminal.
+
+```text
+hermes kanban inspect-project-pr CUSTOMER PROJECT --tenant TENANT --workspace . --pull-request https://github.com/OWNER/REPO/pull/123
+```
+
+The checkout's `origin` must identify the selected PR repository on github.com.
+The command uses the selected Hermes profile's existing GitHub CLI access.
+Review the account, local and PR head commits, PR state and revision.
+Uncommitted editor changes, source files, PR descriptions, comments and diffs
+are outside this read. Add `--workspace . --pull-request PR_URL --pr-revision REV`
+to the recording command below to pin that reviewed metadata. A moved checkout
+or changed GitHub revision requires a new review. The local project history
+stores the PR link and commit identities and omits the checkout path.
+
 Pipe a JSON object to `hermes kanban record-project-entry CUSTOMER PROJECT --tenant TENANT`
 from the operator terminal. Each entry has a stable `key`, a `kind` of
 `requirement`, `issue` or `decision`, a `summary`, and the `basis` for recording
