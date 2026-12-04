@@ -155,7 +155,7 @@ export class GatewayClient extends EventEmitter {
   private bootstrapFlight: Promise<void> | null = null
   private bootstrapError: Error | null = null
   private localStarted = false
-  private localGeneration = 0
+  private connectionGeneration = 0
   private recoveryAttempts: number[] = []
   isCanonical = false
   private creationContract?: CreationContract
@@ -260,8 +260,6 @@ export class GatewayClient extends EventEmitter {
   /** Canonical readiness is runtime.describe on this socket. A failed describe is a transport
    * failure (B2-21): drop the socket onto the backoff path, which redials and re-describes. */
   private describeThenReady(ws: WebSocket | null, payload: Record<string, unknown>) {
-    this.describeFlight = undefined
-    this.runtimeCapabilities = []
     void this.describeRuntime().then(() => {
       // The owner's resolved profile skin (`runtime.describe.skin`, main's `gateway.ready.skin`)
       // unless the listener's own ready already carried one.
@@ -269,6 +267,7 @@ export class GatewayClient extends EventEmitter {
 
       if (this.ws === ws) { this.publish({ type: 'gateway.ready', payload: ready } as unknown as AnyGatewayEvent) }
     }).catch(error => {
+      if (this.ws !== ws) { return }
       this.publish({ type: 'gateway.start_timeout', payload: {
         python: 'runtime.describe', cwd: '', stderr_tail: String(error)
       } })
@@ -391,6 +390,14 @@ export class GatewayClient extends EventEmitter {
     }
   }
 
+  private clearConnectionContract() {
+    this.describeFlight = undefined
+    this.creationContract = undefined
+    this.runtimeCapabilities = []
+    this.describedSkin = undefined
+    this.attachHold = null
+  }
+
   private resetStartupState() {
     // Reject any in-flight RPCs left over from the previous transport
     // before we swap. Otherwise the old transport's stale exit/close
@@ -398,6 +405,7 @@ export class GatewayClient extends EventEmitter {
     // never settle the channel's pending RPCs, leaving callers hanging on promises
     // attached to a discarded child / socket.
     this.channel.detach(new Error(this.text('libText.gateway.restarting')))
+    this.clearConnectionContract()
     this.ready = false
     // `subscribed` is NOT reset here: the renderer drain()s once on mount, so a
     // reset would strand every post-reconnect event (gateway.ready included) in
@@ -433,6 +441,7 @@ export class GatewayClient extends EventEmitter {
   }
 
   private handleTransportExit(code: null | number, reason?: string) {
+    this.clearConnectionContract()
     this.clearReadyTimer()
     this.ready = false
     this.closeSidecarSocket()
@@ -581,14 +590,13 @@ export class GatewayClient extends EventEmitter {
     this.publish({ type: 'gateway.protocol_error', payload: { preview } })
   }
 
-  private startLocalGateway() {
-    const generation = ++this.localGeneration
+  private startLocalGateway(generation: number) {
     const start = !this.localStarted
     const recover = !start && this.claimOwnerRecovery()
     this.localStarted = true
     this.bootstrapError = null
     this.bootstrapFlight = this.options.connect(start, recover).then(grant => {
-      if (this.disposed || generation !== this.localGeneration) { return }
+      if (this.disposed || generation !== this.connectionGeneration) { return }
       this.attachUrl = grant.url
       this.isCanonical = true
       // Main's /logs opened with the sidecar's spawn line; the shared owner's equivalent is the attach.
@@ -596,7 +604,7 @@ export class GatewayClient extends EventEmitter {
         `url=${redactUrl(grant.url)} profile=${grant.profile_id} instance=${grant.instance_id}`)
       this.startAttachedGateway(grant.url, grant.protocols)
     }).catch(error => {
-      if (this.disposed || generation !== this.localGeneration) { return }
+      if (this.disposed || generation !== this.connectionGeneration) { return }
       this.bootstrapError = error instanceof Error ? error : new Error(String(error))
       this.clearReadyTimer()
       this.publish({ type: 'gateway.start_timeout', payload: {
@@ -741,6 +749,7 @@ export class GatewayClient extends EventEmitter {
         )
       })
       ws.addEventListener('error', () => {
+        if (this.ws !== ws) { return }
         const line = '[gateway] websocket transport error'
 
         this.pushLog(line)
@@ -766,6 +775,7 @@ export class GatewayClient extends EventEmitter {
     }
 
     this.disposed = false
+    const generation = ++this.connectionGeneration
     this.clearReconnect()
 
     const attachUrl = this.options.attachUrl?.() ?? null
@@ -781,14 +791,13 @@ export class GatewayClient extends EventEmitter {
     if (attachUrl) {
       // Each explicit connection negotiates its wire from the listener's ready frame.
       this.isCanonical = false
-      this.creationContract = undefined
-      this.runtimeCapabilities = []
+      this.bootstrapFlight = null
       this.startAttachedGateway(attachUrl)
 
       return
     }
 
-    this.startLocalGateway()
+    this.startLocalGateway(generation)
   }
 
   private pushLog(line: string) {
@@ -874,10 +883,15 @@ export class GatewayClient extends EventEmitter {
     if (!this.ws || this.ws.readyState === WS_CLOSED || this.ws.readyState === WS_CLOSING) {
       this.start()
 
-      if (!this.options.attachUrl?.()) { await this.bootstrapFlight }
+      if (!this.options.attachUrl?.()) {
+        const bootstrap = this.bootstrapFlight
+        await bootstrap
+        if (bootstrap !== this.bootstrapFlight || this.disposed) { throw this.notConnected(method) }
+      }
     }
 
-    if (this.ws?.readyState === WS_CONNECTING) {
+    const ws = this.ws
+    if (ws?.readyState === WS_CONNECTING) {
       try {
         await this.wsConnectPromise
       } catch (err) {
@@ -885,11 +899,11 @@ export class GatewayClient extends EventEmitter {
       }
     }
 
-    if (!this.ws || this.ws.readyState !== WS_OPEN) {
+    if (!ws || this.ws !== ws || ws.readyState !== WS_OPEN) {
       throw new Error(`gateway not connected: ${method}`)
     }
 
-    return this.ws
+    return ws
   }
 
   private notConnected = (method: string) => new Error(`gateway not connected: ${method}`)
@@ -906,6 +920,7 @@ export class GatewayClient extends EventEmitter {
     if (!this.describeFlight) {
       const flight: Promise<void> = this.requestOverWebSocket<{ capabilities?: unknown; session_create: CreationContract; skin?: Record<string, unknown> | null }>('runtime.describe').then(
         description => {
+          if (this.describeFlight !== flight) { throw this.notConnected('runtime.describe') }
           this.creationContract = description.session_create
           this.runtimeCapabilities = Array.isArray(description.capabilities)
             ? description.capabilities.filter((c): c is string => typeof c === 'string')
@@ -925,11 +940,15 @@ export class GatewayClient extends EventEmitter {
   }
 
   private requestOverWebSocket<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
-    return this.ensureAttachedWebSocket(method).then(() =>
-      this.channel.request<T>(method, params, timeoutMs, undefined, () => this.notConnected(method)))
+    return this.ensureAttachedWebSocket(method).then(ws => {
+      if (this.ws !== ws) { throw this.notConnected(method) }
+
+      return this.channel.request<T>(method, params, timeoutMs, undefined, () => this.notConnected(method))
+    })
   }
 
   request<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
+    if (this.disposed) { return Promise.reject(this.notConnected(method)) }
     const attachUrl = this.options.attachUrl?.() ?? null
 
     if (attachUrl) {
@@ -949,7 +968,9 @@ export class GatewayClient extends EventEmitter {
 
     if (!this.bootstrapFlight) { this.start() }
 
-    return this.bootstrapFlight!.then(() => {
+    const bootstrap = this.bootstrapFlight!
+    return bootstrap.then(() => {
+      if (this.disposed || this.bootstrapFlight !== bootstrap) { throw this.notConnected(method) }
       if (this.bootstrapError) { throw this.bootstrapError }
 
       return this.requestCanonical<T>(method, params, timeoutMs)
@@ -1010,7 +1031,8 @@ export class GatewayClient extends EventEmitter {
 
   kill(reason = 'requested') {
     this.disposed = true
-    this.localGeneration++
+    this.clearConnectionContract()
+    this.connectionGeneration++
     this.clearReconnect()
     this.reconnectAttempts = 0
     this.channel.stopHeartbeat()
