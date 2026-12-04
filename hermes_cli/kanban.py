@@ -1429,6 +1429,8 @@ def _cmd_support_brief(args):
         body = report["reply"]["body"]
         if not body:
             raise ValueError("Record a reply-draft or select customer-facing evidence with --evidence KEY")
+        if report["reply"]["disputed_evidence"]:
+            print("This draft cites disputed evidence. Review the competing positions in support-brief.", file=sys.stderr)
         from utils.text import sanitize_display_text
         print(sanitize_display_text(body))
     else:

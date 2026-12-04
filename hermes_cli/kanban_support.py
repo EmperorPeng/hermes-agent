@@ -11,7 +11,7 @@ from hermes_cli.kanban_commitments import _identity, _text, detail
 SOURCES = ("microsoft", "internal", "test", "community", "customer-environment", "past-case")
 DOCUMENTED_PRECEDENCE = {"microsoft": 1, "internal": 2, "test": 3}
 KINDS = ("inquiry", "hypothesis", "evidence", "attempt", "missing-information", "risk",
-         "resume", "resolution", "reopen", "reply-draft", "customer-reply", "field-recovery-check")
+         "resume", "resolution", "reopen", "reply-draft", "customer-reply", "field-recovery-check", "evidence-conflict")
 
 
 def customer_case(conn, task_id, tenant, *, writable=False):
@@ -43,6 +43,10 @@ def _payload(data):
         payload.update(source_type=data["source_type"], reference=_identity(data.get("reference"), "source reference"))
         if "claim" in data:
             payload["claim"] = _identity(data["claim"], "claim key")
+    elif kind == "evidence-conflict":
+        from hermes_cli.kanban_support_conflicts import positions
+        allowed.update(("claim", "positions"))
+        payload.update(claim=_identity(data.get("claim"), "claim key"), positions=positions(data.get("positions")))
     elif kind in ("customer-reply", "field-recovery-check"):
         allowed.update(("issue_evidence_key", "reference", "observed_at"))
         observed = _instant(data.get("observed_at"))
@@ -102,6 +106,9 @@ def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_revie
         if case["status"] in ("done", "archived"):
             raise ValueError("This support case is closed")
         entries = history(conn, task_id)
+        if payload["kind"] == "evidence-conflict":
+            from hermes_cli.kanban_support_conflicts import validate_evidence
+            validate_evidence(payload, entries)
         if "issue_evidence_key" in payload and not any(
             row["key"] == payload["issue_evidence_key"] and row["kind"] == "evidence" and row.get("service_health_issue")
             for row in entries

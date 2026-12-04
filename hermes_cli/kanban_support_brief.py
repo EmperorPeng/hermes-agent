@@ -5,6 +5,7 @@ from hermes_cli.kanban_support import DOCUMENTED_PRECEDENCE, customer_case, hist
 
 def prepare_brief(conn, task_id, tenant, evidence_keys):
     from hermes_cli.kanban_service_health_followup import case_followups
+    from hermes_cli.kanban_support_conflicts import comparisons
     case = customer_case(conn, task_id, tenant)
     entries = history(conn, task_id)
     start = max((index for index, row in enumerate(entries) if row["kind"] == "reopen"), default=0)
@@ -24,6 +25,10 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
     relevant_keys = {row["key"] for row in evidence + selected}
     if draft:
         relevant_keys.update(draft.get("evidence_keys", []))
+    citations = {row["key"] for row in selected}
+    if draft:
+        citations.update(draft.get("evidence_keys", []))
+    conflicts = comparisons(entries, episode, citations)
     latest_reviews = {}
     for entry in entries:
         review = entry.get("learn_review")
@@ -52,12 +57,16 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
         "investigation": investigation(episode),
         "service_health_followup": list(case_followups(entries).values()),
         "hypotheses": [row["summary"] for row in episode if row["kind"] == "hypothesis"],
+        "evidence_conflicts": conflicts,
         "evidence_by_claim": [{"claim": claim, "sources": rows} for claim, rows in by_claim.items()],
         "latest_learn_reviews": latest_reviews,
         "attempts": [{"method": row["method"], "outcome": row["summary"]} for row in episode if row["kind"] == "attempt"],
         "decisions": [{"kind": row["kind"], "summary": row["summary"]} for row in episode
                       if row["kind"] in ("missing-information", "risk", "resume", "resolution", "reopen")],
         "reply": {"body": "\n\n".join(paragraphs) or None, "draft_key": draft["key"] if draft else None,
+                  "disputed_evidence": [{"comparison_key": c["key"], "claim": c["claim"],
+                                         "evidence_keys": c["used_by_draft_or_selection"]}
+                                        for c in conflicts if c["used_by_draft_or_selection"]],
                   "draft_evidence_keys": draft.get("evidence_keys") if draft else None,
                   "selected_sources": [{"key": row["key"], "source_type": row["source_type"],
                                         "reference": row["reference"]} for row in selected],
