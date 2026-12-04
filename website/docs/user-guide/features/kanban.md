@@ -476,6 +476,19 @@ calendar periods, work that would finish late, and tasks needing more capacity o
 Delegated tasks and tasks waiting for a reply or approval stay visible as follow-ups.
 The command reads calendar availability and leaves the user's calendar untouched.
 
+To favor mornings, for example, run
+`hermes kanban work-plan-preferences --tenant sales --focus 09:00 12:00 --zone Asia/Seoul`.
+Use `--category-order customer important-project routine` to order otherwise equally urgent,
+important and time-sensitive cards. Choose `--allocation earliest` to use earlier gaps even
+when an uninterrupted block would be available later. Changes apply to this board, profile and
+tenant. Run the command without options for that tenant to read the settings, or use `--clear`
+to remove them. Each update retains the choices you omitted.
+
+`work-plan` tries these choices against free calendar time and reports whether they were applied.
+It falls back to the baseline plan when the preference would displace previously scheduled work,
+produce a new late finish or further delay a task already missing its deadline. The report lists
+the affected task IDs. A focus boundary skipped or repeated during a clock change is omitted for that day.
+
 ## Customer support history
 
 To inspect Microsoft 365 service health, pipe a delegated work or school Graph token to

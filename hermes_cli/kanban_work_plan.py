@@ -24,7 +24,7 @@ def _calendar_windows(start, end, periods):
     return free, conflicts
 
 
-def _allocate(free, duration, until):
+def _allocate(free, duration, until, *, earliest=False):
     """Prefer one uninterrupted interval. Split only when the whole task can fit."""
     parts = []
     remaining = duration
@@ -32,12 +32,14 @@ def _allocate(free, duration, until):
         available = min(end, until) - start
         if available <= timedelta():
             continue
-        if available >= duration:
+        if not earliest and available >= duration:
             return [(start, start + duration)]
         if remaining > timedelta():
             used = min(available, remaining)
             parts.append((start, start + used))
             remaining -= used
+            if earliest and not remaining:
+                return parts
     return parts if remaining == timedelta() else []
 
 
@@ -61,11 +63,48 @@ def _capacity_alternatives(item, start, end, due, free, later_parts):
     return result
 
 
-def propose(start, end, periods, brief):
+def _inside(free, preferred):
+    i = j = 0
+    overlap = []
+    while i < len(free) and j < len(preferred):
+        left, right = free[i]
+        start, end = preferred[j]
+        if max(left, start) < min(right, end):
+            overlap.append((max(left, start), min(right, end)))
+        if right <= end:
+            i += 1
+        else:
+            j += 1
+    return overlap
+
+
+def _remaining(free, booked):
+    result = []
+    i = 0
+    for left, right in free:
+        while i < len(booked) and booked[i][0] < right:
+            start, end = booked[i]
+            if left < start:
+                result.append((left, start))
+            left = end
+            i += 1
+        if left < right:
+            result.append((left, right))
+    return result
+
+
+def _plan(start, end, periods, brief, preferences):
+    from hermes_cli.kanban_work_preferences import focus_windows, preference_order
+
     end = end.astimezone(start.tzinfo)
     free, conflicts = _calendar_windows(start, end, periods)
+    windows = focus_windows(start, end, preferences.get("focus"))
+    earliest = preferences.get("allocation") == "earliest"
+    items = brief["items"]
+    if categories := preferences.get("categories"):
+        items = sorted(items, key=lambda item: preference_order(item, categories))
     planned, deferred, alternatives = [], [], []
-    for item in brief["items"]:
+    for item in items:
         row = {"task_id": item["id"], "title": item["title"], "due_at": item["due_at"], "flags": item["flags"]}
         if "needs_source" in item["flags"]:
             deferred.append({**row, "reason": "needs_source"})
@@ -81,10 +120,12 @@ def propose(start, end, periods, brief):
             continue
         duration = timedelta(minutes=item["estimate_minutes"])
         due = datetime.fromisoformat(item["due_at"]) if item["due_at"] else end
-        parts = _allocate(free, duration, min(due, end))
+        cutoff = min(due, end)
+        preferred = _allocate(_inside(free, windows), duration, cutoff, earliest=earliest) if windows else []
+        parts = preferred or _allocate(free, duration, cutoff, earliest=earliest)
         if not parts:
             if due < end:
-                parts = _allocate(free, duration, end)
+                parts = _allocate(free, duration, end, earliest=earliest)
             alternatives.append(_capacity_alternatives(item, start, end, due, free, parts))
         if not parts:
             remaining = sum((right - left for left, right in free), timedelta())
@@ -92,11 +133,30 @@ def propose(start, end, periods, brief):
                              "remaining_minutes": int(remaining.total_seconds() // 60),
                              "suggestion": "Review delegation or choose additional working hours."})
             continue
-        used = dict(parts)
-        free = [(used.get(left, left), right) for left, right in free if used.get(left, left) < right]
+        free = _remaining(free, parts)
         planned.append({**row, "misses_deadline": parts[-1][1] > due, "estimate_minutes": item["estimate_minutes"],
+                        **({"in_preferred_hours": bool(preferred)} if preferences.get("focus") else {}),
                         "blocks": [{"start": left.isoformat(), "end": right.isoformat()} for left, right in parts]})
     return {"tenant": brief["tenant"], "start": start.isoformat(), "end": end.isoformat(),
             "calendar_overlaps": conflicts, "proposed_work": planned, "deferred": deferred,
             "capacity_alternatives": alternatives,
             "remaining_free": [{"start": left.isoformat(), "end": right.isoformat()} for left, right in free]}
+
+
+def propose(start, end, periods, brief, *, preferences=None):
+    periods = list(periods)
+    baseline = _plan(start, end, periods, brief, {})
+    if not preferences:
+        return baseline
+    candidate = _plan(start, end, periods, brief, preferences)
+    by_id = {item["task_id"]: item for item in candidate["proposed_work"]}
+    protected = []
+    for item in baseline["proposed_work"]:
+        other = by_id.get(item["task_id"])
+        if (other is None or (other["misses_deadline"] and
+                (not item["misses_deadline"] or datetime.fromisoformat(other["blocks"][-1]["end"]) >
+                 datetime.fromisoformat(item["blocks"][-1]["end"])))):
+            protected.append(item["task_id"])
+    result = baseline if protected else candidate
+    result["planning_preferences"] = {"choices": preferences, "applied": not protected, "protected_tasks": protected}
+    return result

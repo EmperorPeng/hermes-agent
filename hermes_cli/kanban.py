@@ -227,6 +227,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "inspect-outlook-work", "track-outlook-work", "review-outlook-work", "review-teams-work",
     "find-meeting-times", "meeting-candidates",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
+    "work-plan-preferences",
 })
 
 _DELEGATED_CHILD_DENIED_BOARD_ACTIONS: frozenset[str] = frozenset({
@@ -1247,13 +1248,27 @@ def _cmd_work_attention(args):
     return 0
 
 
+def _cmd_work_plan_preferences(args):
+    from hermes_cli.kanban_work_preferences import configure
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Manage scheduling preferences from the operator session")
+    tenant = _document_query_tenant(args)
+    with kbc.connect_closing() as conn:
+        result = configure(conn, tenant, focus=args.focus, zone=args.zone, categories=args.category_order,
+                           allocation=args.allocation, clear=args.clear)
+    _print_json({"tenant": tenant, "preferences": result}, ascii=True)
+    return 0
+
+
 def _cmd_work_plan(args):
     from datetime import datetime, timezone
     import math
     from hermes_cli.kanban_commitments import briefing
     from hermes_cli.kanban_outlook_sources import OutlookSources, _timestamp
     from hermes_cli.kanban_work_plan import propose
+    from hermes_cli.kanban_work_preferences import get_preferences
 
+    tenant = _document_query_tenant(args)
     start, end = _timestamp(args.start), _timestamp(args.end)
     start = max(start, datetime.now(timezone.utc).astimezone(start.tzinfo))
     if end <= start:
@@ -1262,8 +1277,9 @@ def _cmd_work_plan(args):
     outlook = OutlookSources(_graph_file_session())
     periods = list(outlook.busy_periods(start, end))
     with kbc.connect_closing() as conn:
-        brief = briefing(conn, tenant=args.tenant, horizon_hours=hours, now=int(start.timestamp()))
-    _print_json(propose(start, end, periods, brief), ascii=True)
+        brief = briefing(conn, tenant=tenant, horizon_hours=hours, now=int(start.timestamp()))
+        preferences = get_preferences(conn, tenant)
+    _print_json(propose(start, end, periods, brief, preferences=preferences), ascii=True)
     return 0
 
 
@@ -2328,6 +2344,7 @@ _HANDLERS = {
     "work-attention-report": _cmd_work_attention,
     "work-attention-calendar": _cmd_work_attention,
     "work-plan": _cmd_work_plan,
+    "work-plan-preferences": _cmd_work_plan_preferences,
     "work-detail": _cmd_work_detail,
     "check-work-sources": _cmd_check_work_sources,
     "apply-work-source": _cmd_check_work_sources,
