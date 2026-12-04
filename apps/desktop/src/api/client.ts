@@ -676,12 +676,12 @@ export class HermesGateway extends JsonRpcGatewayClient {
 
     const answer = typeof params.answer === 'string' ? params.answer : ''
 
-    return this.request<T>(
+    return this.request<{ status: 'resolved' | 'already_resolved' }>(
       'clarify.respond',
       { session_id: promptOwner.sessionId, profile: promptOwner.profile, request_id: params.request_id, answer },
       timeoutMs,
       signal
-    )
+    ).then(reply => (reply.status === 'resolved' ? { status: 'ok', remaining: [] } : { status: 'expired' }) as T)
   }
 
   private requireConnectionGeneration(generation: number): void {

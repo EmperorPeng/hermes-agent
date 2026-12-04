@@ -12,6 +12,7 @@ import {
   type ClarifyQuestion,
   type ClarifyRequest,
   clearClarifyRequest,
+  remainingClarifyQuestions,
   skipClarify
 } from '@/store/clarify'
 import { $gateway } from '@/store/gateway'
@@ -190,10 +191,14 @@ export function ClarifyToolPending({
       // it lands — a reordered burst could complete the batch with a missing
       // answer. `clarify.lock` is a normal RPC; it rides the session's OWNER
       // socket (a profile / Bot Chat switch re-points ambient elsewhere).
-      for (const question of questions) {
+      // Apply edits to previously locked answers before filling the last open slot.
+      const locked = request.lockedAnswers ?? {}
+      const ordered = [...questions.filter(q => q.qid in locked), ...questions.filter(q => !(q.qid in locked))]
+      let complete = false
+      for (const question of ordered) {
         const answer = stagedAnswer(question)
 
-        await requestForOwnedSession<{ remaining?: string[]; status?: string }>(
+        const reply = await requestForOwnedSession(
           request.sessionId,
           gateway.request.bind(gateway) as typeof gateway.request,
           'clarify.lock',
@@ -203,7 +208,19 @@ export function ClarifyToolPending({
             request_id: request.requestId
           }
         )
+        const remaining = remainingClarifyQuestions(reply)
+        if (remaining === null) {
+          forgetServerRequest(request.requestId)
+          clearClarifyRequest(request.requestId, request.sessionId)
+          setSubmitting(false)
+          return
+        }
+        if (!remaining.length) {
+          complete = true
+          break
+        }
       }
+      if (!complete) { throw new Error('Gateway is still waiting for question responses') }
 
       forgetServerRequest(request.requestId)
 

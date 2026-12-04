@@ -223,6 +223,15 @@ function lockedAnswer(question: ClarifyQuestion, raw: string): string | string[]
   }
 }
 
+/** Ended prompts accept no answer. An empty remaining list confirms the final lock. */
+export function remainingClarifyQuestions(reply: unknown): string[] | null {
+  const receipt = reply as { status?: unknown; remaining?: unknown } | null
+  if (receipt?.status === 'expired') { return null }
+  if (receipt?.status === 'ok' && Array.isArray(receipt.remaining) &&
+      receipt.remaining.every(qid => typeof qid === 'string')) { return receipt.remaining }
+  throw new Error('Gateway did not confirm the question response')
+}
+
 /**
  * Skip a parked card: clear it, answer its request with no pick, and settle it
  * as skipped. The card's Skip button uses this, and so does the composer for a
@@ -303,41 +312,43 @@ function lockTypedAnswer(request: ClarifyRequest, text: string): null | Promise<
   const lockedAnswers = { ...request.lockedAnswers, [question.qid]: answer }
   const last = request.questions.every(entry => lockedAnswers[entry.qid] !== undefined)
 
-  // The store changes before the RPC returns, so a second Enter locks the next question, not this one again.
-  if (last) {
-    clearClarifyRequest(request.requestId, request.sessionId)
-    settleClarify(request, {
-      outcome: 'submitted',
-      responses: request.questions.map(entry => {
-        const locked = lockedAnswers[entry.qid]
-
-        return locked
-          ? { question: entry.question, status: 'answered', user_response: lockedAnswer(entry, locked) }
-          : { question: entry.question, status: 'skipped', user_response: null }
-      })
-    })
-  } else {
-    setClarifyRequest({ ...request, lockedAnswers })
-  }
+  // Reserve the next slot for rapid typing. Publish a submitted result only after the last acknowledgement.
+  const staged = { ...request, lockedAnswers }
+  setClarifyRequest(staged)
 
   const previous = lockChains.get(request.requestId) ?? Promise.resolve(true)
 
   const sent = previous.then(async earlierSaved => {
     if (earlierSaved) {
       try {
-        const reply = await requestForOwnedSession<{ status?: string }>(
+        const reply = await requestForOwnedSession(
           request.sessionId,
           <R>(...args: Parameters<typeof gateway.request>) => gateway.request<R>(...args),
           'clarify.lock',
           { answer, question_id: question.qid, request_id: request.requestId }
         )
 
-        if (reply.status === 'expired') {
-          // The wait already ended; the tool's own result says how.
-          forgetSettledClarify(request.requestId)
-        } else if (last) {
-          // The last lock resolved the batch server-side, so no response frame is owed.
+        const remaining = remainingClarifyQuestions(reply)
+        if (remaining === null || !remaining.length) {
           forgetServerRequest(request.requestId)
+          const current = $clarifyRequests.get()[keyFor(request.sessionId)]
+          clearClarifyRequest(request.requestId, request.sessionId)
+          if (remaining === null) { return false }
+          if (last && (!current || current === staged)) {
+            settleClarify(request, {
+              outcome: 'submitted',
+              responses: request.questions.map(entry => {
+                const locked = lockedAnswers[entry.qid]
+                return locked
+                  ? { question: entry.question, status: 'answered', user_response: lockedAnswer(entry, locked) }
+                  : { question: entry.question, status: 'skipped', user_response: null }
+              })
+            })
+          }
+        } else if (last && $clarifyRequests.get()[keyFor(request.sessionId)] === staged) {
+          const confirmed = { ...lockedAnswers }
+          for (const qid of remaining) { delete confirmed[qid] }
+          setClarifyRequest({ ...request, lockedAnswers: confirmed })
         }
 
         return true
