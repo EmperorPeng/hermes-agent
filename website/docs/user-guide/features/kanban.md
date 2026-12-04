@@ -880,6 +880,32 @@ alerts or `work-presence auto` to return to calendar-based presence when availab
 This mode uses no model or screen capture.
 Stop the watch with Ctrl+C. A Hermes pause or fleet stop also ends the watch.
 
+To separate urgent updates from a daily work briefing, choose a wall-clock time
+in the profile's timezone (or the host's local timezone when none is configured).
+For example, run this in the operator terminal:
+
+```sh
+hermes kanban work-attention --tenant sales --watch --digest-at 09:00 --remind-after-minutes 60
+```
+
+While the watch runs, pending approvals produce individual `work_alert` lines.
+The same applies to highest-importance cards that are overdue or have less
+time left than their effort estimate. These alerts follow
+the current presence and feedback rules and bypass the ordinary notification
+gap. The optional reminder interval repeats an outstanding urgent alert until
+the task changes or the operator responds. A snooze postpones it to the chosen
+expiry. Without that option, the same stage does not repeat automatically.
+
+The `work_digest` line groups ordinary open commitments with a linked source
+and gives their card IDs, titles, deadlines, estimated effort and status flags.
+An empty list means that there is no eligible ordinary work in that scope.
+The watch delivers the briefing when available at or after the chosen time,
+including a same-day catch-up after a meeting or restart. Elapsed days are
+skipped. The board records the last date per profile, tenant and selected time.
+Two watchers at that time share the same receipt. A crash between flushing the
+line and committing the receipt can repeat it. Both kinds of line stay in the
+operator terminal.
+
 The default upcoming window is 24 hours, with a 15-minute gap between alerts. Adjust these
 with `--hours` and `--gap-minutes`. The board-change check defaults to 30 seconds
 (`--interval`). These are operating defaults. Existing deadlines and approval decisions

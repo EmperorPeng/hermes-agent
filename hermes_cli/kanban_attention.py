@@ -49,13 +49,20 @@ def _suggestion(conn, item, reason):
             "importance": item["importance"], "basis": basis}
 
 
-def _deferred_by(recorded, suggestion, mode, gap_active, now):
+def is_urgent(suggestion):
+    return suggestion["reason"] == "awaiting_approval" or (
+        suggestion["importance"] == 3 and suggestion["reason"] in ("overdue", "insufficient_time")
+    )
+
+
+def _deferred_by(recorded, suggestion, mode, gap_active, now, repeat_at=None):
     if recorded:
         if recorded["reaction"] in ("used", "dismiss", "useful"):
             return recorded["reaction"]
         if recorded["resume_at"] is not None and recorded["resume_at"] > now:
             return recorded["reaction"]
-        if recorded["shown_stage"] == suggestion["reason"] and recorded["resume_at"] is None:
+        if (recorded["shown_stage"] == suggestion["reason"] and recorded["resume_at"] is None
+                and (repeat_at is None or now < repeat_at)):
             return "already_shown"
     if mode in ("meeting", "away", "busy"):
         return mode
@@ -77,8 +84,8 @@ def presence_snapshot(conn, scope, now):
             "configured": pref["mode"] if pref else "auto", "configured_until": pref["until_at"] if pref else None}
 
 
-def feed(conn, tenant, hours, gap_minutes):
-    now = int(time.time())
+def feed(conn, tenant, hours, gap_minutes, *, now=None, items=None, remind_minutes=None):
+    now = int(time.time()) if now is None else now
     if not 0 <= gap_minutes <= 1440:
         raise ValueError("Choose a notification interval between 0 and 1440 minutes")
     scope = (_owner(), tenant or "")
@@ -89,7 +96,9 @@ def feed(conn, tenant, hours, gap_minutes):
     if last is not None:
         changes.append(last + gap_minutes * 60)
     results = []
-    for item in briefing(conn, tenant=tenant, horizon_hours=hours, now=now)["items"]:
+    if items is None:
+        items = briefing(conn, tenant=tenant, horizon_hours=hours, now=now)["items"]
+    for item in items:
         if not item["has_source"]:
             continue
         due = _due(item["due_at"])
@@ -101,13 +110,18 @@ def feed(conn, tenant, hours, gap_minutes):
             if reason not in item["flags"] or (reason == "due_soon" and "insufficient_time" in item["flags"]):
                 continue
             suggestion = _suggestion(conn, item, reason)
-            recorded = conn.execute("SELECT shown_stage,reaction,resume_at FROM work_attention_responses WHERE "
+            recorded = conn.execute("SELECT shown_stage,shown_at,reaction,resume_at FROM work_attention_responses WHERE "
                                     "owner=? AND tenant=? AND task_id=? AND suggestion_key=?",
                                     (*scope, item["id"], suggestion["key"])).fetchone()
             if recorded and recorded["resume_at"] is not None:
                 changes.append(recorded["resume_at"])
+            repeat_at = None
+            if (remind_minutes is not None and is_urgent(suggestion) and recorded
+                    and recorded["shown_at"] is not None and recorded["shown_stage"] == reason):
+                repeat_at = recorded["shown_at"] + remind_minutes * 60
+                changes.append(repeat_at)
             suggestion["deferred_by"] = _deferred_by(recorded, suggestion, mode,
-                                                     last is not None and now < last + gap_minutes * 60, now)
+                                                     last is not None and now < last + gap_minutes * 60, now, repeat_at)
             results.append(suggestion)
     return {"presence": mode, "presence_source": origin, "tenant": tenant, "as_of": now, "suggestions": results,
             "next_time_change": min((t for t in changes if t > now), default=None)}
@@ -173,6 +187,15 @@ def report(conn, tenant, days):
             "summarized_groups": [dict(row) for row in closed]}
 
 
+def record_presentation(conn, tenant, item, presence, shown_at):
+    scope = (_owner(), tenant or "", item["task_id"], item["key"])
+    conn.execute("INSERT INTO work_attention_responses(owner,tenant,task_id,suggestion_key,shown_stage,shown_at) "
+                 "VALUES(?,?,?,?,?,?) ON CONFLICT(owner,tenant,task_id,suggestion_key) DO UPDATE SET "
+                 "shown_stage=excluded.shown_stage,shown_at=excluded.shown_at,resume_at=NULL",
+                 (*scope, item["reason"], shown_at))
+    _event(conn, scope, "shown", item["reason"], presence, shown_at)
+
+
 def watch(conn, tenant, hours, gap_minutes, interval, emit):
     """Serialize concurrent watchers and record a presentation only after stdout flushes."""
     from agent.estop import is_engaged
@@ -193,12 +216,7 @@ def watch(conn, tenant, hours, gap_minutes, interval, emit):
                     if first and not is_engaged():
                         emit(first)
                         shown_at = int(time.time())
-                        scope = (_owner(), tenant or "", first["task_id"], first["key"])
-                        conn.execute("INSERT INTO work_attention_responses(owner,tenant,task_id,suggestion_key,shown_stage,shown_at) "
-                                     "VALUES(?,?,?,?,?,?) ON CONFLICT(owner,tenant,task_id,suggestion_key) DO UPDATE SET "
-                                     "shown_stage=excluded.shown_stage,shown_at=excluded.shown_at,resume_at=NULL",
-                                     (*scope, first["reason"], shown_at))
-                        _event(conn, scope, "shown", first["reason"], report["presence"], shown_at)
+                        record_presentation(conn, tenant, first, report["presence"], shown_at)
                 # Local writes do not increment this connection's data_version.
                 previous_version = None
         delay = interval if next_change is None else min(interval, max(0, next_change - time.time()))

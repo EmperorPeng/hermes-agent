@@ -424,6 +424,8 @@ _SPECS = [
          _arg("--field", required=True, action="append", choices=("due_at", "source_revision"))],
          help="Recheck a Microsoft task and apply only explicitly selected local planning fields"),
     _cmd("work-attention", [_TENANT, _arg("--watch", action="store_true", help="Stream locally until interrupted"),
+         _arg("--digest-at", metavar="HH:MM", help="With --watch, group routine work at this profile-local time and stream urgent alerts separately"),
+         _arg("--remind-after-minutes", type=int, help="With --digest-at, repeat outstanding urgent alerts after this interval"),
          _arg("--hours", type=int, default=24), _arg("--gap-minutes", type=int, default=15),
          _arg("--interval", type=int, default=30, help="Seconds between board change checks")],
          help="Explain personal work suggestions and which are deferred for the current situation"),
