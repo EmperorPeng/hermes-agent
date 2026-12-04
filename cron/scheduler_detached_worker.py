@@ -14,6 +14,15 @@ import subprocess
 import threading
 from typing import Optional
 
+_teardowns_lock = threading.Lock()
+_worker_teardowns: dict[concurrent.futures.Future, object] = {}
+
+
+def live_worker_teardowns() -> dict[concurrent.futures.Future, object]:
+    """Workers that outlived the cron fire, including their completion callbacks."""
+    with _teardowns_lock:
+        return _worker_teardowns.copy()
+
 
 def _close_late_session_db_result(future: concurrent.futures.Future) -> None:
     """Done-callback: close a store handle whose open finished after run_job's init timeout
@@ -39,13 +48,20 @@ def defer_teardown_to_running_worker(
         return False
     from cron.scheduler import _finalize_cron_session, _teardown_cron_agent
 
+    with _teardowns_lock:
+        _worker_teardowns[future] = agent
+
     def _finish(_future) -> None:
         try:
-            if session_db:
-                _finalize_cron_session(session_db, agent, job_id, job_name, cron_session_id,
-                                       workdir=workdir)
+            try:
+                if session_db:
+                    _finalize_cron_session(session_db, agent, job_id, job_name, cron_session_id,
+                                           workdir=workdir)
+            finally:
+                _teardown_cron_agent(agent, job_id)
         finally:
-            _teardown_cron_agent(agent, job_id)
+            with _teardowns_lock:
+                _worker_teardowns.pop(future, None)
 
     # Runs inline if the worker finished between done() and here — still exactly once.
     future.add_done_callback(_finish)

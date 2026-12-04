@@ -15,6 +15,7 @@ from hermes_constants import get_default_hermes_root, get_hermes_home
 from persistence.authority.adele_stop import (
     GATEWAY_WORK_CATEGORIES,
     StopStateUnavailable,
+    read_detached_cron_presence,
     read_stop_state,
     record_gateway_observation,
 )
@@ -131,6 +132,14 @@ class GatewayStopObserver:
                 self._signal_once(token, lambda: background.interrupt_fleet_delegation(delegation_id, _REASON))
 
         remaining["cron_runs"] = self.runner._running_cron_job_count()
+        if cron_workers := sys.modules.get("cron.scheduler_detached_worker"):
+            teardowns = cron_workers.live_worker_teardowns()
+            remaining["cron_worker_teardowns"] = len(teardowns)
+            for future, agent in teardowns.items():
+                if not future.done() and agent is not None:
+                    token = ("cron_worker", id(future), id(agent))
+                    active_keys.add(token)
+                    self._signal_once(token, lambda: request_hard_interrupt(agent, _REASON, tool_reason=_REASON))
 
         attempted = bool(self._signalled)
         self._signalled.intersection_update(active_keys)
@@ -160,6 +169,7 @@ async def watch_gateway_stop(runner) -> None:
                 observer = GatewayStopObserver(runner)
             if next_version is not None:
                 remaining, attempted, failed = observer.observe()
+                remaining["detached_cron_workers"] = int(await asyncio.to_thread(read_detached_cron_presence, root))
                 signal_attempted |= attempted
                 report = remaining, signal_attempted, failed
                 if (report != last_report or loop.time() >= next_heartbeat) and await asyncio.to_thread(

@@ -3799,6 +3799,7 @@ def _run_external_worker_payload(payload_path: Path, ack_path: Path) -> bool:
         except OSError:
             pass
 
+    from agent.estop import FleetExecutionBlocked, require_fleet_execution_version
     from agent.secret_scope import (
         build_profile_secret_scope,
         is_multiplex_active,
@@ -3809,9 +3810,11 @@ def _run_external_worker_payload(payload_path: Path, ack_path: Path) -> bool:
     from cron.scheduler_adoption import adopt_with_retry
     from hermes_cli.env_loader import hydrate_profile_secret_sources
     from hermes_constants import (
+        get_default_hermes_root,
         reset_hermes_home_override,
         set_hermes_home_override,
     )
+    from persistence.authority.adele_worker_lifetime import hold_detached_cron_worker
 
     previous_multiplex = is_multiplex_active()
     home_token = secret_token = None
@@ -3819,23 +3822,30 @@ def _run_external_worker_payload(payload_path: Path, ack_path: Path) -> bool:
         home_token = set_hermes_home_override(profile_home)
         multiplex_active = bool(payload.get("multiplex_active", False))
         set_multiplex_active(multiplex_active)
+        fleet_version = job.get("_adele_stop_version")
+        fleet_refusal = None
+        try:
+            hold_detached_cron_worker(get_default_hermes_root().resolve())
+            require_fleet_execution_version(fleet_version)
+        except OSError:
+            logger.warning("Cron external worker could not establish its Adele lifetime lease", exc_info=True)
+            fleet_refusal = "Adele could not verify the detached cron worker lifetime"
+        except FleetExecutionBlocked as exc:
+            fleet_refusal = str(exc)
         # Plugin secret sources (``ctx.register_secret_source()``) only exist after plugin
         # discovery; this process starts with the builtin registry alone, so hydrating without it
         # silently dropped every plugin-sourced credential (#121929). Runs under the home override
         # so a multiplexed worker loads the OWNING profile's plugins, not the launch profile's.
-        from hermes_cli.plugins import discover_plugins
+        if fleet_refusal is None:
+            from hermes_cli.plugins import discover_plugins
+            from gateway.run_startup import GatewayStartupMixin
 
-        discover_plugins()
-        hydrate_profile_secret_sources(profile_home)
-        secret_token = set_secret_scope(build_profile_secret_scope(profile_home), profile_home=str(profile_home))
-        # This process never ran gateway startup, so the OWNING profile's ``hooks:`` block (shell
-        # hooks + ``hooks.outbound``) was never registered and cron sessions silently lost it
-        # (#131764). Same helper the gateway uses per profile; it must run inside the secret scope
-        # because ``secret_env`` targets resolve through ``get_secret`` (raises unscoped under multiplex).
-        from gateway.run_startup import GatewayStartupMixin
-
-        GatewayStartupMixin._register_config_hooks(
-            "Cron external worker: config hook registration failed", level=logging.WARNING)
+            discover_plugins()
+            hydrate_profile_secret_sources(profile_home)
+            secret_token = set_secret_scope(build_profile_secret_scope(profile_home), profile_home=str(profile_home))
+            # Gateway startup did not install this profile's hooks in the detached process (#131764).
+            GatewayStartupMixin._register_config_hooks(
+                "Cron external worker: config hook registration failed", level=logging.WARNING)
         with use_cron_store(profile_home):
             if adopt_with_retry(execution_id) is None:
                 logger.error(
@@ -3869,6 +3879,18 @@ def _run_external_worker_payload(payload_path: Path, ack_path: Path) -> bool:
             # After the ack: a refusal settles the row, and the acknowledged waiter sees it finished.
             if not adopt_worker_fire_claim(job, execution_id):  # liveness follows the worker
                 return False
+            if fleet_refusal is None:
+                try:
+                    require_fleet_execution_version(fleet_version)
+                except FleetExecutionBlocked as exc:
+                    fleet_refusal = str(exc)
+            if fleet_refusal is not None:
+                from cron.cancellation import finish_cancelled_run
+
+                claim = job.get("fire_claim")
+                owner = (claim.get("by") or None) if isinstance(claim, dict) else None
+                finish_cancelled_run(job, execution_id, owner, reason=fleet_refusal)
+                return True
             old_external_execution = os.environ.get("_HERMES_CRON_EXTERNAL_WORKER")
             os.environ["_HERMES_CRON_EXTERNAL_WORKER"] = execution_id
             try:
