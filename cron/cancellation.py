@@ -93,10 +93,18 @@ def _publish_first(path: Path, body: bytes) -> None:
             handle.write(body)
 
 
+class CancellationStateUnavailable(RuntimeError):
+    """A run cannot verify whether its operator requested cancellation."""
+
+
 def cancel_requested(execution_id: str) -> bool:
-    with contextlib.suppress(ValueError, OSError):
-        return _marker_path(execution_id).exists()
-    return False
+    try:
+        _marker_path(execution_id).stat()
+        return True
+    except FileNotFoundError:
+        return False
+    except (ValueError, OSError) as exc:
+        raise CancellationStateUnavailable("Cron cancellation state could not be verified") from exc
 
 
 def clear_cancel(execution_id: str) -> None:
@@ -214,7 +222,12 @@ def run_job_unless_cancelled(run_job, job, run_kwargs, teardown, fence, executio
             raise
         finish_cancelled_run(job, execution_id, fire_owner)
         return None
-    if not fence.operator_cancelled():
+    try:
+        cancelled = fence.operator_cancelled()
+    except BaseException:
+        teardown()
+        raise
+    if not cancelled:
         return result
     teardown()
     finish_cancelled_run(job, execution_id, fire_owner)

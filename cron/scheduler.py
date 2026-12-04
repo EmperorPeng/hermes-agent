@@ -538,7 +538,7 @@ from cron.scheduler_liveness import (
 from cron.scheduler_bookkeeping import (
     _BoundedCronSessionDB, _classify_delivery_outcome, end_and_release_cron_session)
 from cron.fire_claim_loss import adopt_worker_fire_claim, record_discarded_result
-from cron.cancellation import (CancelRequest, _CancelEventLike, _CombinedCancelEvent, cancel_reason,
+from cron.cancellation import (CancelRequest, CancellationStateUnavailable, _CancelEventLike, _CombinedCancelEvent, cancel_reason,
                                clear_cancel, finish_lost_execution,
                                run_job_unless_cancelled as _run_job_unless_cancelled)
 from cron.scheduler_turn_verdict import CRON_FAILURE_MARKER, _cron_failure_marker_error, refused_turn_error
@@ -1880,7 +1880,15 @@ def _run_agent_with_watchdog(
     _last_claim_heartbeat = time.monotonic()
 
     def _abort_if_fire_claim_lost() -> None:
-        if cancel_event is None or not cancel_event.is_set():
+        if cancel_event is None:
+            return
+        try:
+            cancelled = cancel_event.is_set()
+        except CancellationStateUnavailable:
+            if agent is not None and hasattr(agent, "interrupt"):
+                agent.interrupt("Cron run stopped: cancellation state could not be verified")
+            raise
+        if not cancelled:
             return
         reason = cancel_reason(cancel_event)
         if agent is not None and hasattr(agent, "interrupt"):
@@ -3048,7 +3056,8 @@ def _save_compose_deliver(
                 for_failure=not d.success,
             )
     except Exception as de:
-        if isinstance(de, (_FireClaimLostDuringSideEffect, _OperatorCancelBeforeDelivery)):
+        if isinstance(de, (_FireClaimLostDuringSideEffect, _OperatorCancelBeforeDelivery,
+                           CancellationStateUnavailable)):
             raise
         d.delivery_error = str(de)
         logger.error("Delivery failed for job %s: %s", job["id"], de)
@@ -3184,6 +3193,7 @@ def _run_one_job_body(
     _fire_scope_tokens = None
     _terminal_scope_token = None
     _identity_token = None
+    _preserve_cancel_marker = False
     try:
         # get_secret() fails closed outside a scope; the ticker thread has none. Delivery adapters
         # resolve credentials, so the scope must span delivery too (reset in the outer finally) —
@@ -3313,7 +3323,8 @@ def _run_one_job_body(
 
     except BaseException as e:
         from cron.scheduler_authority import CronExecutionUnknown
-        if isinstance(e, CronExecutionUnknown):
+        if isinstance(e, (CronExecutionUnknown, CancellationStateUnavailable)):
+            _preserve_cancel_marker = isinstance(e, CancellationStateUnavailable)
             from cron.executions import give_up_execution
             from cron.jobs_error_text import sanitize_persisted_error
             from cron.scheduler_authority import pause_for_unknown
@@ -3382,9 +3393,10 @@ def _run_one_job_body(
     finally:
         # Function-level on purpose: must scope delivery, deferred teardown, claim-loss handling and
         # bookkeeping — not just run_job. Do not move into the run block's finally.
-        # The attempt is over either way, so its cancel marker goes with it — an unread marker
-        # would otherwise sit in the cancels dir until the TTL prune.
-        clear_cancel(execution_id)
+        # Retain a marker whose state could not be checked for later investigation;
+        # otherwise retire it with this attempt (stale markers are TTL-pruned).
+        if not _preserve_cancel_marker:
+            clear_cancel(execution_id)
         exit_cron_execution(_identity_token)
         if _fire_scope_tokens is not None:
             _reset_fire_secret_scope(_fire_scope_tokens)

@@ -229,3 +229,39 @@ def test_cancel_after_run_before_delivery_does_not_send_or_complete(home, monkey
     assert (row["status"], row["error"]) == ("cancelled", "operator asked before delivery")
     assert jobs.get_job(job["id"])["last_status"] == "cancelled"
     assert sent == []
+
+
+def test_unreadable_cancel_state_does_not_send_or_report_success(home, monkeypatch):
+    from pathlib import Path
+    from cron import scheduler
+    from cron.cancellation import _marker_path, request_cancel
+    from cron.executions import create_execution
+
+    job = jobs.create_job(prompt="long", schedule="every 1h", deliver="slack:target")
+    execution_id = create_execution(job["id"], source="test")["id"]
+    request_cancel(execution_id, reason="preserve this request")
+    marker = _marker_path(execution_id)
+    real_stat = Path.stat
+
+    def stat(path, *args, **kwargs):
+        if path.name == f"{execution_id}.cancel":
+            raise PermissionError("synthetic cancellation storage failure")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    closed = []
+
+    def run_job(*_args, defer_agent_teardown, **_kwargs):
+        defer_agent_teardown.append("agent")
+        return True, "output", "result", None
+
+    monkeypatch.setattr(scheduler, "run_job", run_job)
+    monkeypatch.setattr(scheduler, "_teardown_cron_agent", lambda agent, _job_id: closed.append(agent))
+    sent = []
+    monkeypatch.setattr(scheduler, "_deliver_result", lambda *_a, **_k: sent.append("sent"))
+    assert scheduler._run_one_job_body(dict(job, execution_id=execution_id)) is False
+    row = _ledger(job["id"])[0]
+    assert row["status"] == "unknown"
+    assert sent == []
+    assert closed == ["agent"]
+    assert real_stat(marker)

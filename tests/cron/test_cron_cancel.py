@@ -231,6 +231,36 @@ def test_cancelled_cron_script_is_not_started(tmp_path, monkeypatch, when):
     popen.assert_not_called()
 
 
+def test_unavailable_cancel_state_stops_started_script(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from cron import scheduler_script
+    from cron.cancellation import CancellationStateUnavailable
+
+    class UnavailableAfterStart:
+        checks = 0
+
+        def is_set(self):
+            self.checks += 1
+            if self.checks > 2:
+                raise CancellationStateUnavailable("cannot check")
+            return False
+
+    monkeypatch.setattr("tools.context.host_feature_refusal", lambda *_: None)
+    monkeypatch.setattr(scheduler_script, "_resolve_script_path", lambda _: (tmp_path / "test.py", None))
+    monkeypatch.setattr(scheduler_script, "_get_script_timeout", lambda: 30)
+    monkeypatch.setattr(scheduler_script, "_script_argv", lambda *_: (["python", "test.py"], {}, None))
+    monkeypatch.setattr("terminal_backends.local.build_subprocess_env", lambda **_: {})
+    proc = Mock()
+    monkeypatch.setattr(scheduler_script.subprocess, "Popen", lambda *_a, **_k: proc)
+    stop, drain = Mock(), Mock()
+    monkeypatch.setattr(scheduler_script, "_terminate_cron_script_tree", stop)
+    monkeypatch.setattr(scheduler_script, "_drain_script_pipes", drain)
+    with pytest.raises(CancellationStateUnavailable):
+        scheduler_script._run_job_script("test.py", cancel_event=UnavailableAfterStart())
+    stop.assert_called_once_with(proc)
+    drain.assert_called_once_with(proc)
+
+
 def test_a_second_request_keeps_the_reason_the_run_already_reported():
     from cron.cancellation import CancelRequest, request_cancel
 

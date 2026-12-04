@@ -458,7 +458,7 @@ def _run_job_script(
     instead of the scripts-dir parent. See #69396. interpreter: the job's optional Python for
     ``.py`` scripts (#8714).
     """
-    from cron.cancellation import cancel_reason
+    from cron.cancellation import CancellationStateUnavailable, cancel_reason
 
     if cancel_event is not None and cancel_event.is_set():
         return False, f"Script cancelled: {cancel_reason(cancel_event)}"
@@ -515,7 +515,13 @@ def _run_job_script(
         while True:
             # Tree-kill on cancel AND timeout: killpg misses setsid grandchildren (watchdogs,
             # backgrounded shell jobs); kill_process_tree snapshots descendants BEFORE signalling.
-            if cancel_event is not None and cancel_event.is_set():
+            try:
+                cancelled = cancel_event is not None and cancel_event.is_set()
+            except CancellationStateUnavailable:
+                _terminate_cron_script_tree(proc)
+                _drain_script_pipes(proc)
+                raise
+            if cancelled:
                 _terminate_cron_script_tree(proc)
                 _drain_script_pipes(proc)
                 return False, f"Script cancelled: {cancel_reason(cancel_event)}"
@@ -556,6 +562,8 @@ def _run_job_script(
                 parts.append(f"stdout:\n{stdout}")
             return False, "\n".join(parts)
         return True, stdout
+    except CancellationStateUnavailable:
+        raise
     except Exception as exc:
         return False, f"Script execution failed: {exc}"
 
