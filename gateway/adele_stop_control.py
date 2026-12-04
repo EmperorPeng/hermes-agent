@@ -358,7 +358,7 @@ def register_control_verbs(server, home: Path) -> None:
         from hermes_cli.kanban_desktop_project_records import read
         if (set(params) != {"fleet_id", "profile", "board", "task_id", "mode", "cursor", "request_id"} or
                 not valid_task_target(params["board"], params["task_id"]) or not valid_status_request_id(params["request_id"])
-                or not valid_history_cursor(params["cursor"]) or params["mode"] not in ("current", "history")):
+                or not valid_history_cursor(params["cursor"]) or params["mode"] not in ("current", "history", "pr-evidence")):
             raise ValueError("Invalid card project record request")
         root = fleet_root()
         policy = _trusted_policy(root)

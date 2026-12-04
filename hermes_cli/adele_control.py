@@ -784,7 +784,8 @@ def _add_arguments(parser) -> None:
     parser.add_argument("--presence-profile", help="Expected local operator profile for presence-status")
     parser.add_argument("--work-profile", help="Expected local operator profile for personal briefing or measurement reads")
     parser.add_argument("--history-days", type=int, choices=(7, 30), help="Historical window for work-measurements")
-    parser.add_argument("--record-mode", choices=("current", "history"), help="Return current or historical linked decisions and requirements")
+    parser.add_argument("--record-mode", choices=("current", "history", "pr-evidence"),
+                        help="Return linked project decisions, replacement history or previously pinned PR metadata")
     parser.add_argument("--work-after", help="Continuation returned by work-document-brief")
     parser.add_argument("--run-id", help="Exact assigned run ID for task-stop-prepare or task-cancel-prepare")
     parser.add_argument("--key-id", help="Operator key for task-review, stop-receipt or a locally prepared proposal")
