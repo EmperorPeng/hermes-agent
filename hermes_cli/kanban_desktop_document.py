@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import time
 from contextlib import closing
 from urllib.parse import quote
 
@@ -65,6 +66,51 @@ def available_profile(root, home, policy, board, task, approval):
         return None
 
 
+def _work_source_status(conn, home, policy, request, tenant, versions):
+    from hermes_cli.kanban_desktop_work_brief import scope_matches
+    from hermes_cli.kanban_work_documents import review_sources
+
+    grant = policy.get("work_documents")
+    if (not scope_matches(grant, home, request["desktop_profile"]) or grant["board"] != request["board"]
+            or grant["tenant"] != (tenant or "")):
+        return None
+    checked = int(time.time())
+    try:
+        sources = [s for s in versions["sources"] if (s.get("origin") or {}).get("provider") == "kanban-commitment"]
+        plan = (versions.get("plan") or {}).get("task_id") or request["task_id"]
+        if sources and not conn.execute("SELECT 1 FROM tasks WHERE id=? AND tenant IS ?", (plan, tenant)).fetchone():
+            raise ValueError("Source plan unavailable")
+        observations = review_sources(conn, plan, sources, tenant)
+        counts = {"match": 0, "changed": 0, "unavailable": 0}
+        deadlines = []
+        for item in observations:
+            counts[item["status"]] += 1
+            if item["status"] != "unavailable" and item["work_status"] not in ("done", "archived"):
+                due = item["current_due_at"]
+                if due is not None:
+                    if type(due) is not int or not 0 <= due <= 8_640_000_000_000:
+                        raise ValueError("Invalid work deadline")
+                    deadlines.append(due)
+        return {"state": "available", "checked_at": checked, **counts, "earliest_active_due": min(deadlines, default=None)}
+    except (KeyError, TypeError, ValueError, AttributeError, OSError, RuntimeError, sqlite3.Error):
+        # An unreadable personal commitment must not invalidate the signed copy receipt.
+        return {"state": "unavailable", "checked_at": checked}
+
+
+def valid_work_source_status(value):
+    if value is None:
+        return True  # Older gateways and fleets without a personal work grant.
+    if (not isinstance(value, dict) or type(value.get("checked_at")) is not int
+            or not 0 <= value["checked_at"] <= 8_640_000_000_000):
+        return False
+    if value.get("state") == "unavailable":
+        return set(value) == {"state", "checked_at"}
+    return (value.get("state") == "available" and set(value) == {"state", "checked_at", "match", "changed", "unavailable", "earliest_active_due"}
+            and all(type(value[k]) is int and 0 <= value[k] <= 2**31 - 1 for k in ("match", "changed", "unavailable"))
+            and (value["earliest_active_due"] is None or (value["match"] + value["changed"] > 0
+                 and type(value["earliest_active_due"]) is int and 0 <= value["earliest_active_due"] <= 8_640_000_000_000)))
+
+
 def operate(root, home, policy, request, *, publish):
     scope = _scope(home, policy["keys"][request["key_id"]], request["board"], request["desktop_profile"])
     board, task, approval = request["board"], request["task_id"], int(request["approval_event_id"])
@@ -97,6 +143,7 @@ def operate(root, home, policy, request, *, publish):
             if saved["uri"] != uri or saved["output"] != output:
                 raise ValueError("The save receipt does not match the signed output")
         else:
+            result["work_sources"] = _work_source_status(conn, home, policy, request, row["tenant"], versions)
             event = conn.execute("SELECT id,payload FROM task_events WHERE task_id=? AND kind='document_saved' "
                                  "AND json_extract(payload,'$.approval_event_id')=? AND json_extract(payload,'$.uri')=? "
                                  "ORDER BY id LIMIT 1", (task, approval, uri)).fetchone()
@@ -112,7 +159,8 @@ def confirmed(request, result, *, publish):
     if not valid_request(request) or not isinstance(result, dict):
         return False
     copy, event, uri = result.get("copy"), result.get("save_event_id"), result.get("uri")
-    return (result.get("state") == "available" and all(result.get(k) == request[k] for k in ("request_id", "fleet_id", "board", "task_id"))
+    return (result.get("state") == "available" and valid_work_source_status(result.get("work_sources"))
+            and all(result.get(k) == request[k] for k in ("request_id", "fleet_id", "board", "task_id"))
             and result.get("profile") == request["desktop_profile"] and result.get("approval_event_id") == int(request["approval_event_id"])
             and result.get("decision_sha256") == review_digest(original(request))
             and type(result.get("review_event_id")) is int and 0 < result["review_event_id"] < int(request["approval_event_id"])
