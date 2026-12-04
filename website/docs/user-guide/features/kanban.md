@@ -618,6 +618,30 @@ threshold after both ten minutes and five distinct approaches. Use `missing-info
 or `risk` for immediate escalation, `resume` to continue, and `reopen` to start a new
 investigation episode after resolution. Final card closure still requires the operator's signature.
 
+When missing information prevents further work, use `ask-support-information`
+immediately. It displays the actual question, the reason and a stable request key.
+Each command below accepts the case's `--tenant TENANT` and works with
+`hermes kanban` or the `/kanban` chat command:
+
+```text
+ask-support-information TASK_ID --key ASK_KEY --from ROLE --reason "Why work is blocked" --question "Which product version is affected?"
+mark-support-question-delivered TASK_ID --request ASK_KEY --key DELIVERY_KEY --reference REF --observed-at TIMESTAMP --summary "How delivery was observed"
+receive-support-information TASK_ID --request ASK_KEY --key RECEIPT_KEY --from ROLE --observed-at TIMESTAMP --evidence EVIDENCE_KEY --summary "Information received"
+resume-support-information TASK_ID --request ASK_KEY --key RESUME_KEY --receipt RECEIPT_KEY --reason "Why the received material is sufficient"
+support-information TASK_ID
+```
+
+The delivery command records a question the operator already delivered. A
+received answer cites existing evidence on the same case; repeat `--evidence`
+for multiple source entries. Additional or partial answers can be recorded
+using a new source `--reference REF --source-type TYPE` in the same transaction
+as the receipt. Additional contributions use distinct receipt keys. Resumption
+accepts one or more receipts from that
+question. Other open questions retain their own state. If the requirement
+changes, an operator may record a `resume` entry through `support-log` with
+the `request_key` and an explicit `continue_without` explanation. Requests
+from a previous investigation episode remain in the case history.
+
 Run `hermes kanban support-brief TASK_ID [--tenant TENANT]` before replying. The operator
 report shows the latest inquiry, the current episode's hypotheses, evidence with its references
 and documented source precedence, investigation methods and outcomes, and recorded decisions.

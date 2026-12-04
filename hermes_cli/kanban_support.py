@@ -12,7 +12,7 @@ SOURCES = ("microsoft", "internal", "test", "community", "customer-environment",
 DOCUMENTED_PRECEDENCE = {"microsoft": 1, "internal": 2, "test": 3}
 KINDS = ("inquiry", "hypothesis", "evidence", "attempt", "missing-information", "risk",
          "resume", "resolution", "reopen", "reply-draft", "customer-reply", "field-recovery-check", "evidence-conflict",
-         "case-environment", "evidence-scope")
+         "case-environment", "evidence-scope", "information-delivered", "information-received")
 
 
 def customer_case(conn, task_id, tenant, *, writable=False):
@@ -40,7 +40,14 @@ def _payload(data):
         from hermes_cli.kanban_evidence_applicability import metadata
         return {**payload, **metadata(data)}
     allowed = {"key", "kind", "summary"}
-    if kind == "evidence":
+    if (kind in ("information-delivered", "information-received")
+            or (kind == "missing-information" and ("question" in data or "requested_from" in data))
+            or (kind == "resume" and "request_key" in data)):
+        from hermes_cli.kanban_support_information import fields
+        information = fields(data)
+        allowed.update(information)
+        payload.update(information)
+    elif kind == "evidence":
         allowed.update(("source_type", "reference", "claim"))
         if data.get("source_type") not in SOURCES:
             raise ValueError("Choose a supported evidence source type")
@@ -80,7 +87,7 @@ def _payload(data):
     return payload
 
 
-def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_review=None, service_issue=None):
+def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_review=None, service_issue=None, allow_nested=False):
     if learn_review is None:
         payload = _payload(data)
     else:
@@ -99,7 +106,7 @@ def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_revie
         payload["service_health_issue"] = kb.redact_review_value(service_issue)
     key = _identity(data.get("key"), "entry key")
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False)
-    with kb.write_txn(conn):
+    with kb.write_txn(conn, allow_nested=allow_nested):
         case = customer_case(conn, task_id, tenant)
         prior = conn.execute("SELECT id,payload FROM task_support_entries WHERE task_id=? AND entry_key=?",
                              (task_id, key)).fetchone()
@@ -111,8 +118,10 @@ def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_revie
             raise ValueError("This support case is closed")
         entries = history(conn, task_id)
         if payload["kind"] in ("case-environment", "evidence-scope"):
-            from hermes_cli.kanban_evidence_applicability import validate
-            validate(payload, entries, case["tenant"])
+            from hermes_cli.kanban_evidence_applicability import validate as validate_applicability
+            validate_applicability(payload, entries, case["tenant"])
+        from hermes_cli.kanban_support_information import validate as validate_information
+        validate_information(payload, entries)
         if payload["kind"] == "evidence-conflict":
             from hermes_cli.kanban_support_conflicts import validate_evidence
             validate_evidence(payload, entries)
@@ -140,6 +149,8 @@ def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_revie
             raise ValueError("Reopen the investigation before recording new investigative work")
         if payload["kind"] == "resume" and state["state"] not in ("missing-information", "risk"):
             raise ValueError("Resume an investigation that was waiting for information or risk review")
+        if (payload["kind"] == "resume" and "request_key" not in payload and state.get("structured_wait")):
+            raise ValueError("Select the request_key and its receipt_keys, or record why the information is no longer needed")
         row = conn.execute("INSERT INTO task_support_entries(task_id,entry_key,payload,recorded_at) VALUES(?,?,?,?)",
                            (task_id, key, encoded, int(time.time())))
         kb._append_event(conn, task_id, "support_entry_recorded", {"id": row.lastrowid, "kind": payload["kind"]})
@@ -163,18 +174,31 @@ def investigation(entries):
         elif kind == "attempt":
             intervals.append((entry["started_at"], entry["ended_at"]))
             methods.add(entry["method"])
-        elif kind in ("missing-information", "risk"):
+        elif kind in ("missing-information", "risk") and not entry.get("question"):
             state = kind
-        elif kind == "resume":
+        elif kind == "resume" and not entry.get("request_key"):
             state = "investigating"
         elif kind == "resolution":
             state = "resolved"
     from hermes_cli.kanban_work_history import covered_seconds
     seconds = covered_seconds(intervals)
     action = {"missing-information": "ask_for_information", "risk": "report_risk", "resolved": "record_follow_up"}.get(state)
+    from hermes_cli.kanban_support_information import requests
+    questions = requests(entries)
+    waiting = {q["status"] for q in questions.values()} - {"resumed", "case_resolved"}
+    structured_wait = bool(waiting) and state == "investigating"
+    if structured_wait:
+        state = "missing-information"
+        if "ready_to_ask" in waiting:
+            action = "ask_for_information"
+        elif "information_received" in waiting:
+            action = "review_received_information"
+        else:
+            action = "await_information"
     if not action:
         action = "report_unresolved" if seconds >= 600 and len(methods) >= 5 else "continue_investigation"
-    return {"state": state, "investigation_seconds": seconds, "distinct_methods": sorted(methods), "next_action": action}
+    return {"state": state, "investigation_seconds": seconds, "distinct_methods": sorted(methods), "next_action": action,
+            "structured_wait": structured_wait, "information_requests": list(questions.values())}
 
 
 def support_status(conn, task_id, tenant):
@@ -212,6 +236,10 @@ def closure_snapshot(conn, task_id):
               "investigation_seconds": state["investigation_seconds"], "method_count": len(state["distinct_methods"]),
               "entry_count": len(entries), "latest_entry": entries[-1] if entries else None,
               "history_sha256": review_digest(entries)}
+    if state["information_requests"]:
+        review["information_requests"] = [{"request_key": q["request_key"], "status": q["status"],
+                                           "receipts": [r["key"] for r in q["receipts"]]}
+                                          for q in state["information_requests"]]
     from hermes_cli.kanban_service_health_followup import case_followups
     followups = list(case_followups(entries).values())
     if followups:
