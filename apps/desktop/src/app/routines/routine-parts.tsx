@@ -3,7 +3,7 @@ import { useStore } from '@nanostores/react'
 import { Button } from '@/components/ui/button'
 import type { CronJob } from '@/hermes'
 import { useI18n } from '@/i18n'
-import { $profiles, profileLabel } from '@/store/profile'
+import { $profiles, defaultAgentDisplayName, profileLabel } from '@/store/profile'
 
 import { StatusLabel, type StatusLabelTone } from '../redesign/status-label'
 
@@ -19,7 +19,7 @@ export function useAgentLabel(): (profile: string) => string {
   return profile => {
     const found = profiles.find(candidate => candidate.name === profile)
 
-    return found ? profileLabel(found) : profile || 'default'
+    return found ? profileLabel(found) : defaultAgentDisplayName(profile || 'default')
   }
 }
 

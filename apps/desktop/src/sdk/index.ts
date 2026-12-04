@@ -1690,6 +1690,7 @@ export type { FloatingAnchor } from '@/components/pane-shell/tree/renderer/float
 export { StatusDot, type StatusTone } from '@/components/status-dot'
 export { AgentMark } from '@/components/ui/agent-mark'
 export { AgentOrb } from '@/components/ui/agent-orb'
+export { default as adeleDefaultPortrait } from '@/assets/adele-portrait.jpg'
 export { AgentOrbPicker } from '@/components/ui/agent-orb-picker'
 export { Badge } from '@/components/ui/badge'
 export { Button } from '@/components/ui/button'
