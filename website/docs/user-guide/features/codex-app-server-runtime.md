@@ -13,6 +13,25 @@ This is **opt-in only**. Default Hermes behavior is unchanged unless you flip th
 Not using OpenAI Codex? `hermes setup --portal` configures a non-Codex backend with Claude/Gemini/etc. in one step. See [Nous Portal](../../integrations/nous-portal.md).
 :::
 
+## Identify an Adèle subscription hold
+
+If a WSL/POSIX gateway restarted before confirming a Codex operation ended, inspect its status
+from the gateway account:
+
+```sh
+hermes adele-control status --fleet-id YOUR_FLEET --gateway-home /absolute/path/to/gateway-home
+```
+
+A pending `result.codex_usage` includes its `hold_id`, operation and recording time. Use
+`thread_id` and, when present, `turn_id` to locate that exact operation in provider records.
+An older reservation, or a crash before Codex returned a turn ID, may identify only the thread.
+An active reservation reports `active` while the operation owns the lock. A new turn, an empty
+queue, or elapsed time cannot establish the previous turn's outcome.
+
+After checking the provider evidence, an authorized operator can submit a signed
+`reconcile-codex` request for the pending `hold_id` and its `evidence_ref`. If the records do
+not identify the outcome, keep the hold in place.
+
 ## Why
 
 - Run OpenAI agent turns against your **ChatGPT subscription** (no API key required) using the same auth flow Codex CLI uses.

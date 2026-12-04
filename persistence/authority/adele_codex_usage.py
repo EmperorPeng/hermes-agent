@@ -7,12 +7,14 @@ from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
+import re
 from uuid import uuid4
 
 from hermes_cli.home_data_layout import ADELE_RUNTIME_DIR
 from persistence.authority.adele_worker_lifetime import _open_lock
 
 _RECORD_LIMIT = 16 * 1024
+_PROVIDER_ID = re.compile(r"[A-Za-z0-9_.:-]{1,200}", re.ASCII)
 
 
 class CodexUsageUnavailable(RuntimeError):
@@ -46,14 +48,25 @@ class CodexUsageSlot:
             if (not separator or not isinstance(record, dict) or record.get("state") != "pending"
                     or not isinstance(record.get("hold_id"), str) or not record["hold_id"]):
                 raise ValueError("invalid Codex usage record")
-            # A crash can leave a partial resolution. It cannot remove the original hold.
-            if resolution.endswith(b"\n"):
-                resolved = json.loads(resolution)
-                if (not isinstance(resolved, dict) or resolved.get("state") != "resolved"
-                        or resolved.get("hold_id") != record["hold_id"]):
-                    raise ValueError("invalid Codex usage resolution")
-                record.update(resolved)
-            return record, len(pending) + 1
+            # Records are appended after the durable pending line. Ignore a torn final
+            # append so a crash cannot turn an identified or unidentified hold into idle.
+            pending_end = len(pending) + 1
+            for line in resolution.split(b"\n")[:-1]:
+                entry = json.loads(line)
+                if (not isinstance(entry, dict) or entry.get("hold_id") != record["hold_id"]
+                        or record["state"] != "pending"):
+                    raise ValueError("Invalid Codex usage record continuation")
+                if entry.get("state") == "turn_identified":
+                    turn_id = entry.get("turn_id")
+                    if "turn_id" in record or not isinstance(turn_id, str) or not _PROVIDER_ID.fullmatch(turn_id):
+                        raise ValueError("Invalid Codex turn association")
+                    record["turn_id"] = turn_id
+                    pending_end += len(line) + 1
+                elif entry.get("state") == "resolved":
+                    record.update(entry)
+                else:
+                    raise ValueError("Invalid Codex usage record state")
+            return record, pending_end
         except (OSError, ValueError, TypeError, RecursionError) as exc:
             raise CodexUsageUnavailable("Adèle could not verify the Codex usage reservation") from exc
 
@@ -96,6 +109,19 @@ class CodexUsageSlot:
             "state": "pending", "hold_id": uuid4().hex, "operation": operation,
             "thread_id": thread_id, "recorded_at": datetime.now(UTC).isoformat(),
         })
+
+    def identify_turn(self, thread_id: str, turn_id: str) -> None:
+        """Append an accepted provider turn ID without rewriting the pre-dispatch hold."""
+        if not isinstance(turn_id, str) or not _PROVIDER_ID.fullmatch(turn_id):
+            return
+        record, offset = self._read()
+        if record["state"] != "pending" or not thread_id or record.get("thread_id") != thread_id:
+            raise CodexUsageUnavailable("Adèle could not associate the accepted turn with its Codex reservation")
+        if "turn_id" in record:
+            if record["turn_id"] != turn_id:
+                raise CodexUsageUnavailable("Adèle observed conflicting Codex turn IDs for one reservation")
+            return
+        self._write({"state": "turn_identified", "hold_id": record["hold_id"], "turn_id": turn_id}, offset=offset)
 
     def finish(self) -> None:
         """Release after a proven terminal response or a known pre-dispatch refusal."""
@@ -146,7 +172,13 @@ def read_codex_usage_hold(root: Path) -> dict:
         with codex_usage_slot(root, create=False) as slot:
             record = slot.read()
             fields = {"state", "hold_id", "operation", "recorded_at"}
-            return {name: record[name] for name in fields if name in record}
+            status = {name: record[name] for name in fields if name in record}
+            if record["state"] == "pending":
+                for name in ("thread_id", "turn_id"):
+                    value = record.get(name)
+                    if isinstance(value, str) and _PROVIDER_ID.fullmatch(value):
+                        status[name] = value
+            return status
     except FileNotFoundError:
         return {"state": "idle"}
     except CodexUsageBusy:
