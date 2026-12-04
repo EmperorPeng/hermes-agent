@@ -13950,14 +13950,24 @@ ipcMain.handle('hermes:adele:task-status', (event, board, taskId) => {
   return readAdeleTaskStatus(app.getPath('userData'), board, taskId)
 })
 
-ipcMain.handle('hermes:adele:stop-receipt', async event => {
+async function selectAdeleDecision(event: IpcMainInvokeEvent): Promise<string | null> {
   const window = adeleOperatorWindow(event)
   const selection = await dialog.showOpenDialog(window, {
     properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }]
   })
-  if (selection.canceled || selection.filePaths.length !== 1) { return { state: 'canceled' } }
+  if (selection.canceled || selection.filePaths.length !== 1) { return null }
   adeleOperatorWindow(event)
-  return readAdeleStopReceipt(app.getPath('userData'), selection.filePaths[0])
+  return selection.filePaths[0]
+}
+
+ipcMain.handle('hermes:adele:stop-receipt', async event => {
+  const file = await selectAdeleDecision(event)
+  return file ? readAdeleStopReceipt(app.getPath('userData'), file) : { state: 'canceled' }
+})
+
+ipcMain.handle('hermes:adele:task-approval-receipt', async (event, board, taskId) => {
+  const file = await selectAdeleDecision(event)
+  return file ? readAdeleTaskStatus(app.getPath('userData'), board, taskId, file) : { state: 'canceled' }
 })
 
 ipcMain.handle('hermes:bootstrap:continue-local', async () => {

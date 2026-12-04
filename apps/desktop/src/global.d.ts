@@ -532,6 +532,7 @@ declare global {
       revealLogs: () => Promise<{ ok: boolean; path: string; error?: string }>
       readAdeleFleetStatus?: () => Promise<AdeleFleetStatus>
       readAdeleTaskStatus?: (board: string, taskId: string) => Promise<AdeleTaskStatus>
+      compareAdeleTaskApproval?: (board: string, taskId: string) => Promise<AdeleTaskStatus | { state: 'canceled' }>
       readAdeleStopReceipt?: () => Promise<AdeleStopReceipt>
       getRecentLogs: () => Promise<{ path: string; lines: string[] }>
       /** Persist a renderer error-boundary catch to desktop.log (fire-and-forget). */

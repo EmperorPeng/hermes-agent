@@ -38,10 +38,11 @@ const cardStates = ['planned', 'in_progress', 'waiting', 'awaiting_approval', 'c
 type CardState = typeof cardStates[number]
 export type AdeleTaskStatus =
   | { state: 'unconfigured'; configPath: string }
-  | { state: 'unconfirmed'; code: 'invalid_target' | 'gateway_unconfirmed' | 'invalid_task_target' | 'task_status_unavailable' }
+  | { state: 'unconfirmed'; code: 'invalid_target' | 'gateway_unconfirmed' | 'invalid_task_target' | 'task_status_unavailable' |
+      'invalid_approval_file' | 'task_receipt_unavailable' | 'approval_not_observed' | 'approval_receipt_mismatch' }
   | ({ state: 'not_found' } & TaskIdentity)
   | ({ state: 'available'; status: string; workState: CardState; operatorReview: boolean;
-       approval: 'recorded' | 'not_recorded' | 'unsupported'; approvalEvent?: number } & TaskIdentity)
+       approval: 'recorded' | 'not_recorded' | 'unsupported'; approvalEvent?: number; matchedDecision?: true } & TaskIdentity)
 
 const run = promisify(execFile)
 function targetName(value: unknown): value is string {
@@ -121,7 +122,34 @@ async function readControl(target: Target, action: 'status' | 'stop-receipt' | '
   return envelope
 }
 
-export async function readAdeleTaskStatus(userData: string, board: unknown, taskId: unknown): Promise<AdeleTaskStatus> {
+async function readSignedFields(file: string, fields: readonly string[]): Promise<Record<string, string>> {
+  const raw = await readLocalJsonText(file, 16 * 1024)
+  const value = JSON.parse(raw)
+  // Both decisions are flat objects of strings. Counting tokens also catches a
+  // duplicated key that JSON.parse would otherwise silently replace.
+  if (!value || Object.keys(value).length !== fields.length || !fields.every(k => typeof value[k] === 'string') ||
+      raw.match(/"(?:[^"\\]|\\.)*"/g)?.length !== fields.length * 2 || !/^[A-Za-z0-9+/]{86}==$/.test(value.signature)) {
+    throw new Error('Invalid signed file')
+  }
+  return value
+}
+
+async function completionDecision(file: string, fleet: string, board: string, taskId: string) {
+  const fields = ['board', 'fleet_id', 'key_id', 'request_id', 'review_digest', 'signature', 'task_id', 'valid_until']
+  const decision = await readSignedFields(file, fields)
+  if (decision.board !== board || decision.fleet_id !== fleet || decision.task_id !== taskId ||
+      !targetName(decision.request_id) || !targetName(decision.key_id) ||
+      !/^[a-f0-9]{64}$/.test(decision.review_digest) || !/^[0-9]{1,12}$/.test(decision.valid_until)) {
+    throw new Error('Invalid signed approval')
+  }
+  // Match kanban_operator_review.review_digest: sorted keys, compact ASCII JSON.
+  const ascii = JSON.stringify(decision, fields).replace(/[\u007f-\uffff]/g,
+    unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'))
+  return { requestId: decision.request_id, reviewDigest: decision.review_digest,
+    digest: createHash('sha256').update(ascii, 'ascii').digest('hex') }
+}
+
+export async function readAdeleTaskStatus(userData: string, board: unknown, taskId: unknown, decisionFile?: string): Promise<AdeleTaskStatus> {
   if (typeof board !== 'string' || board.length > 64 || !/^[a-z0-9]/.test(board) || /[^a-z0-9_-]/.test(board) ||
       typeof taskId !== 'string' || !taskId.trim() || [...taskId].length > 256 ||
       /[\p{C}\p{Z}]/u.test(taskId.replaceAll(' ', ''))) {
@@ -129,6 +157,14 @@ export async function readAdeleTaskStatus(userData: string, board: unknown, task
   }
   const target = await selectedTarget(userData)
   if ('state' in target) { return target }
+  let decision: Awaited<ReturnType<typeof completionDecision>> | undefined
+  if (decisionFile) {
+    try {
+      decision = await completionDecision(decisionFile, target.fleet_id, board, taskId)
+    } catch {
+      return { state: 'unconfirmed', code: 'invalid_approval_file' }
+    }
+  }
   try {
     const { outcome, code, result } = await readControl(target, 'task-status', [`--board=${board}`, `--task-id=${taskId}`])
     if (outcome !== 'available') {
@@ -137,22 +173,35 @@ export async function readAdeleTaskStatus(userData: string, board: unknown, task
     if (result.board !== board || result.task_id !== taskId) { throw new Error('Task identity mismatch') }
     const identity = { fleet: target.fleet_id, board, taskId, checkedAt: Date.now() }
     const task = result.task
-    if (task === null) { return { state: 'not_found', ...identity } }
+    if (task === null) {
+      return decision ? { state: 'unconfirmed', code: 'task_receipt_unavailable' } : { state: 'not_found', ...identity }
+    }
     if (!targetName(task?.status) || !cardStates.includes(task.work_state) || typeof task.operator_review !== 'boolean' ||
         !(task.last_event_id === null || (Number.isSafeInteger(task.last_event_id) && task.last_event_id > 0))) {
       throw new Error('Unconfirmed task state')
     }
     const base = { ...identity, status: task.status, workState: task.work_state, operatorReview: task.operator_review }
-    if (!Object.hasOwn(task, 'completion_receipt')) { return { state: 'available', ...base, approval: 'unsupported' } }
+    if (!Object.hasOwn(task, 'completion_receipt')) {
+      return decision ? { state: 'unconfirmed', code: 'task_receipt_unavailable' }
+        : { state: 'available', ...base, approval: 'unsupported' }
+    }
     const receipt = task.completion_receipt
-    if (receipt === null) { return { state: 'available', ...base, approval: 'not_recorded' } }
+    if (receipt === null) {
+      return decision ? { state: 'unconfirmed', code: 'approval_not_observed' }
+        : { state: 'available', ...base, approval: 'not_recorded' }
+    }
     if (!task.operator_review || !['done', 'archived'].includes(task.status) || !targetName(receipt?.request_id) ||
         !Number.isSafeInteger(receipt.review_event_id) || !Number.isSafeInteger(receipt.event_id) ||
         receipt.review_event_id < 1 || receipt.event_id <= receipt.review_event_id || receipt.event_id > task.last_event_id ||
         ![receipt.review_digest, receipt.decision_sha256].every(v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v))) {
       throw new Error('Unconfirmed task receipt')
     }
-    return { state: 'available', ...base, approval: 'recorded', approvalEvent: receipt.event_id }
+    if (decision && (receipt.request_id !== decision.requestId || receipt.review_digest !== decision.reviewDigest ||
+        receipt.decision_sha256 !== decision.digest)) {
+      return { state: 'unconfirmed', code: 'approval_receipt_mismatch' }
+    }
+    return { state: 'available', ...base, approval: 'recorded', approvalEvent: receipt.event_id,
+      ...(decision ? { matchedDecision: true as const } : {}) }
   } catch {
     return { state: 'unconfirmed', code: 'task_status_unavailable' }
   }
@@ -189,15 +238,10 @@ export async function readAdeleStopReceipt(userData: string, file: string): Prom
   if ('state' in target) { return target }
   let stopRequestId: string, keyId: string, digest: string
   try {
-    const raw = await readLocalJsonText(file, 16 * 1024)
-    const original = JSON.parse(raw)
-    // A signed stop is a flat object with exactly five string keys and five
-    // string values. Reject duplicate keys that JSON.parse would discard.
-    if (!original || Object.keys(original).sort().join(',') !== 'fleet_id,key_id,reason,request_id,signature' ||
-        raw.match(/"(?:[^"\\]|\\.)*"/g)?.length !== 10 || original.fleet_id !== target.fleet_id ||
+    const original = await readSignedFields(file, ['fleet_id', 'key_id', 'reason', 'request_id', 'signature'])
+    if (original.fleet_id !== target.fleet_id ||
         !targetName(original.request_id) || !targetName(original.key_id) || typeof original.reason !== 'string' ||
-        [...original.reason].length > 1024 || typeof original.signature !== 'string' ||
-        !/^[A-Za-z0-9+/]{86}==$/.test(original.signature)) { throw new Error('Invalid stop file') }
+        [...original.reason].length > 1024) { throw new Error('Invalid stop file') }
     stopRequestId = original.request_id
     keyId = original.key_id
     digest = createHash('sha256').update(original.reason, 'utf8').digest('hex')
