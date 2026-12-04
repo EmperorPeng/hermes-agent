@@ -100,7 +100,8 @@ export type AdeleTaskStatus =
       'invalid_approval_file' | 'task_receipt_unavailable' | 'approval_not_observed' | 'approval_receipt_mismatch' | 'target_changed' }
   | ({ state: 'not_found' } & TaskIdentity)
   | ({ state: 'available'; status: string; workState: CardState; operatorReview: boolean; progress: RunProgress; dependencies: Dependencies;
-       approval: 'recorded' | 'not_recorded' | 'unsupported'; approvalEvent?: number; matchedDecision?: true; documentProfile?: string } & TaskIdentity)
+       approval: 'recorded' | 'not_recorded' | 'unsupported'; approvalEvent?: number; matchedDecision?: true; documentProfile?: string;
+       recordsProfile?: string } & TaskIdentity)
 
 export function targetName(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 256 &&
@@ -161,7 +162,7 @@ export async function currentAdeleTaskScope(userData: string): Promise<string | 
   return 'state' in target ? null : targetScope(target)
 }
 
-type ReadAction = 'status' | 'stop-receipt' | 'task-status' | 'task-runs' | 'presence-status' | 'work-measurements'
+type ReadAction = 'status' | 'stop-receipt' | 'task-status' | 'task-runs' | 'presence-status' | 'work-measurements' | 'card-project-records'
 type ControlAction = ReadAction | 'presence-set' | 'task-cancel-prepare' | 'task-stop-prepare' |
   'task-cancel' | 'task-stop-check' | 'document-inspect' | 'document-publish' | 'work-document-brief' | 'work-document-prepare'
 
@@ -172,7 +173,8 @@ export async function invokeAdeleControl(target: Target, action: ControlAction, 
     target.python, '-I', '-m', 'hermes_cli.adele_control', action, `--fleet-id=${target.fleet_id}`,
     `--gateway-home=${target.gateway_home}`, ...(signed === undefined ? [`--request-id=${requestId}`] : []), ...args]
   const { code, output } = await new Promise<{ code: number; output: string }>((resolve, reject) => {
-    const timeout = ['document-inspect', 'document-publish', 'work-document-brief', 'work-document-prepare', 'work-measurements'].includes(action) ? 45_000 : 20_000
+    const timeout = ['document-inspect', 'document-publish', 'work-document-brief', 'work-document-prepare', 'work-measurements',
+      'card-project-records'].includes(action) ? 45_000 : 20_000
     const child = execFile(wsl, argv, { encoding: 'utf8', timeout, maxBuffer: 528384, windowsHide: true, env },
       (error, stdout) => {
         if (error && (error.killed || error.code !== 1)) { reject(new Error('Gateway unavailable')); return }
@@ -333,6 +335,7 @@ export async function readAdeleTaskStatus(userData: string, board: unknown, task
       throw new Error('Unconfirmed task state')
     }
     const base = { ...identity, status: task.status, workState: task.work_state, operatorReview: task.operator_review,
+      ...(targetName(task.desktop_project_records_profile) ? { recordsProfile: task.desktop_project_records_profile } : {}),
       progress: runProgress(task.run_progress), dependencies: taskDependencies(task.dependencies) }
     if (!Object.hasOwn(task, 'completion_receipt')) {
       return decision ? { state: 'unconfirmed', code: 'task_receipt_unavailable' }

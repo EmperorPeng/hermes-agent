@@ -48,6 +48,7 @@ import { currentAdeleTaskScope, readAdeleFleetStatus, readAdelePresence, readAde
 import { submitPresence } from './adele-presence-change'
 import { operateAdeleRun } from './adele-run-cancel'
 import { personalWorkDocuments } from './adele-work-documents'
+import { readCardProjectRecords } from './adele-card-project-records'
 import { readWorkMeasurements } from './adele-work-measurements'
 import { desktopDocument } from './adele-document-publication'
 import { HERMES_API_EXPECTED_404 } from './api-expected-404'
@@ -13983,6 +13984,11 @@ ipcMain.handle('hermes:adele:task-status', (event, board, taskId, expectedScope)
 ipcMain.handle('hermes:adele:card-run-control', (event, action, selection) => {
   adeleOperatorWindow(event)
   return operateAdeleRun(app.getPath('userData'), () => adeleOperatorWindow(event), action, selection)
+})
+
+ipcMain.handle('hermes:adele:card-project-records', (event, selection, mode, after) => {
+  adeleOperatorWindow(event)
+  return readCardProjectRecords(app.getPath('userData'), selection, mode, after)
 })
 
 ipcMain.handle('hermes:adele:reviewed-document', (event, action, selection, language) => {
