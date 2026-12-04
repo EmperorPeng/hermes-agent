@@ -97,6 +97,39 @@ summary in one place.
 
 Files that don't exist on disk when the notifier runs are silently skipped.
 
+### Produce a Word document from an approved plan
+
+Create a plan and attach the reference files. Use the attachment IDs returned on your board.
+For example, if the brief has ID 1 and the optional template has ID 2:
+
+```sh
+hermes kanban create "Quarterly report plan" --completion-contract document-plan
+hermes kanban attach PLAN_ID brief.pdf
+hermes kanban attach PLAN_ID template.docx
+hermes kanban request-review PLAN_ID --summary "Write a two-page report for operations using the attached brief and template. Include the approved dates and an exceptions table." \
+  --metadata '{"document":{"source_attachment_ids":[1],"template_attachment_id":2}}'
+```
+
+The operator inspects the plan with `hermes kanban completion-review PLAN_ID --fleet-id FLEET --key-id KEY`
+and submits the signed decision with `hermes kanban approve-completion PLAN_ID` on standard input.
+Then run `hermes kanban start-document PLAN_ID --assignee PROFILE` with a worker profile from your board.
+The command checks the approved input files, creates a scratch task with the Microsoft Office skill, and
+prints its task ID. Repeating the command for the same approval returns the same task ID. Omit the
+assignee to leave the task unassigned.
+
+The worker reads the approved references on the plan card, attaches the result to the production
+card, and submits the output attachment ID for a separate review. For example:
+
+```sh
+hermes kanban attach PRODUCTION_ID report.docx
+hermes kanban request-review PRODUCTION_ID --summary "Reviewed the report against the approved dates and exceptions." \
+  --metadata '{"document":{"output_attachment_id":3}}'
+```
+
+At submission and at signed completion Hermes compares the original source and template files with
+the plan approval. Use `hermes kanban document-status PRODUCTION_ID` to see the plan receipt,
+the card that owns each file, and whether the saved bytes still match.
+
 ### Review a saved Word document
 
 Create the document task with `hermes kanban create "Prepare report" --completion-contract document-docx`.

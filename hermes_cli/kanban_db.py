@@ -4180,7 +4180,10 @@ def gc_events(conn: sqlite3.Connection, *, older_than_seconds: int = 30 * 24 * 3
     cutoff = int(time.time()) - _retention_seconds(older_than_seconds)
     with write_txn(conn):
         cur = conn.execute(
-            "DELETE FROM task_events WHERE created_at < ? AND kind NOT IN ('decomposed','operator_completion_approved') AND task_id IN "
+            "DELETE FROM task_events WHERE created_at < ? AND kind NOT IN "
+            "('decomposed','operator_completion_approved','document_production_started','document_production_created') "
+            "AND NOT (kind='review_requested' AND task_id IN "
+            "(SELECT id FROM tasks WHERE completion_contract IN ('document-plan','document-docx'))) AND task_id IN "
             "(SELECT id FROM tasks WHERE status IN ('done', 'archived'))", (cutoff,),
         )
     return int(cur.rowcount or 0)

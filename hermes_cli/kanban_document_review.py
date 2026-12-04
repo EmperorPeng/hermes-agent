@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import zlib
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
@@ -54,7 +55,7 @@ def _read_docx(data: bytes) -> None:
             if not any(doc.tag == ns + "document" and doc.find(ns + "body") is not None
                        for ns in (_WORD, _STRICT_WORD)):
                 raise ValueError("DOCX has no Word document body")
-    except (BadZipFile, KeyError, ElementTree.ParseError, RuntimeError, OSError) as exc:
+    except (BadZipFile, LookupError, ElementTree.ParseError, RuntimeError, OSError, zlib.error) as exc:
         raise ValueError("The saved Word document could not be reopened") from exc
 
 
@@ -95,6 +96,60 @@ def _attachment_version(conn, directory, attachment_id, *, output):
             "sha256": hashlib.sha256(data).hexdigest()}, row.size
 
 
+def _approved_plan(conn, plan_id):
+    row = conn.execute(
+        "SELECT t.title, t.status, a.id AS approval_id, e.id AS review_id, r.summary, r.metadata "
+        "FROM tasks t JOIN task_events a ON a.task_id=t.id AND a.kind='operator_completion_approved' "
+        "JOIN task_events e ON e.task_id=t.id AND e.id=json_extract(a.payload,'$.review_event') "
+        "AND e.kind='review_requested' AND e.run_id=a.run_id "
+        "JOIN task_runs r ON r.task_id=t.id AND r.id=e.run_id AND r.outcome='review_requested' "
+        "WHERE t.id=? AND t.completion_contract=? AND t.operator_review=1 AND t.completed_at IS NOT NULL "
+        "AND t.status IN ('done','archived') ORDER BY a.id DESC LIMIT 1",
+        (plan_id, PLAN_CONTRACT),
+    ).fetchone()
+    if not row:
+        raise ValueError("The document plan requires a completed, signed plan review on this board")
+    binding = {"task_id": plan_id, "review_event_id": row["review_id"], "approval_event_id": row["approval_id"]}
+    return row, binding, json.loads(row["metadata"])
+
+
+def start_document(conn, plan_id: str, *, assignee: str | None, author: str) -> str:
+    from hermes_cli import kanban_db as kb
+
+    with kb.write_txn(conn):
+        plan, binding, metadata = _approved_plan(conn, plan_id)
+        previous = conn.execute(
+            "SELECT json_extract(payload,'$.production_task_id') FROM task_events "
+            "WHERE task_id=? AND kind='document_production_created' AND json_extract(payload,'$.approval_event_id')=?",
+            (plan_id, binding["approval_event_id"]),
+        ).fetchone()
+        if previous:
+            if not kb.get_task(conn, previous[0]):
+                raise ValueError("The production card recorded for this approval has been deleted")
+            return previous[0]
+        if plan["status"] != "done":
+            raise ValueError("An archived plan cannot start new production")
+        inputs = document_versions(conn, plan_id, metadata, PLAN_CONTRACT)
+        if inputs != metadata.get("document_versions"):
+            raise ValueError("The plan inputs changed after approval. Submit the revised plan for approval.")
+        source_ids = [item["attachment_id"] for item in inputs["sources"]]
+        template_id = inputs["template"]["attachment_id"] if inputs["template"] else None
+        body = (
+            f"Produce a Word document following the approved plan on card {plan_id}, "
+            f"review {binding['review_event_id']}.\n\n{plan['summary']}\n\n"
+            f"Use kanban_attachments on {plan_id} for source IDs {source_ids} and template ID {template_id}. "
+            "Use the microsoft-office skill to prepare the DOCX. Attach the saved DOCX to this production "
+            "card with kanban_attach. Submit kanban_request_review with your findings and metadata.document."
+            "output_attachment_id set to the new attachment ID."
+        )
+        child = kb.create_task(conn, title=f"Produce DOCX: {plan['title']}", body=body,
+                               assignee=assignee, created_by=author, parents=(plan_id,), creator_task_id=plan_id,
+                               workspace_kind="scratch", skills=["microsoft-office"], completion_contract=CONTRACT)
+        kb._append_event(conn, child, "document_production_started", binding)
+        kb._append_event(conn, plan_id, "document_production_created", {**binding, "production_task_id": child})
+        return child
+
+
 def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, contract: str) -> dict:
     spec = metadata.get("document") if isinstance(metadata, dict) else None
     if not isinstance(spec, dict):
@@ -102,6 +157,22 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
     output = spec.get("output_attachment_id")
     sources = spec.get("source_attachment_ids")
     template = spec.get("template_attachment_id")
+    directory = input_directory = _task_directory(conn, task_id)
+    binding = None
+    if contract == CONTRACT:
+        started = conn.execute("SELECT payload FROM task_events WHERE task_id=? AND kind='document_production_started'",
+                               (task_id,)).fetchone()
+        if started:
+            binding = json.loads(started[0])
+            _, current_binding, plan_metadata = _approved_plan(conn, binding["task_id"])
+            if current_binding != binding:
+                raise ValueError("The production card is bound to an older plan approval")
+            if "source_attachment_ids" in spec or "template_attachment_id" in spec:
+                raise ValueError("Production inputs come from the signed plan. Supply only the output attachment ID.")
+            approved = plan_metadata["document_versions"]
+            sources = [item["attachment_id"] for item in approved["sources"]]
+            template = approved["template"]["attachment_id"] if approved["template"] else None
+            input_directory = _task_directory(conn, binding["task_id"])
     if not isinstance(sources, list) or not sources:
         raise ValueError("Supply at least one source attachment ID")
     if contract == PLAN_CONTRACT and output is not None:
@@ -111,15 +182,21 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
         ids.append(output)
     if any(type(i) is not int or i < 1 for i in ids) or output is not None and (output in sources or template == output):
         raise ValueError("Expected positive attachment IDs and a separate output document")
-    directory = _task_directory(conn, task_id)
     versions = {}
     for attachment_id in dict.fromkeys(ids):
-        version, stored_size = _attachment_version(conn, directory, attachment_id, output=attachment_id == output)
+        is_output = attachment_id == output
+        version, stored_size = _attachment_version(conn, directory if is_output else input_directory,
+                                                   attachment_id, output=is_output)
         if version["size"] != stored_size:
             raise ValueError(f"Size differs from the stored attachment record for {attachment_id}")
         versions[attachment_id] = version
-    return {"output": versions.get(output), "sources": [versions[i] for i in sources],
-            "template": versions.get(template)}
+    manifest = {"output": versions.get(output), "sources": [versions[i] for i in sources],
+                "template": versions.get(template)}
+    if binding:
+        if manifest["sources"] != approved["sources"] or manifest["template"] != approved["template"]:
+            raise ValueError("The original source or template differs from the signed plan")
+        manifest["plan"] = binding
+    return manifest
 
 
 def document_status(conn, task_id: str, review_event: int | None = None) -> dict:
@@ -141,6 +218,8 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
         (task_id, review["run_id"], review["id"]),
     ).fetchone()
     directory = _task_directory(conn, task_id)
+    plan = versions.get("plan")
+    input_directory = _task_directory(conn, plan["task_id"]) if plan else directory
     files = []
     roles = [("source", source) for source in versions["sources"]]
     if versions["output"]:
@@ -148,13 +227,14 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
     if versions["template"]:
         roles.append(("template", versions["template"]))
     for role, expected in roles:
-        entry = {"role": role, "expected": expected}
+        location = directory if role == "output" else input_directory
+        entry = {"role": role, "task_id": location.name, "expected": expected}
         try:
-            observed, size = _attachment_version(conn, directory, expected["attachment_id"], output=role == "output")
+            observed, size = _attachment_version(conn, location, expected["attachment_id"], output=role == "output")
             entry.update(observed=observed, status="match" if expected == observed and size == observed["size"] else "changed")
         except (ValueError, OSError) as exc:
             entry.update(status="unavailable", error=str(exc))
         files.append(entry)
     return {"task_id": task_id, "card_status": card["status"], "review_event_id": review["id"],
             "review_run_id": review["run_id"], "approval_event_id": approval[0] if approval else None,
-            "files_match": all(entry["status"] == "match" for entry in files), "files": files}
+            "plan": plan, "files_match": all(entry["status"] == "match" for entry in files), "files": files}
