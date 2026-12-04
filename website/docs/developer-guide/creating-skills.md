@@ -395,7 +395,7 @@ Hermes can *propose* automations and let you accept them with one tap, instead o
 
 Accepting a suggestion calls the same `cron.jobs.create_job` the `cronjob_manage` tool uses — there is no second job engine. Suggestions **never** auto-create jobs; acceptance is always explicit. Dismissed suggestions latch by a stable key so the same proposal is never re-offered. The pending list is capped so it never becomes a nag wall.
 
-The **important-mail monitor** catalog entry is the poll→classify→surface pattern: it scores inbox items with a cheap classifier model (`auxiliary.monitor` in `config.yaml`) and delivers only the ones above an urgency threshold, staying silent otherwise.
+The **important-mail monitor** catalog entry scores inbox items and delivers those above the urgency threshold. Set `auxiliary.monitor` in `config.yaml` to a local Chat Completions model, or inherit a suitable local main model. The classifier returns immediately for an empty inbox batch. If a nonempty batch has no permitted local route, the script exits with a classification error so the scheduler can surface the missed check.
 
 ## Publishing Skills
 
