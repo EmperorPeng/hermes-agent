@@ -15,8 +15,8 @@ def prepare_acceptance(conn, task_id, expected_run_id, metadata, *, bind_publica
     if snapshot is None:
         return False
     run_id, status, contract = snapshot
-    from hermes_cli.kanban_document_review import CONTRACT
-    if contract == CONTRACT:
+    from hermes_cli.kanban_document_review import DOCUMENT_CONTRACTS
+    if contract in DOCUMENT_CONTRACTS:
         if not conn.execute("SELECT operator_review FROM tasks WHERE id=?", (task_id,)).fetchone()[0]:
             raise ValueError("A document completion requires signed operator review")
         return None  # The signed snapshot reopens this document under the completion transaction.

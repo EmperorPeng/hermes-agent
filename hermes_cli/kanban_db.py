@@ -1167,8 +1167,8 @@ def create_task(
     completion_contract = validate_contract(completion_contract)
     if type(operator_review) is not bool:
         raise ValueError("operator_review must be a boolean")
-    from hermes_cli.kanban_document_review import CONTRACT as document_contract
-    if completion_contract == document_contract:
+    from hermes_cli.kanban_document_review import DOCUMENT_CONTRACTS
+    if completion_contract in DOCUMENT_CONTRACTS:
         operator_review = True
     model_override, provider_override = _validate_model_override(model_override, provider_override)
     reasoning_effort = normalize_reasoning_effort(reasoning_effort)
@@ -1213,7 +1213,7 @@ def create_task(
             "ORDER BY created_at DESC LIMIT 1", (idempotency_key,),
         ).fetchone()
         if row:
-            if completion_contract == document_contract and row["completion_contract"] != document_contract:
+            if completion_contract in DOCUMENT_CONTRACTS and row["completion_contract"] != completion_contract:
                 raise ValueError("The existing card for this idempotency key has a different completion contract")
             if operator_review and not row["operator_review"]:
                 raise ValueError("The existing card for this idempotency key does not require operator review")
@@ -3509,9 +3509,9 @@ def request_review(
                 return _ret(
                     False, "task is not in running/ready (or expected_run_id did not match the current run)",
                 )
-            from hermes_cli.kanban_document_review import CONTRACT as document_contract, document_versions
-            if trow["completion_contract"] == document_contract:
-                versions = document_versions(conn, task_id, metadata)
+            from hermes_cli.kanban_document_review import DOCUMENT_CONTRACTS, document_versions
+            if trow["completion_contract"] in DOCUMENT_CONTRACTS:
+                versions = document_versions(conn, task_id, metadata, trow["completion_contract"])
                 metadata = {**metadata, "document_versions": versions}
                 # Document review names board attachment IDs. Free-form paths are not reviewed files.
                 metadata.pop("artifacts", None)

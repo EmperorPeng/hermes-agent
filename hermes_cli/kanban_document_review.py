@@ -14,6 +14,8 @@ from zipfile import BadZipFile, ZipFile
 
 
 CONTRACT = "document-docx"
+PLAN_CONTRACT = "document-plan"
+DOCUMENT_CONTRACTS = (PLAN_CONTRACT, CONTRACT)
 _WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _STRICT_WORD = "{http://purl.oclc.org/ooxml/wordprocessingml/main}"
 
@@ -93,18 +95,21 @@ def _attachment_version(conn, directory, attachment_id, *, output):
             "sha256": hashlib.sha256(data).hexdigest()}, row.size
 
 
-def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict) -> dict:
-
+def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, contract: str) -> dict:
     spec = metadata.get("document") if isinstance(metadata, dict) else None
     if not isinstance(spec, dict):
-        raise ValueError("A document review requires metadata.document with output and source attachment IDs")
+        raise ValueError("A document review requires metadata.document with attachment IDs")
     output = spec.get("output_attachment_id")
     sources = spec.get("source_attachment_ids")
     template = spec.get("template_attachment_id")
     if not isinstance(sources, list) or not sources:
         raise ValueError("Supply at least one source attachment ID")
-    ids = [output, *sources, *([template] if template is not None else [])]
-    if any(type(i) is not int or i < 1 for i in ids) or output in sources or template == output:
+    if contract == PLAN_CONTRACT and output is not None:
+        raise ValueError("A production plan identifies inputs before the output is produced")
+    ids = [*sources, *([template] if template is not None else [])]
+    if contract == CONTRACT:
+        ids.append(output)
+    if any(type(i) is not int or i < 1 for i in ids) or output is not None and (output in sources or template == output):
         raise ValueError("Expected positive attachment IDs and a separate output document")
     directory = _task_directory(conn, task_id)
     versions = {}
@@ -113,15 +118,15 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict) ->
         if version["size"] != stored_size:
             raise ValueError(f"Size differs from the stored attachment record for {attachment_id}")
         versions[attachment_id] = version
-    return {"output": versions[output], "sources": [versions[i] for i in sources],
+    return {"output": versions.get(output), "sources": [versions[i] for i in sources],
             "template": versions.get(template)}
 
 
 def document_status(conn, task_id: str, review_event: int | None = None) -> dict:
     """Compare one submitted review's files with the saved copies, independently of card status."""
     card = conn.execute("SELECT status, completion_contract FROM tasks WHERE id=?", (task_id,)).fetchone()
-    if not card or card["completion_contract"] != CONTRACT:
-        raise ValueError("Expected a document-docx card on this board")
+    if not card or card["completion_contract"] not in DOCUMENT_CONTRACTS:
+        raise ValueError("Expected a document plan or DOCX card on this board")
     review = conn.execute(
         "SELECT e.id, e.run_id, r.metadata FROM task_events e JOIN task_runs r "
         "ON r.task_id=e.task_id AND r.id=e.run_id WHERE e.task_id=? AND e.kind='review_requested' "
@@ -137,7 +142,9 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
     ).fetchone()
     directory = _task_directory(conn, task_id)
     files = []
-    roles = [("output", versions["output"]), *(("source", source) for source in versions["sources"])]
+    roles = [("source", source) for source in versions["sources"]]
+    if versions["output"]:
+        roles.insert(0, ("output", versions["output"]))
     if versions["template"]:
         roles.append(("template", versions["template"]))
     for role, expected in roles:

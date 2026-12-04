@@ -84,11 +84,11 @@ def snapshot(conn, task_id):
                                  (task_id, event["run_id"])).fetchone()
     if not run or not (run["summary"] or "").strip():
         raise OperatorReviewRequired("A submitted review with a nonempty handoff summary is required.")
-    from hermes_cli.kanban_document_review import CONTRACT, document_versions
-    if task["completion_contract"] == CONTRACT:
+    from hermes_cli.kanban_document_review import DOCUMENT_CONTRACTS, document_versions
+    if task["completion_contract"] in DOCUMENT_CONTRACTS:
         metadata = json.loads(run["metadata"] or "{}")
         try:
-            versions = document_versions(conn, task_id, metadata)
+            versions = document_versions(conn, task_id, metadata, task["completion_contract"])
         except (ValueError, OSError) as exc:
             raise OperatorReviewRequired(f"Document review unavailable: {exc}") from exc
         if versions != metadata.get("document_versions"):
