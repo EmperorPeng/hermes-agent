@@ -41,10 +41,30 @@ def _allocate(free, duration, until):
     return parts if remaining == timedelta() else []
 
 
+def _capacity_alternatives(item, start, end, due, free, later_parts):
+    """Describe a per-task alternative against capacity left by higher-priority work."""
+    cutoff = min(due, end)
+    minutes = item["estimate_minutes"]
+    available = sum((min(right, cutoff) - left for left, right in free if left < cutoff), timedelta())
+    retained = min(minutes, available // timedelta(minutes=1))
+    result = {"task_id": item["id"], "window_end": end.isoformat(), "due_at": item["due_at"],
+              "capacity_cutoff": cutoff.isoformat(), "estimated_minutes": minutes,
+              "available_minutes": retained, "shortfall_minutes": minutes - retained}
+    if later_parts:
+        result["later_finish"] = later_parts[-1][1].isoformat()
+    if due <= start:
+        result["next_action"] = "renegotiate_overdue_deadline"
+    else:
+        owner_parts = _allocate(free, timedelta(minutes=retained), cutoff) if retained else []
+        result.update(next_action="review_split_or_extend_window", share_minutes=minutes - retained,
+                      owner_blocks=[{"start": left.isoformat(), "end": right.isoformat()} for left, right in owner_parts])
+    return result
+
+
 def propose(start, end, periods, brief):
     end = end.astimezone(start.tzinfo)
     free, conflicts = _calendar_windows(start, end, periods)
-    planned, deferred = [], []
+    planned, deferred, alternatives = [], [], []
     for item in brief["items"]:
         row = {"task_id": item["id"], "title": item["title"], "due_at": item["due_at"], "flags": item["flags"]}
         if "needs_source" in item["flags"]:
@@ -62,8 +82,10 @@ def propose(start, end, periods, brief):
         duration = timedelta(minutes=item["estimate_minutes"])
         due = datetime.fromisoformat(item["due_at"]) if item["due_at"] else end
         parts = _allocate(free, duration, min(due, end))
-        if not parts and due < end:
-            parts = _allocate(free, duration, end)
+        if not parts:
+            if due < end:
+                parts = _allocate(free, duration, end)
+            alternatives.append(_capacity_alternatives(item, start, end, due, free, parts))
         if not parts:
             remaining = sum((right - left for left, right in free), timedelta())
             deferred.append({**row, "reason": "insufficient_capacity", "estimate_minutes": item["estimate_minutes"],
@@ -76,4 +98,5 @@ def propose(start, end, periods, brief):
                         "blocks": [{"start": left.isoformat(), "end": right.isoformat()} for left, right in parts]})
     return {"tenant": brief["tenant"], "start": start.isoformat(), "end": end.isoformat(),
             "calendar_overlaps": conflicts, "proposed_work": planned, "deferred": deferred,
+            "capacity_alternatives": alternatives,
             "remaining_free": [{"start": left.isoformat(), "end": right.isoformat()} for left, right in free]}
