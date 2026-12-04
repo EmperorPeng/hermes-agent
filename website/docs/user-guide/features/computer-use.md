@@ -358,6 +358,10 @@ computer_use:
 ```
 
 With this configuration a successful image cache write returns `screenshot_path`.
+The gateway checks each served profile hourly and expires Hermes screenshot and
+accessibility-tree copies older than 24 hours, including copies in legacy cache
+directories. A CLI-only session also expires old copies of the same kind when it
+writes a new one. If Hermes is stopped, cleanup resumes on the next applicable sweep.
 Ask “Send me a screenshot of my screen” to receive it on an attachment-capable
 platform. The CLI can report the path. Set `accessibility_trees` to `true` to
 allow a truncated result to include an `elements_file` with the collected labels.

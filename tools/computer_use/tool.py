@@ -24,6 +24,7 @@ from hermes_dir_acl import make_user_dir
 
 from agent.image_eviction_policy import image_dimensions_from_bytes
 from tools.computer_use.backend import ActionResult, CaptureResult, ComputerUseBackend, UIElement
+from tools.computer_use.cache import ELEMENT_FILES, SCREENSHOT_FILES, expire_capture_files
 
 logger = logging.getLogger(__name__)
 
@@ -832,6 +833,8 @@ def _cache_file(subdir: str, legacy: str, name: str, pattern: str = "", cap: int
     from hermes_constants import get_hermes_dir  # lazy so tests can patch get_hermes_dir
     cache_dir = get_hermes_dir(subdir, legacy)
     _secure_dir_policy(cache_dir)
+    if pattern:
+        expire_capture_files(cache_dir, pattern)
     with contextlib.suppress(Exception):
         files = sorted(cache_dir.glob(pattern), key=lambda p: p.stat().st_mtime) if pattern else []
         for stale in files[: max(0, len(files) - (cap - 1))]:
@@ -853,7 +856,7 @@ def _persist_capture_image(cap: CaptureResult) -> Optional[str]:
     """Copy of the capture in Hermes' media cache so attachment surfaces can deliver it (None without an image)."""
     return _write_cache_file(
         "screenshot persistence", "cache/images", "image_cache", f"computer_use_{uuid.uuid4().hex}{_capture_image_format(cap)[1]}",
-        "computer_use_*.*", _MAX_CAPTURE_FILES,
+        SCREENSHOT_FILES, _MAX_CAPTURE_FILES,
         lambda p: _write_private_bytes(p, base64.b64decode(cap.png_b64, validate=False)),
     ) if cap.png_b64 else None
 
@@ -863,7 +866,7 @@ def _spill_elements_to_file(cap: CaptureResult) -> Optional[str]:
                "elements": [{"index": e.index, "role": e.role, "label": e.label, "bounds": list(e.bounds), "app": e.app}
                             for e in cap.elements]}
     return _write_cache_file("element spill", "cache/computer_use", "computer_use_cache", f"elements_{uuid.uuid4().hex}.json",
-                             "elements_*.json", _MAX_SPILL_FILES,
+                             ELEMENT_FILES, _MAX_SPILL_FILES,
                              lambda p: _write_private_bytes(p, json.dumps(payload, ensure_ascii=False, indent=1).encode("utf-8")))
 
 # ── auxiliary.vision routing for captured screenshots ───────────────────────
