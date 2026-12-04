@@ -510,6 +510,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   ...(process.platform === 'win32' ? {
     readAdeleFleetStatus: () => ipcRenderer.invoke('hermes:adele:fleet-status'),
     currentAdeleTaskScope: () => ipcRenderer.invoke('hermes:adele:task-scope'),
+    readAdelePresence: (profile: string) => ipcRenderer.invoke('hermes:adele:personal-presence', profile),
     readAdeleTaskStatus: (board: string, taskId: string, expectedScope?: string) =>
       ipcRenderer.invoke('hermes:adele:task-status', board, taskId, expectedScope),
     readAdeleRunHistory: (fleet: string, board: string, taskId: string, cursor: string) =>
