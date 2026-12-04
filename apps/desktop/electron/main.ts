@@ -44,6 +44,7 @@ import {
 import type { Session } from 'electron'
 
 import { type ActiveRuntimeState, classifyActiveRuntime } from './active-runtime-state'
+import { readAdeleFleetStatus } from './adele-fleet-status'
 import { HERMES_API_EXPECTED_404 } from './api-expected-404'
 import {
   type BackendFetchOptions,
@@ -13929,6 +13930,14 @@ registerUpdateHoldIpc(ipcMain, {
   log: rememberLog,
   flushLog: flushDesktopLogBufferSync,
   quit: () => app.quit()
+})
+
+ipcMain.handle('hermes:adele:fleet-status', event => {
+  if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed() ||
+      event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) {
+    throw new Error('Windows primary window required')
+  }
+  return readAdeleFleetStatus(app.getPath('userData'))
 })
 
 ipcMain.handle('hermes:bootstrap:continue-local', async () => {
