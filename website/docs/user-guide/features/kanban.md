@@ -566,6 +566,35 @@ Evidence requires `reference` and `source_type` (microsoft, internal, test, comm
 customer-environment or past-case). Add a common `claim` identifier to compare observations.
 `support-status` keeps the sources visible, including conflicting observations.
 
+For a reuse check, record the customer environment and annotate the specific
+source on the case with `support-log TASK_ID --tenant TENANT`. Submit one JSON
+object per command. For example:
+
+```json
+{"kind":"case-environment","key":"env-1","summary":"Version reported by the case owner","product":"Example service","version":"2.1"}
+```
+
+```json
+{"kind":"evidence-scope","key":"scope-1","evidence_key":"guide-1","summary":"Applicability and end date stated in this guide edition","source_author":"Documentation team","product":"Example service","version":"2.0","unrestricted":["tenant"],"valid_until":"2027-02-01T00:00:00Z"}
+```
+
+`support-brief` compares the cited edition with the current case product,
+exact version and board tenant. It shows mismatches, expired or future
+validity windows, missing author or scope, and outstanding Learn review.
+In the example the versions differ. The named source author and the profile
+recording the assessment appear separately. Original source entries stay
+intact. To amend a scope note or case environment, use a new key and supply
+the previous note's key in `replaces`. A reopened investigation needs its own
+environment description.
+
+Use `unrestricted` for dimensions explicitly covered without restriction;
+omit unknown dimensions. Supply `no_expiry: true` only when the source documents
+an open end. Existing citations without these details show as needing review.
+No default shelf life is assigned. If missing information prevents further
+diagnosis, the operator can record `missing-information` immediately.
+The reply section identifies affected citations and `--reply-only` emits a
+review notice on stderr, keeping scope metadata out of the customer wording.
+
 When observations contradict one another, record what they disagree about with
 `support-log`. Give each competing statement its own evidence keys from the case.
 For example, after recording evidence under claim `supported-mode`:
