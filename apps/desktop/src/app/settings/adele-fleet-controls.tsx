@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { useI18n } from '@/i18n'
 import type { FleetStopResult } from '../../../electron/adele-emergency-stop'
 import { AdeleFleetStatusRow, AdeleStopReceiptRow } from './adele-fleet-status-row'
+import { AdeleFleetRecovery } from './adele-fleet-recovery'
 import { ListRow } from './primitives'
 
 const words = {
@@ -56,5 +57,6 @@ export function AdeleFleetControls() {
       </> : result.state === 'unconfigured' ? <p>{c.setup} · {result.configPath}</p> : <p>{c[result.state]}</p>}</div>} />}
     <AdeleFleetStatusRow key={observation} />
     <AdeleStopReceiptRow />
+    <AdeleFleetRecovery busy={busy} onBusy={setBusy} invalidate={() => setObservation(previous => previous + 1)} />
   </>
 }
