@@ -124,6 +124,7 @@ def main() -> int:
 
     # Import here so --help works without the package importable.
     try:
+        from agent.adele_model_policy import ModelRouteDenied, local_model_scope
         from agent.auxiliary_client import call_llm
     except Exception as e:  # pragma: no cover - import guard
         _eprint(f"classify_items: cannot import auxiliary client: {e}")
@@ -131,13 +132,19 @@ def main() -> int:
 
     prompt = _build_prompt(items, args.criteria)
     try:
-        resp = call_llm(
-            task="monitor", messages=[{"role": "user", "content": prompt}], max_tokens=1024,
-            temperature=0,
-        )
+        # Cron launches this classifier in its own process for successive inbox batches.
+        # Bind the local route here even when the parent has no Python context to pass on.
+        with local_model_scope():
+            resp = call_llm(
+                task="monitor", messages=[{"role": "user", "content": prompt}], max_tokens=1024,
+                temperature=0,
+            )
         content = resp.choices[0].message.content
         if not isinstance(content, str):
             content = str(content) if content else ""
+    except ModelRouteDenied:
+        _eprint("classify_items: classification deferred; configure a local auxiliary.monitor route")
+        return 4
     except Exception as e:
         # A broken monitor must not quietly swallow important items: non-zero exit -> cron alerts.
         _eprint(f"classify_items: classifier call failed: {e}")
