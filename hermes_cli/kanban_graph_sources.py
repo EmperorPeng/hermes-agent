@@ -28,6 +28,33 @@ class GraphRequestError(ValueError):
         self.status = status
 
 
+def collect_graph_items(read_json, url, *, limit, validate_id, service):
+    """Collect unique items from delegated list responses, checking for continuation loops."""
+    if limit < 1:
+        raise ValueError("Supply a positive result limit")
+    pages, items = set(), set()
+    results = []
+    while url:
+        if not isinstance(url, str) or url in pages:
+            raise ValueError(f"{service} returned an invalid continuation")
+        pages.add(url)
+        page = read_json(url)
+        if not isinstance(page.get("value"), list):
+            raise ValueError(f"Invalid {service} collection")
+        for row in page["value"]:
+            if not isinstance(row, dict):
+                raise ValueError(f"Invalid {service} item")
+            validate_id(row.get("id"))
+            if row["id"] in items:
+                continue
+            if len(results) == limit:
+                return results, True
+            items.add(row["id"])
+            results.append(row)
+        url = page.get("@odata.nextLink")
+    return results, False
+
+
 def _segment(value):
     if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9!,._~-]{1,512}", value) or value in (".", ".."):
         raise ValueError("Expected a Microsoft Graph resource ID")

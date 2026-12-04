@@ -340,6 +340,8 @@ _SPECS = [
     _cmd("track-work", help="Register an identified personal commitment from JSON on stdin"),
     _cmd("todo-lists", [_arg("--limit", type=int, default=30)],
          help="List the signed-in user's Microsoft To Do lists (delegated Graph token on stdin)"),
+    _cmd("planner-tasks", [_arg("--limit", type=int, default=30)],
+         help="List basic Planner tasks assigned to the signed-in work or school user (delegated Graph token on stdin)"),
     _cmd("todo-tasks", [_arg("user_id"), _arg("list_id"), _arg("--limit", type=int, default=30)],
          help="List task metadata and revisions in a selected Microsoft To Do list (Graph token on stdin)"),
     _cmd("track-todo", [_arg("user_id"), _arg("list_id"), _arg("item_id"),

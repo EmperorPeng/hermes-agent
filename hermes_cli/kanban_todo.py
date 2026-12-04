@@ -6,7 +6,7 @@ import re
 from urllib.parse import quote, urlencode
 
 from hermes_cli import kanban_db as kb
-from hermes_cli.kanban_graph_sources import GRAPH, _segment
+from hermes_cli.kanban_graph_sources import GRAPH, _segment, collect_graph_items
 
 
 _LIST_FIELDS = ("id", "displayName", "isOwner", "isShared")
@@ -35,30 +35,8 @@ class ToDoSources:
         _segment(self.user_id)
 
     def _collection(self, path, fields, limit):
-        if limit < 1:
-            raise ValueError("Supply a positive result limit")
         url = GRAPH + "/me/todo/lists" + path + "?" + urlencode({"$select": ",".join(fields)})
-        pages, items = set(), set()
-        results = []
-        while url:
-            if not isinstance(url, str) or url in pages:
-                raise ValueError("Microsoft To Do returned an invalid continuation")
-            pages.add(url)
-            page = self.graph._json(url)
-            if not isinstance(page.get("value"), list):
-                raise ValueError("Invalid Microsoft To Do collection")
-            for row in page["value"]:
-                if not isinstance(row, dict):
-                    raise ValueError("Invalid Microsoft To Do item")
-                _todo_id(row.get("id"))
-                if row["id"] in items:
-                    continue
-                if len(results) == limit:
-                    return results, True
-                items.add(row["id"])
-                results.append(row)
-            url = page.get("@odata.nextLink")
-        return results, False
+        return collect_graph_items(self.graph._json, url, limit=limit, validate_id=_todo_id, service="Microsoft To Do")
 
     def lists(self, limit):
         rows, more = self._collection("", _LIST_FIELDS, limit)

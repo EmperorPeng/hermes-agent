@@ -969,6 +969,12 @@ def _cmd_todo_tasks(args):
     return 0
 
 
+def _cmd_planner_tasks(args):
+    from hermes_cli.kanban_planner import PlannerSources
+    _print_json(PlannerSources(_graph_file_session()).assigned_tasks(args.limit), ascii=True)
+    return 0
+
+
 def _cmd_track_todo(args):
     from hermes_cli.kanban_todo import ToDoSources, track_selection
     if os.environ.get("HERMES_KANBAN_TASK"):
@@ -1799,6 +1805,7 @@ _HANDLERS = {
     "find-outlook-mail": _cmd_find_outlook_mail,
     "todo-lists": _cmd_todo_lists,
     "todo-tasks": _cmd_todo_tasks,
+    "planner-tasks": _cmd_planner_tasks,
     "track-todo": _cmd_track_todo,
     "find-outlook-meetings": _cmd_find_outlook_meetings,
     "find-teams-transcripts": _cmd_find_teams_transcripts,
