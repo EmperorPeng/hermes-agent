@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from typing import Callable
 
-from gateway.adele_stop_control import REARM_VERB, STOP_VERB
+from gateway.adele_stop_control import REARM_VERB, REVIEW_VERB, STOP_VERB
 
 
 class ControlRequestDispatcher:
@@ -22,6 +22,7 @@ class ControlRequestDispatcher:
             # never hold the workers identify/session-ticket answer on.
             'cron-fire': ThreadPoolExecutor(thread_name_prefix='gateway-cron-fire'),
             STOP_VERB: adele,
+            REVIEW_VERB: adele,
             REARM_VERB: adele,
         }
 

@@ -20,6 +20,12 @@ from hermes_cli.sqlite_util import add_column_if_missing, open_db, transaction
 
 _DIRECTORY = "adele-control"
 _DATABASE = "stop.db"
+_OBSERVATION_TTL_SECONDS = 15
+_OBSERVATION_LIMIT = 128
+GATEWAY_WORK_CATEGORIES = (
+    "session_turns", "in_process_workers", "managed_workers",
+    "side_agents", "deferred_workers", "legacy_turns",
+)
 
 
 class StopStateUnavailable(RuntimeError):
@@ -78,6 +84,10 @@ def _current(conn: sqlite3.Connection) -> StopState:
     row = conn.execute("SELECT * FROM stop_state WHERE singleton=1").fetchone()
     if row is None:
         raise StopStateUnavailable("Adele stop state is missing")
+    return _state_from_row(row)
+
+
+def _state_from_row(row: sqlite3.Row) -> StopState:
     return StopState(row["authority_epoch"], row["generation"], row["state_revision"],
                      bool(row["latched"]), row["engaged_at"])
 
@@ -123,6 +133,7 @@ def _ensure_recovery_schema(conn: sqlite3.Connection) -> None:
     # First-generation stop-only stores already have their receipt rows.
     add_column_if_missing(conn, "stop_requests", "command", "command TEXT NOT NULL DEFAULT 'stop'")
     add_column_if_missing(conn, "stop_requests", "latched", "latched INTEGER NOT NULL DEFAULT 1")
+    add_column_if_missing(conn, "stop_requests", "review_id", "review_id TEXT")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS stop_recovery_reviews (
             review_id TEXT PRIMARY KEY,
@@ -134,6 +145,7 @@ def _ensure_recovery_schema(conn: sqlite3.Connection) -> None:
             reviewed_at TEXT NOT NULL
         )
     """)
+    add_column_if_missing(conn, "stop_recovery_reviews", "observations_digest", "observations_digest TEXT")
 
 
 def _ensure_observation_schema(conn: sqlite3.Connection) -> None:
@@ -150,7 +162,7 @@ def _ensure_observation_schema(conn: sqlite3.Connection) -> None:
 
 
 def record_gateway_observation(
-    root: Path, *, state: StopState, executor_id: str, remaining: dict[str, int],
+    root: Path, *, state: StopState, executor_id: str, executor_home: str, remaining: dict[str, int],
     signal_attempted: bool, signal_errors: bool,
 ) -> bool:
     """Persist a Gateway's own observation only for the matching active stop."""
@@ -160,7 +172,8 @@ def record_gateway_observation(
             if not state.latched or _current(conn) != state:
                 return False
             _ensure_observation_schema(conn)
-            details = json.dumps({"remaining": remaining, "signal_attempted": signal_attempted,
+            details = json.dumps({"executor_home": executor_home, "remaining": remaining,
+                                  "signal_attempted": signal_attempted,
                                   "signal_errors": signal_errors}, sort_keys=True)
             conn.execute(
                 """INSERT INTO stop_gateway_observations VALUES (?, ?, ?, ?, ?)
@@ -173,6 +186,30 @@ def record_gateway_observation(
         raise StopStateUnavailable("Unable to record Adele Gateway observation") from exc
 
 
+def _gateway_observations(conn: sqlite3.Connection, state: StopState) -> list[dict]:
+    table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stop_gateway_observations'"
+    ).fetchone()
+    if table is None:
+        return []
+    rows = conn.execute(
+        """SELECT executor_id, observed_at, details FROM stop_gateway_observations
+           WHERE authority_epoch=? AND generation=? ORDER BY executor_id LIMIT ?""",
+        (state.authority_epoch, state.generation, _OBSERVATION_LIMIT + 1),
+    ).fetchall()
+    if len(rows) > _OBSERVATION_LIMIT:
+        raise StopStateUnavailable("Adele Gateway observation set exceeds the supported limit")
+    return [{**json.loads(row["details"]), "executor_id": row["executor_id"],
+             "observed_at": row["observed_at"]} for row in rows]
+
+
+def gateway_observation_digest(observations: list[dict]) -> str:
+    """Bind the reviewed content independently of periodic freshness updates."""
+    stable = [{field: value for field, value in row.items() if field != "observed_at"}
+              for row in observations]
+    return hashlib.sha256(json.dumps(stable, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def read_gateway_observations(root: Path, state: StopState) -> list[dict]:
     """Return scoped Gateway reports. Missing reports imply no evidence."""
     try:
@@ -180,45 +217,33 @@ def read_gateway_observations(root: Path, state: StopState) -> list[dict]:
         if path is None:
             return []
         with transaction(_existing_database(path, read_only=True)) as conn:
-            table = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stop_gateway_observations'"
-            ).fetchone()
-            if table is None:
-                return []
-            rows = conn.execute(
-                """SELECT executor_id, observed_at, details FROM stop_gateway_observations
-                   WHERE authority_epoch=? AND generation=? ORDER BY executor_id LIMIT 128""",
-                (state.authority_epoch, state.generation),
-            ).fetchall()
-        return [{"executor_id": row["executor_id"], "observed_at": row["observed_at"],
-                 **json.loads(row["details"])} for row in rows]
-    except (OSError, sqlite3.Error, ValueError) as exc:
+            return _gateway_observations(conn, state)
+    except (OSError, sqlite3.Error, TypeError, ValueError) as exc:
         raise StopStateUnavailable("Unable to verify Adele Gateway observations") from exc
 
 
 def _request_receipt(
     conn: sqlite3.Connection, *, subject: str, request_id: str, command: str, meaning: str,
-) -> StopState | None:
+) -> sqlite3.Row | None:
     row = conn.execute("SELECT * FROM stop_requests WHERE subject=? AND request_id=?",
                        (subject, request_id)).fetchone()
     if row is None:
         return None
     if row["command"] != command or row["meaning"] != meaning:
         raise StopControlConflict("Adele control request ID was reused with different meaning")
-    return StopState(row["authority_epoch"], row["generation"], row["state_revision"],
-                     bool(row["latched"]), row["engaged_at"])
+    return row
 
 
 def _save_receipt(
     conn: sqlite3.Connection, subject: str, request_id: str, command: str, meaning: str,
-    state: StopState,
+    state: StopState, *, review_id: str | None = None,
 ) -> None:
     conn.execute(
         """INSERT INTO stop_requests (subject, request_id, command, meaning, authority_epoch,
-                                      generation, state_revision, engaged_at, latched)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                      generation, state_revision, engaged_at, latched, review_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (subject, request_id, command, meaning, state.authority_epoch, state.generation,
-         state.state_revision, state.engaged_at, int(state.latched)),
+         state.state_revision, state.engaged_at, int(state.latched), review_id),
     )
 
 
@@ -266,7 +291,7 @@ def record_emergency_stop(
             prior = _request_receipt(conn, subject=subject, request_id=request_id,
                                      command="stop", meaning=meaning)
             if prior is not None:
-                return prior, True
+                return _state_from_row(prior), True
 
             previous = None if created else _current(conn)
             state = StopState(
@@ -303,39 +328,76 @@ def _require_current_stop(state: StopState, authority_epoch: str, generation: in
         raise StopControlConflict("Adele fleet stop is not active")
 
 
+def _require_reviewable_gateways(
+    conn: sqlite3.Connection, state: StopState, required_homes: frozenset[str], expected_digest: str,
+) -> None:
+    try:
+        rows = _gateway_observations(conn, state)
+        homes = [row.get("executor_home") for row in rows]
+        if not required_homes or len(homes) != len(required_homes) or set(homes) != required_homes:
+            raise StopControlConflict("Adele recovery requires one observation per configured Gateway")
+        if gateway_observation_digest(rows) != expected_digest:
+            raise StopControlConflict("Adele Gateway observations changed since the review")
+        now = datetime.now(UTC)
+        for row in rows:
+            age = (now - datetime.fromisoformat(row["observed_at"])).total_seconds()
+            counts = row.get("remaining")
+            if (not 0 <= age <= _OBSERVATION_TTL_SECONDS
+                    or not isinstance(counts, dict) or counts.keys() != set(GATEWAY_WORK_CATEGORIES)
+                    or any(type(value) is not int or value != 0 for value in counts.values())
+                    or row.get("signal_errors") is not False):
+                raise StopControlConflict("Adele recovery still has active or unconfirmed Gateway work")
+    except StopControlConflict:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise StopStateUnavailable("Adele Gateway observation data is invalid") from exc
+
+
 def record_recovery_review(
-    root: Path, *, reviewer: str, authority_epoch: str, generation: int, evidence_ref: str,
-) -> str:
-    """Persist the reference to a completed review verified by the recovery authority.
+    root: Path, *, subject: str, request_id: str, authority_epoch: str, generation: int,
+    evidence_ref: str, observations_digest: str, required_homes: frozenset[str],
+) -> tuple[StopState, bool, str]:
+    """Record the trusted review and its exact Gateway evidence together.
 
     Only the trusted recovery service may call this after checking the cause,
     executor dispositions, external effects, and scope. A transport request's
     unverified evidence reference is insufficient.
     """
-    for value in (reviewer, authority_epoch, evidence_ref):
+    for value in (subject, request_id, authority_epoch, evidence_ref, observations_digest):
         _validate_identifier(value)
     if type(generation) is not int or generation < 1:
         raise ValueError("Invalid Adele stop generation")
+    meaning = hashlib.sha256(json.dumps(
+        [authority_epoch, generation, evidence_ref, observations_digest],
+    ).encode("utf-8")).hexdigest()
     try:
         with transaction(_open_existing_writer(root), immediate=True) as conn:
             _ensure_recovery_schema(conn)
+            prior = _request_receipt(conn, subject=subject, request_id=request_id,
+                                     command="review", meaning=meaning)
+            if prior is not None:
+                return _state_from_row(prior), True, prior["review_id"]
             state = _current(conn)
             _require_current_stop(state, authority_epoch, generation)
+            _require_reviewable_gateways(conn, state, required_homes, observations_digest)
             review_id = uuid4().hex
             conn.execute(
                 """INSERT INTO stop_recovery_reviews
-                   (review_id, authority_epoch, generation, state_revision, reviewer, evidence_ref, reviewed_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (review_id, authority_epoch, generation, state.state_revision, reviewer,
-                 evidence_ref, datetime.now(UTC).isoformat()),
+                   (review_id, authority_epoch, generation, state_revision, reviewer, evidence_ref,
+                    reviewed_at, observations_digest)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (review_id, authority_epoch, generation, state.state_revision, subject,
+                 evidence_ref, datetime.now(UTC).isoformat(), observations_digest),
             )
-            return review_id
+            _save_receipt(conn, subject, request_id, "review", meaning, state, review_id=review_id)
+            return state, False, review_id
     except (OSError, sqlite3.Error) as exc:
         raise StopStateUnavailable("Unable to record Adele recovery review") from exc
 
 
 def record_rearm(
     root: Path, *, subject: str, request_id: str, authority_epoch: str, generation: int, review_id: str,
+    required_homes: frozenset[str], trusted_reviewers: frozenset[str],
 ) -> tuple[StopState, bool]:
     """Release the latch in a new generation after a verified review."""
     for value in (subject, request_id, authority_epoch, review_id):
@@ -349,16 +411,18 @@ def record_rearm(
             prior = _request_receipt(conn, subject=subject, request_id=request_id,
                                      command="rearm", meaning=meaning)
             if prior is not None:
-                return prior, True
+                return _state_from_row(prior), True
             previous = _current(conn)
             _require_current_stop(previous, authority_epoch, generation)
             reviewed = conn.execute(
-                """SELECT 1 FROM stop_recovery_reviews WHERE review_id=? AND authority_epoch=?
+                """SELECT reviewer, observations_digest FROM stop_recovery_reviews WHERE review_id=? AND authority_epoch=?
                    AND generation=? AND state_revision=?""",
                 (review_id, authority_epoch, generation, previous.state_revision),
             ).fetchone()
-            if reviewed is None:
+            if (reviewed is None or reviewed["reviewer"] not in trusted_reviewers
+                    or not reviewed["observations_digest"]):
                 raise StopControlConflict("Adele recovery requires a current verified review")
+            _require_reviewable_gateways(conn, previous, required_homes, reviewed["observations_digest"])
             state = StopState(authority_epoch, generation + 1, previous.state_revision + 1,
                               False, previous.engaged_at)
             conn.execute(

@@ -11,6 +11,7 @@ from gateway.session_authorities import all_authorities
 from gateway.session_runtime_workers import executing_sessions, physical_workers, side_agents
 from hermes_constants import get_default_hermes_root, get_hermes_home
 from persistence.authority.adele_stop import (
+    GATEWAY_WORK_CATEGORIES,
     StopStateUnavailable,
     read_stop_state,
     record_gateway_observation,
@@ -53,8 +54,7 @@ class GatewayStopObserver:
         from gateway.run import _AGENT_PENDING_SENTINEL
         from gateway.run_runtime import stop_authority_turns
 
-        remaining = dict(session_turns=0, in_process_workers=0, managed_workers=0,
-                         side_agents=0, deferred_workers=0, legacy_turns=0)
+        remaining = dict.fromkeys(GATEWAY_WORK_CATEGORIES, 0)
         claimed_routes: set[str] = set()
         active_keys: set[tuple] = set()
         for authority in all_authorities(self.runner):
@@ -109,10 +109,13 @@ async def watch_gateway_stop(runner) -> None:
     executor_id = (getattr(runner, "session_runtime_descriptor", None) or {}).get("instance_id")
     if not executor_id:
         return
-    root = get_default_hermes_root(home=get_hermes_home()).resolve()
+    home = get_hermes_home().resolve()
+    root = get_default_hermes_root(home=home).resolve()
+    loop = asyncio.get_running_loop()
     version = None
     observer = GatewayStopObserver(runner)
     last_report = None
+    next_heartbeat = 0.0
     signal_attempted = False
     while True:
         try:
@@ -120,15 +123,18 @@ async def watch_gateway_stop(runner) -> None:
             next_version = state.execution_version if state is not None and state.latched else None
             if version != next_version:
                 version, last_report, signal_attempted = next_version, None, False
+                next_heartbeat = 0.0
                 observer = GatewayStopObserver(runner)
             if next_version is not None:
                 remaining, attempted, failed = observer.observe()
                 signal_attempted |= attempted
                 report = remaining, signal_attempted, failed
-                if report != last_report and await asyncio.to_thread(
+                if (report != last_report or loop.time() >= next_heartbeat) and await asyncio.to_thread(
                         record_gateway_observation, root, state=state, executor_id=executor_id,
+                        executor_home=str(home),
                         remaining=remaining, signal_attempted=signal_attempted, signal_errors=failed):
                     last_report = report
+                    next_heartbeat = loop.time() + 4.0
         except StopStateUnavailable:
             # Admission holds independently while the store is unverified.
             # Preserve the last accepted observation for the next readable poll.

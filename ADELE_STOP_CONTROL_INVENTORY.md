@@ -32,7 +32,7 @@
 
 `persistence/authority/adele_stop.py`에 전역 상태와 주체별 요청의 중복 방지 기록을 함께 저장하는 트랜잭션을 추가했다. Gateway 진입점과 cron 실행의 취소 확인 경로가 같은 상태를 읽으며, 기존 재개 명령은 전역 중지 상태가 활성 또는 미확인이면 재개를 거절한다. 저장소를 처음 구성할 때 생성한 권위 ID는 아직 통제부 시작 시 교체되지 않는다.
 
-복구 검토 기록은 저장 당시 권위 ID·중지 세대·상태 revision에 묶인다. 저장소의 재가동 트랜잭션은 이 기록과 현재 중지 상태를 대조하고, 일치하면 다음 세대에서 latch를 해제하는 동시에 중복 요청용 결과를 기록한다. 서명된 재가동도 현재 복구 검토가 필요하다. 검토 근거를 발행하는 신뢰 서비스는 아직 연결되지 않았다.
+복구 검토 기록은 저장 당시 권위 ID·중지 세대·상태 revision과 Gateway 관측 내용에 묶인다. 서명된 복구 검토와 재가동은 현재 중지 세대에 대해 설정에 명시된 Gateway마다 관측이 정확히 하나씩 있고, 관측이 최신이며 추적 업무가 0인 경우에만 허용된다. 재가동 트랜잭션은 복구 검토 서명 키가 여전히 허용되는지와 관측 내용이 그대로인지를 확인한 후 다음 세대에서 latch를 해제한다. 외부 실행기의 종료·외부 효과 대조는 복구 담당자가 별도로 확인해 서명된 근거 참조로 남긴다. Gateway 종료나 재시작 후 기존 관측과 새 인스턴스의 관계를 확인할 수 없는 경우에는 재가동을 보류한다.
 
 cron은 분리 작업자에게 실행 세대를 넘기고, 늦게 읽은 실행 결과와 대기열 결과가 현재 권위에서 발송 가능한지 확인한다. 이전 세대의 복구 저널은 외부 결과 대조의 근거로 보존한다. 이미 수락한 작업의 전 실행기 취소 및 확인, 권위 프로세스의 계정과 OS 격리, 재시작·복원 시 새 권위 ID 발급, 외부 효과 대조가 남아 있다. 구현을 마친 뒤 실제 호출 경로에서 정상 재가동, 중복·경합, 오래된 복구 기록, 늦은 결과를 함께 검증한다.
 
@@ -42,10 +42,11 @@ Gateway는 실행 중 공유 세션·관리 작업자·사이드 에이전트와
 
 ## 운영자 명령 계약
 
-WSL의 비루트 Gateway에서 `hermes pause --fleet-status`로 상태를 읽는다. `hermes pause --signed-request <파일>`과 `hermes resume --signed-request <파일>`은 서명된 JSON 객체를 로컬 제어 소켓에 전달한다. 중지 응답의 `accepted`는 저장소가 요청을 접수했다는 뜻이다. 각 실행기의 종료 및 이미 외부에 전달된 효과는 별도 증거로 확인한다.
+WSL의 비루트 Gateway에서 `hermes pause --fleet-status`로 상태를 읽는다. `hermes pause --signed-request <파일>`, `hermes resume --signed-review <파일>`, `hermes resume --signed-request <파일>`은 서명된 JSON 객체를 로컬 제어 소켓에 전달한다. 복구 검토의 접수 결과는 재가동 요청에서 쓸 `review_id`를 돌려준다. 중지 응답의 `accepted`는 저장소가 요청을 접수했다는 뜻이다. 각 실행기의 종료 및 이미 외부에 전달된 효과는 별도 증거로 확인한다.
 
-- 시스템 관리자가 `/etc/adele/fleet-operators.json`의 `fleets`에 정규화된 Hermes 루트 경로를 키로 등록한다. 각 항목은 고유한 `fleet_id`와 `keys`를 포함한다. 각 키 항목은 `public_key`와 허용하는 명령의 불리언 플래그인 `adele-emergency-stop` 또는 `adele-rearm`을 포함한다. 공개 키는 32바이트 Ed25519 키의 패딩 있는 표준 Base64다. 정책 디렉터리와 파일은 root가 소유하며 그룹과 다른 사용자의 쓰기 권한을 허용하지 않는다.
+- 시스템 관리자가 `/etc/adele/fleet-operators.json`의 `fleets`에 정규화된 Hermes 루트 경로를 키로 등록한다. 각 항목은 고유한 `fleet_id`와 `keys`를 포함한다. 복구를 허용할 때는 중복 없는 정규화된 Gateway 실행 홈 경로를 `recovery_gateways`에 나열한다. 각 키 항목은 `public_key`와 허용하는 명령의 불리언 플래그인 `adele-emergency-stop`, `adele-recovery-review`, `adele-rearm` 중 해당 권한을 포함한다. 공개 키는 32바이트 Ed25519 키의 패딩 있는 표준 Base64다. 정책 디렉터리와 파일은 root가 소유하며 그룹과 다른 사용자의 쓰기 권한을 허용하지 않는다.
 - 중지 객체는 `fleet_id`, `key_id`, `request_id`, `reason`, `signature`를 포함한다. 이유가 없으면 빈 문자열을 사용한다. 재가동 객체는 `reason` 대신 `authority_epoch`, 정수 `generation`, `review_id`를 포함한다. 서명은 64바이트를 표준 Base64로 표현한다.
 - 서명 바이트는 `signature`를 제외한 객체를 `params`로 넣은 `{"protocol":"adele-stop-v1","verb":"<명령>","params":{...}}`의 ASCII JSON이다. 모든 객체 키를 정렬하고 비ASCII 문자를 이스케이프하며 구분자 주변 공백을 생략한다. Gateway에는 공개 키만 배치한다.
+- 복구 검토는 재가동 객체에서 `review_id`를 빼고 `observations_digest`와 `evidence_ref`를 넣는다. `observations_digest`는 운영자가 확인한 상태 조회 값이다. `evidence_ref`는 원인 해소, 외부 실행기 및 효과 확인을 마친 복구 담당자가 사용하는 근거 식별자다. 서버는 로컬 Gateway 관측을 대조하며 외부 근거의 내용은 직접 판독하지 않는다.
 
-이 계약은 WSL의 로컬 운영자 명령을 위한 첫 연결이다. 실제 설치에서 운영자 서명 키와 Gateway 데이터에 에이전트 실행기가 접근하지 못하도록 OS 권한을 분리해야 한다. 전체 실행기 중단과 복구 발행 경로가 연결될 때까지 배포 수락 기준은 미충족이다.
+이 계약은 WSL의 로컬 운영자 명령을 위한 첫 연결이다. 실제 설치에서 운영자 서명 키와 Gateway 데이터에 에이전트 실행기가 접근하지 못하도록 OS 권한을 분리해야 한다. 전체 실행기 중단과 외부 효과 대조가 연결될 때까지 배포 수락 기준은 미충족이다.

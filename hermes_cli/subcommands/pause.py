@@ -74,6 +74,10 @@ def cmd_pause(args: argparse.Namespace) -> int:
 
 def cmd_resume(args: argparse.Namespace) -> int:
     """Disengage the global emergency stop."""
+    if review_path := getattr(args, "signed_review", None):
+        from gateway.adele_stop_control import REVIEW_VERB
+
+        return _fleet_control(REVIEW_VERB, review_path)
     if request_path := getattr(args, "signed_request", None):
         from gateway.adele_stop_control import REARM_VERB
 
@@ -115,6 +119,9 @@ def build_pause_parser(subparsers) -> None:
     resume_parser = subparsers.add_parser(
         "resume", help="Lift the emergency stop set by `hermes pause`",
         description="Remove the ESTOP sentinel; dispatch resumes on the next tick.")
-    resume_parser.add_argument(
+    rearm_mode = resume_parser.add_mutually_exclusive_group()
+    rearm_mode.add_argument(
         "--signed-request", type=Path, help="Submit a signed Adele rearm request after verified recovery review")
+    rearm_mode.add_argument(
+        "--signed-review", type=Path, help="Submit a signed Adele recovery review and return its reference")
     resume_parser.set_defaults(func=cmd_resume)

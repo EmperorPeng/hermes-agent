@@ -14,21 +14,25 @@ from hermes_constants import get_default_hermes_root
 from persistence.authority.adele_stop import (
     StopControlConflict,
     StopStateUnavailable,
+    gateway_observation_digest,
     read_gateway_observations,
     read_stop_state,
     record_emergency_stop,
     record_rearm,
+    record_recovery_review,
 )
 
 STATUS_VERB = "adele-stop-status"
 STOP_VERB = "adele-emergency-stop"
 REARM_VERB = "adele-rearm"
+REVIEW_VERB = "adele-recovery-review"
 _TRUST_DIRECTORY = Path("/etc/adele")
 _TRUST_FILENAME = "fleet-operators.json"
 _MAX_TRUST_BYTES = 64 * 1024
 _FIELDS = {
     STOP_VERB: {"request_id", "reason"},
     REARM_VERB: {"request_id", "authority_epoch", "generation", "review_id"},
+    REVIEW_VERB: {"request_id", "authority_epoch", "generation", "evidence_ref", "observations_digest"},
 }
 
 
@@ -75,7 +79,11 @@ def _decode(value: str, size: int) -> bytes:
     return decoded
 
 
-def _authorize(root: Path, verb: str, params: dict) -> tuple[str, dict]:
+def _subject(key: bytes) -> str:
+    return "ed25519:" + hashlib.sha256(key).hexdigest()
+
+
+def _authorize(root: Path, verb: str, params: dict) -> tuple[str, dict, dict]:
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -109,9 +117,23 @@ def _authorize(root: Path, verb: str, params: dict) -> tuple[str, dict]:
     except (OSError, ValueError, TypeError, AttributeError, InvalidSignature) as exc:
         raise PermissionError("Adele operator authorization failed") from exc
 
-    return "ed25519:" + hashlib.sha256(key).hexdigest(), {
+    return _subject(key), {
         field: params[field] for field in _FIELDS[verb]
-    }
+    }, policy
+
+
+def _required_gateways(policy: dict) -> frozenset[str]:
+    homes = policy.get("recovery_gateways")
+    if (not isinstance(homes, list) or not 0 < len(homes) <= 128
+            or any(not isinstance(home, str) or not Path(home).is_absolute() for home in homes)
+            or len(set(homes)) != len(homes)):
+        raise PermissionError("Adele recovery requires an explicit roster of Gateway homes")
+    return frozenset(homes)
+
+
+def _trusted_reviewers(policy: dict) -> frozenset[str]:
+    return frozenset(_subject(_decode(entry.get("public_key"), 32)) for entry in policy["keys"].values()
+                     if isinstance(entry, dict) and entry.get(REVIEW_VERB) is True)
 
 
 def register_control_verbs(server, home: Path) -> None:
@@ -135,25 +157,38 @@ def register_control_verbs(server, home: Path) -> None:
         except StopStateUnavailable:
             observations = None
         return {"state": "available", "stop": asdict(state) if state else None,
-                "gateway_observations": observations}
+                "gateway_observations": observations,
+                "observations_digest": gateway_observation_digest(observations) if observations else None}
 
     def mutate(verb, params):
         root = fleet_root()
-        subject, request = _authorize(root, verb, params)
-        write = record_emergency_stop if verb == STOP_VERB else record_rearm
+        subject, request, policy = _authorize(root, verb, params)
+        review_id = None
         try:
-            state, replayed = write(root, subject=subject, **request)
+            if verb == STOP_VERB:
+                state, replayed = record_emergency_stop(root, subject=subject, **request)
+            elif verb == REVIEW_VERB:
+                state, replayed, review_id = record_recovery_review(
+                    root, subject=subject, required_homes=_required_gateways(policy), **request)
+            else:
+                state, replayed = record_rearm(
+                    root, subject=subject, required_homes=_required_gateways(policy),
+                    trusted_reviewers=_trusted_reviewers(policy), **request)
         except StopControlConflict as exc:
             return {"status": "rejected", "request_id": request["request_id"], "reason": str(exc)}
         except StopStateUnavailable:
             return {"status": "unconfirmed", "request_id": request["request_id"]}
         # This receipt proves the local transaction. Executor confirmation and
         # external-effect reconciliation are reported separately.
-        return {"status": "accepted", "request_id": request["request_id"],
-                "replayed": replayed, "stop": asdict(state)}
+        result = {"status": "accepted", "request_id": request["request_id"],
+                  "replayed": replayed, "stop": asdict(state)}
+        if review_id is not None:
+            result["review_id"] = review_id
+        return result
 
     server.private_handlers.update({
         STATUS_VERB: status,
         STOP_VERB: lambda params, _peer: mutate(STOP_VERB, params),
+        REVIEW_VERB: lambda params, _peer: mutate(REVIEW_VERB, params),
         REARM_VERB: lambda params, _peer: mutate(REARM_VERB, params),
     })
