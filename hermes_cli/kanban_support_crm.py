@@ -102,6 +102,11 @@ def crm_status(conn, task_id):
     config = conn.execute("SELECT * FROM task_support_crm WHERE task_id=?", (task_id,)).fetchone()
     if not config:
         return None
-    updates = [dict(row) for row in conn.execute("SELECT version,operation_id,state,remote_record,receipt "
+    updates = [dict(row) for row in conn.execute("SELECT version,operation_id,state,remote_record,receipt,payload "
                "FROM task_support_crm_updates WHERE task_id=? ORDER BY version", (task_id,))]
-    return {**dict(config), "updates": updates, "state": updates[-1]["state"] if updates else "awaiting_sent_reply"}
+    for update in updates:
+        update["payload"] = json.loads(update["payload"])
+    replies = [json.loads(row[0]) for row in conn.execute(
+        "SELECT proof FROM task_support_replies WHERE task_id=? ORDER BY mailbox_id,reply_id", (task_id,))]
+    return {**dict(config), "updates": updates, "sent_replies": replies,
+            "state": updates[-1]["state"] if updates else "awaiting_sent_reply"}

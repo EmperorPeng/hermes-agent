@@ -290,6 +290,14 @@ inconsistent receipts leave the operation pending. Confirmation emits a card eve
 for the existing gateway notification subscriptions. `support-status` retains the
 operation's receipt even if the subscriber is offline.
 
+For a commitment with recorded support work, `completion-review` shows the current
+investigation state, next action, elapsed investigation time and latest observation in
+`review.customer_support`. Configured CRM cases also show the estimate and its basis,
+verified reply count, pending version count and last confirmed receipt. The operator's
+signature covers these fields and digests of the underlying observations, replies, queued
+payloads and receipts. If the case changes while the operator reviews it, obtain a fresh
+proposal. Use `support-status` on the same board and tenant for the investigation history.
+
 ## Core concepts
 
 - **Board** — a standalone queue of tasks with its own SQLite DB, workspaces
