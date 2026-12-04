@@ -304,6 +304,21 @@ def register_control_verbs(server, home: Path) -> None:
             return {"state": "unavailable", "code": "task_status_unavailable", **identity}
         return {"state": "available", "task": task, **identity}
 
+    def document_control(params, *, publish):
+        from hermes_cli import kanban_desktop_document as document
+        if not document.valid_request(params):
+            return {"status": "rejected", "code": "invalid_signed_request"}
+        root = fleet_root()
+        identity = {"request_id": params["request_id"], "fleet_id": params["fleet_id"]}
+        try:
+            _, _, policy = _authorize(root, KANBAN_APPROVE_VERB, document.original(params))
+            result = document.operate(root, home, policy, params, publish=publish)
+            return {"state": "available", **identity, **result}
+        except PermissionError:
+            return {"status": "rejected", "code": "operator_not_authorized", **identity}
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
+            return {"state": "unavailable", "code": "document_unconfirmed", **identity}
+
     def signed_control(verb, params):
         root = fleet_root()
         try:
@@ -423,6 +438,8 @@ def register_control_verbs(server, home: Path) -> None:
         return result
 
     server.private_handlers.update({
+        "adele-document-inspect": lambda params, _peer: document_control(params, publish=False),
+        "adele-document-publish": lambda params, _peer: document_control(params, publish=True),
         STATUS_VERB: status,
         STOP_RECEIPT_VERB: stop_receipt,
         TASK_STATUS_VERB: lambda params, _peer: task_query(params),
