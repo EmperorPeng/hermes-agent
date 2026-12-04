@@ -321,7 +321,7 @@ class _CaptureMixin:
         pixels = (None, None) if mode == "ax" else _image_from_tool_result(gws_out)
         return *pixels, elements, window_title
 
-    def discard_follow_up(self) -> None:
+    def discard_capture(self) -> None:
         self._clear_active_target()
 
     def capture_follow_up(self, mode: str, *, pid: int, window_id: int) -> Optional[CaptureResult]:

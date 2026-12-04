@@ -350,6 +350,11 @@ target and element tokens. A custom backend must implement the window-bound
 The metadata check cannot
 detect sensitive fields that have no signal in the window metadata.
 An explicit `capture` action follows the configured computer-use permissions.
+If the user stops that request or its session's driver permission changes while
+the read is pending, Hermes discards the returned screen and its input tokens.
+It also checks permission after a save-copy approval and before handing a frame
+to auxiliary vision. A revoked request removes any copy it just created. A call
+already sent to an external service cannot be recalled.
 
 During ordinary analysis Hermes passes captures in memory. Automatic follow-ups
 never write a capture copy. To enable an explicit request to save a particular
