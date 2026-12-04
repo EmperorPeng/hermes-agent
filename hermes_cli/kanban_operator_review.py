@@ -124,6 +124,22 @@ def read_completion_proposal(root, fleet_id, board, task_id, key_id):
     return proposal(review, fleet_id, key_id, board=board)
 
 
+def submit_completion(root, decision):
+    """Apply the authenticated decision using the normal board lifecycle and return its stored receipt."""
+    from hermes_cli import kanban_db as kb
+    from hermes_cli.kanban_db_connect import connect_closing
+
+    board, task_id = decision["board"], decision["task_id"]
+    path = fleet_board_path(root, board)
+    with kb.scoped_current_board(board), connect_closing(path, board=board) as conn:
+        if not kb.complete_task(conn, task_id, signed_completion=decision):
+            raise OperatorReviewRequired("The reviewed task could not complete.")
+        receipt = _completion_receipt(conn, decision["fleet_id"], task_id)
+        if receipt is None or receipt["decision_sha256"] != review_digest(decision):
+            raise RuntimeError("Unable to confirm the stored Kanban approval receipt")
+        return receipt
+
+
 def require_current(review, params):
     now = int(time.time())
     if "board" in params and str(fleet_board_path(get_default_hermes_root().resolve(), params["board"])) != review["board"]:

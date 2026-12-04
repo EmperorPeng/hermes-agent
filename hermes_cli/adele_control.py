@@ -17,6 +17,7 @@ _VERBS = {
     "status": "adele-stop-status",
     "task-status": "adele-task-status",
     "task-review": "adele-task-review",
+    "approve-task": "adele-kanban-completion-approve",
     "stop": "adele-emergency-stop",
     "review": "adele-recovery-review",
     "rearm": "adele-rearm",
@@ -85,7 +86,8 @@ def _query_private_gateway(home: Path, verb: str, params: dict) -> dict | None:
     from hermes_cli.gateway_runtime_discovery import connect_private
     import time
 
-    timeout = 2.0
+    # PR-backed card completion can take longer than a status read or latch update.
+    timeout = 30.0 if verb == _VERBS["approve-task"] else 2.0
     payload = {"protocol": CONTROL_PROTOCOL_VERSION, "id": 1, "verb": verb, "params": params}
     with connect_private(home, timeout) as peer:
         peer.sendall(json.dumps(payload, separators=(",", ":")).encode("ascii") + b"\n")
@@ -132,7 +134,8 @@ def _local_request(args, params) -> dict:
             return _response(args, params, "accepted", result=result)
         if result.get("status") == "rejected" and code == "control_conflict":
             return _response(args, params, "rejected", code=code, result=result)
-    unavailable = code if code in ("codex_usage_unavailable", "tool_journal_unavailable") else "stop_state_unavailable"
+    unavailable_codes = ("codex_usage_unavailable", "tool_journal_unavailable", "task_receipt_unavailable")
+    unavailable = code if code in unavailable_codes else "stop_state_unavailable"
     return _response(args, params, "unconfirmed", code=unavailable)
 
 
@@ -233,6 +236,18 @@ def _matches_stop_receipt(action, params, result) -> bool:
 
 
 def _matches_receipt(action, params, result) -> bool:
+    if action == "approve-task":
+        from hermes_cli.kanban_operator_review import review_digest
+
+        receipt = result.get("completion_receipt")
+        if (not isinstance(receipt, dict) or not valid_task_target(params.get("board"), params.get("task_id"))
+                or any(result.get(k) != params[k] for k in ("board", "task_id"))
+                or receipt.get("request_id") != params.get("request_id")
+                or receipt.get("review_digest") != params.get("review_digest")
+                or receipt.get("decision_sha256") != review_digest(params)):
+            return False
+        review_event, event = receipt.get("review_event_id"), receipt.get("event_id")
+        return type(review_event) is int and type(event) is int and 0 < review_event < event
     if action != "observe-tool-exit" and type(result.get("replayed")) is not bool:
         return False
     if action in ("stop", "review", "rearm"):
@@ -290,7 +305,8 @@ def _forward_to_wsl(args, params) -> dict:
         ).encode("utf-8", errors="backslashreplace")
         environment = {key: value for key, value in os.environ.items() if key.upper() != "WSLENV"}
         completed = subprocess.run(
-            command, input=body, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20,
+            command, input=body, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=45 if args.action == "approve-task" else 20,
             env=environment, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         reply = (json.loads(completed.stdout, object_pairs_hook=_json_object)
@@ -338,6 +354,8 @@ def _execute(args) -> dict:
     else:
         try:
             params = _read_signed_request(args.fleet_id)
+            if args.action == "approve-task" and not valid_task_target(params.get("board"), params.get("task_id")):
+                return _response(args, params, "invalid_request", code="invalid_task_target")
         except (OSError, ValueError, RecursionError):
             return _response(args, params, "invalid_request", code="invalid_signed_request")
     return _forward_to_wsl(args, params) if os.name == "nt" else _local_request(args, params)

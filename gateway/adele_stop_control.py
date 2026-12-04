@@ -237,6 +237,20 @@ def register_control_verbs(server, home: Path) -> None:
         except ValueError:
             return {"status": "rejected", "code": "invalid_signed_request"}
         identity = {"fleet_id": policy["fleet_id"], "request_id": request["request_id"]}
+        if verb == KANBAN_APPROVE_VERB:
+            from hermes_cli.adele_control import valid_task_target
+            from hermes_cli.kanban_operator_review import OperatorReviewRequired, submit_completion
+
+            if not valid_task_target(request.get("board"), request["task_id"]):
+                return {"status": "rejected", "code": "invalid_signed_request", **identity}
+            identity.update(board=request["board"], task_id=request["task_id"])
+            try:
+                receipt = submit_completion(root, params)
+            except OperatorReviewRequired:
+                return {"status": "rejected", "code": "control_conflict", **identity}
+            except (OSError, ValueError, RuntimeError, sqlite3.Error):
+                return {"status": "unconfirmed", "code": "task_receipt_unavailable", **identity}
+            return {"status": "accepted", "completion_receipt": receipt, **identity}
         if verb in (TOOL_EXIT_VERB, TOOL_RECONCILE_VERB):
             from approval.dispatch_journal import DispatchRefusal, observe_dispatch_exit, reconcile_tool_dispatch
             try:
@@ -293,6 +307,7 @@ def register_control_verbs(server, home: Path) -> None:
         STATUS_VERB: status,
         TASK_STATUS_VERB: lambda params, _peer: task_query(params),
         TASK_REVIEW_VERB: lambda params, _peer: task_query(params, review=True),
+        KANBAN_APPROVE_VERB: lambda params, _peer: mutate(KANBAN_APPROVE_VERB, params),
         STOP_VERB: lambda params, _peer: mutate(STOP_VERB, params),
         REVIEW_VERB: lambda params, _peer: mutate(REVIEW_VERB, params),
         REARM_VERB: lambda params, _peer: mutate(REARM_VERB, params),

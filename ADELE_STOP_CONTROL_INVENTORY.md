@@ -83,6 +83,8 @@ Windows에서 `hermes adele-control task-status --board default --task-id t_1234
 
 `task-review --board <보드> --task-id <카드> --key-id <운영자 키 ID>`에 플릿과 Gateway 대상 옵션을 지정한다. `--request-id`로 화면의 조회 요청을 구분할 수 있다. 응답의 `result.proposal.review`에는 검토 대상 카드·제출 요약·첨부 목록·댓글이, `result.proposal.sign`에는 운영자가 확인한 뒤 서명할 객체가 들어 있다. 앱은 조회 요청 ID와 서명할 결정의 요청 ID를 별도로 보관한다. 승인을 기다리는 동안 카드를 편집했거나 15분의 유효기간이 지났으면 승인안을 다시 조회한다.
 
+확인한 승인안을 제출하려면 `result.proposal.sign` 객체를 기존 Ed25519 규칙으로 서명한다. `sign.params`에 Base64 `signature`를 추가한 JSON을 `hermes adele-control approve-task`의 표준 입력에 전달한다. 대상 옵션은 조회와 같다. 보드와 카드 ID는 서명된 객체에 포함되어 있다. `accepted` 응답의 `result.completion_receipt`에는 보드에 기록된 승인 이벤트 번호와 서명 결정의 해시가 들어간다. WSL과 Windows가 이 해시를 각각 대조한다. 시간 초과 또는 `unconfirmed` 응답 후에는 `task-status`로 결과를 조회한다. 다시 제출할 때는 원래 서명 결정을 사용한다.
+
 ### 중지 요청 후 상태 표시
 
 WSL과 Windows는 접수 영수증의 작업별 필드를 대조한다. 중지는 잠금이 설정된 세대, 복구 검토는 요청한 권위 식별자·세대와 발급된 검토 번호, 재가동은 같은 권위의 다음 세대·잠금 해제·서명한 검토 번호를 확인한다. Codex 사용량 보류 해제는 서명에 포함된 보류 번호와 일치해야 한다. 재가동 응답에 검토 번호가 없는 이전 Gateway를 사용하는 경우에는 `unconfirmed`로 처리하므로 현재 상태를 다시 조회한다.

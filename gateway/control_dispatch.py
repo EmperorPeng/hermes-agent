@@ -8,7 +8,7 @@ import json
 from typing import Callable
 
 from gateway.adele_stop_control import (
-    CODEX_RECONCILE_VERB, REARM_VERB, REVIEW_VERB, STOP_VERB, TOOL_EXIT_VERB, TOOL_RECONCILE_VERB,
+    CODEX_RECONCILE_VERB, KANBAN_APPROVE_VERB, REARM_VERB, REVIEW_VERB, STOP_VERB, TOOL_EXIT_VERB, TOOL_RECONCILE_VERB,
 )
 
 
@@ -23,6 +23,8 @@ class ControlRequestDispatcher:
             # A cron fire can wait out a cold boot (gateway/cron_fire.py); a burst of them must
             # never hold the workers identify/session-ticket answer on.
             'cron-fire': ThreadPoolExecutor(thread_name_prefix='gateway-cron-fire'),
+            # Closing a card may wait on PR acceptance and cleanup. Keep stop/rearm workers available.
+            KANBAN_APPROVE_VERB: ThreadPoolExecutor(max_workers=2, thread_name_prefix='gateway-kanban-approval'),
             STOP_VERB: adele,
             REVIEW_VERB: adele,
             REARM_VERB: adele,
