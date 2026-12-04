@@ -213,7 +213,11 @@ To override the automatic choice, set `agent.image_input_mode` in `config.yaml`:
 | `native` | Always attach pixels, even when the catalog says the model is text-only. |
 | `text` | Always route images through the `vision_analyze` describer, never attach pixels to the main request. |
 
-This is the knob to reach for when a backend accepts text but rejects native image input (for example an `openai-codex` account whose backend answers image requests with `server_error`): keep your main model and point `auxiliary.vision` at a different vision-capable provider and model (with `auxiliary.vision.provider: auto` the describer would auto-detect the same main model again). That alone switches images to the description path in `auto` mode; `agent.image_input_mode: text` makes the same choice explicit.
+For Adèle's automatic descriptions, configure a vision-capable local Chat Completions model
+under `auxiliary.vision`, or inherit a suitable local main model. This applies to CLI and gateway
+attachments, text-only history conversion and uncached static Telegram stickers. When the local
+description is unavailable the attachment has a text placeholder, or an emoji for a sticker.
+Explicit image-analysis tool calls and native image attachments use their respective routing rules.
 
 Which auxiliary model handles the text-description path is configurable under `auxiliary.vision` — see [Auxiliary Models](../configuration.md#auxiliary-models).
 

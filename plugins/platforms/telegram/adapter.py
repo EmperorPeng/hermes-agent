@@ -6249,9 +6249,9 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             _, image_bytes = await fetch_telegram_file(sticker, "sticker", local_root(self))
             cached_path = await cache_image_from_bytes_async(bytes(image_bytes), ext=".webp")
             logger.info("[Telegram] Analyzing sticker at %s", cached_path)
-            from tools.vision_tools import vision_analyze_tool
+            from tools.vision_tools import describe_image_automatically
             self._accept_update()  # Cancellation cannot undo an already submitted auxiliary LLM request.
-            result = json.loads(await vision_analyze_tool(image_url=cached_path, user_prompt=STICKER_VISION_PROMPT))
+            result = json.loads(await describe_image_automatically(image_url=cached_path, user_prompt=STICKER_VISION_PROMPT))
             if result.get("success"):
                 description = result.get("analysis", "a sticker")
                 await cache_sticker_description_async(sticker.file_unique_id, description, emoji, set_name)

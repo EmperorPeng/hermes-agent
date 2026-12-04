@@ -509,7 +509,7 @@ A **live location** reaches the agent once, when you start sharing it. Telegram 
 
 ## Stickers
 
-A static sticker reaches the agent as a short text note: its emoji, its pack name, and a one-to-two-sentence description written by your vision model (`auxiliary.vision`, which defaults to the main model). The description is cached per sticker (by Telegram's `file_unique_id`) in `sticker_cache.json` under the profile's Hermes home, so sending the same sticker again costs no vision call. If the vision call fails, the note falls back to the emoji alone. Animated and video stickers are not analyzed: the agent gets a note with their emoji only.
+A static sticker reaches the agent as a short text note with its emoji, pack name and a one-to-two-sentence description from a local vision model. Set `auxiliary.vision` to a loopback Chat Completions endpoint or inherit a suitable local main model. The description is cached per sticker (by Telegram's `file_unique_id`) in `sticker_cache.json` under the profile's Hermes home, so sending the same sticker again costs no vision call. If the local analysis is unavailable, the note falls back to the emoji. Animated and video stickers also use the emoji fallback.
 
 ## Voice Messages
 

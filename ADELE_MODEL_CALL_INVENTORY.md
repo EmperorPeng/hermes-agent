@@ -21,6 +21,7 @@
 | MCP 서버의 `sampling/createMessage` 요청 | `tools/mcp/sampling.py` → `call_llm(task="mcp")` | 서버가 요청한 모델 이름은 로컬 경로에서만 사용한다. 로컬 호출 실패는 MCP 오류로 반환한다. |
 | 메모리 검색어 재작성 | `plugins/memory/query_rewrite.py` → `call_llm(task="memory_query_rewrite")` | 사용자 메시지를 루프백 모델로만 전달한다. 재작성에 실패하면 기존 검색 방식으로 돌아간다. |
 | 자동 세션 제목 개선 | `auto_title_session` → `generate_title` → `call_llm` | 자동 처리에서만 로컬 정책을 적용한다. 실패하면 기존 규칙으로 제목을 만든다. 직접 실행한 제목 재생성은 일반 요청 정책을 따른다. |
+| 자동 이미지 설명(B01·B04) | CLI·Gateway 사진 전처리, 비전 미지원 이력의 이미지 변환, Telegram 정적 스티커 → `describe_image_automatically` → 보조 비전 호출 | 자동 설명과 재시도는 로컬 모델을 사용한다. 실패하면 설명이 없다는 사실이나 스티커 이모지를 전달하며 외부 비전 재시도를 지시하지 않는다. 직접 요청한 도구 및 주 모델의 네이티브 이미지 전송은 고유 경로를 따른다. |
 | 플러그인의 세션 시작·열기·종료·최종 처리·초기화 훅 | `PluginDispatchMixin.invoke_hook` → 플러그인 콜백 → `ctx.llm` → 동기·비동기 보조 모델 호출 | 호스트가 훅 실행 범위에 로컬 정책을 바인딩한다. 중첩 호출과 호스트가 컨텍스트를 복사한 작업 스레드에도 적용한다. |
 | 발신자 확인 전 Gateway 플러그인 처리(B01·B04) | 메시지 수신 → `_hm_pre_gateway_dispatch_hook` → `ainvoke_hook("pre_gateway_dispatch")` → 플러그인 콜백 | 메시지를 받았다는 이유로 훅이 원격 모델을 사용할 수 없도록 동기·비동기 디스패치 모두에서 호스트 관리 모델을 로컬로 제한한다. 세션 생명주기 훅도 비동기 디스패치에서 같은 정책을 사용한다. |
 | 그룹 음성의 호출어 사전 판별 | Telegram·WhatsApp·Photon·BlueBubbles → `spoken_mention_clips` → `transcribe_one_clip` → `transcribe_audio` | 사용자 호출 여부가 확인되기 전에는 설치된 faster-whisper와 캐시된 모델로만 판별한다. 사전 판별에 실패하면 해당 메시지를 접수하지 않는다. |

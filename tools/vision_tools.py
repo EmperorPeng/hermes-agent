@@ -963,6 +963,13 @@ async def vision_analyze_tool(
     return await _run_analysis("image", image_url, user_prompt, model, stage)
 
 
+async def describe_image_automatically(image_url: str, user_prompt: str) -> str:
+    """Describe an attachment on the host's behalf using only an approved local model."""
+    from agent.adele_model_policy import local_model_scope
+    with local_model_scope():
+        return await vision_analyze_tool(image_url=image_url, user_prompt=user_prompt)
+
+
 def check_video_requirements() -> bool:
     """True when ``call_llm(task="vision")`` could resolve a client.
 
