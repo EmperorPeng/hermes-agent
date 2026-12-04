@@ -16,10 +16,12 @@ import logging
 import time
 from typing import Any, Callable, Optional
 
+from approval.clarify_gateway import DeliveryFailure
+
 logger = logging.getLogger(__name__)
 
-UNDELIVERED = "[clarify prompt could not be delivered]"
-UNDELIVERED_DECLINED = "[clarify prompt could not be delivered: destination refused]"
+UNDELIVERED = DeliveryFailure.FAILED.value
+UNDELIVERED_DECLINED = DeliveryFailure.DECLINED.value
 # No status adapter (a run whose chat surface is gone).
 UNDELIVERED_NO_SURFACE = "[clarify prompt could not be delivered: no chat surface]"
 
@@ -84,7 +86,7 @@ def _clarify_send_disposition(fut, *, session_key: str, clarify_mod) -> Optional
 
 
 def _clarify_send_then_wait(fut, *, clarify_id: str, session_key: str, clarify_mod,
-                            fallback: Optional[Callable[[], Any]] = None) -> tuple[str, bool]:
+                            fallback: Optional[Callable[[], Any]] = None, entry=None) -> tuple[str, bool]:
     """Resolve a clarify prompt: send disposition, plain-text fallback, then the bounded wait.
 
     ``fallback()`` schedules the plain-text ``send_clarify`` and returns its future (or ``None``);
@@ -99,10 +101,9 @@ def _clarify_send_then_wait(fut, *, clarify_id: str, session_key: str, clarify_m
 
     outcome = _approval_send_outcome(fut, timeout=SEND_ACK_WINDOW)
     if outcome == "failed" and _withdrawn(fut):
-        # Nothing was posted on purpose: no text fallback for a question nobody is waiting on.
-        clarify_mod.wait_for_response(clarify_id, timeout=0.01)  # retire the withdrawn entry
-        return clarify_mod.CANCELLED, False
-    if outcome == "failed" and fallback is not None:
+        clarify_mod.resolve_gateway_clarify(clarify_id, clarify_mod.CANCELLED)
+        fallback = None
+    if outcome == "failed" and fallback is not None and clarify_mod.get_pending(clarify_id) is not None:
         # The text prompt is the last resort: a late failure of ITS send has nothing to retry.
         fut, fallback = fallback(), None
         # ``None`` = the fallback could not even be scheduled; the card failure already stands,
@@ -111,16 +112,14 @@ def _clarify_send_then_wait(fut, *, clarify_id: str, session_key: str, clarify_m
             outcome = _approval_send_outcome(fut, timeout=SEND_ACK_WINDOW)
         if outcome == "sent":
             logger.info("Clarify card undeliverable; plain-text prompt sent instead (id=%s)", clarify_id)
-    abort = _abort_for_outcome(outcome, session_key=session_key, clarify_mod=clarify_mod)
-    if abort is not None:
-        return abort, False
-    late = _LateFailureWatch(fut, clarify_id=clarify_id, session_key=session_key,
-                             clarify_mod=clarify_mod, fallback=fallback)
+    if outcome in ("failed", "declined"):
+        clarify_mod.fail_delivery(clarify_id, declined=outcome == "declined")
+    if outcome == "ambiguous":
+        _LateFailureWatch(fut, clarify_id=clarify_id, clarify_mod=clarify_mod, fallback=fallback)
     timeout = clarify_mod.get_clarify_timeout()
-    response = clarify_mod.wait_for_response(clarify_id, timeout=float(timeout))
-    late.disarm()
-    if late.undeliverable:
-        return late.undeliverable, False
+    response = clarify_mod.wait_for_response(entry if entry is not None else clarify_id, timeout=float(timeout))
+    if isinstance(response, DeliveryFailure):
+        return response.value, False
     if response == clarify_mod.CANCELLED:
         return response, False
     if response is None or response == "":
@@ -132,27 +131,16 @@ class _LateFailureWatch:
     """Watch a possibly-delivered card send: when it resolves as a definitive failure after the
     ack window, try the text fallback once, then release the waiter with the delivery notice.
 
-    Callbacks run on the gateway loop thread (the send future completes there); ``clear_session``
-    wakes the agent thread blocked in ``wait_for_response`` and ``undeliverable`` (the delivery
-    sentinel, or ``None`` while nothing definitive happened) tells it why.
-    Armed only while the future is still pending: a sent card needs no watch."""
+    The registry arbitrates between the transport result, cancellation, and a user reply."""
 
-    def __init__(self, fut, *, clarify_id: str, session_key: str, clarify_mod, fallback) -> None:
-        self.undeliverable: Optional[str] = None
-        self._armed = False
+    def __init__(self, fut, *, clarify_id: str, clarify_mod, fallback) -> None:
         self._clarify_id = clarify_id
-        self._session_key = session_key
         self._clarify_mod = clarify_mod
         self._fallback = fallback
-        # Test doubles hand the runner a bare ``.result()`` object; only a real pending
-        # concurrent future can still resolve late.
-        done = getattr(fut, "done", None)
-        if callable(done) and not done():
-            self._armed = True
-            fut.add_done_callback(self._on_card_done)
-
-    def disarm(self) -> None:
-        self._armed = False
+        # add_done_callback also covers completion between the ack timeout and registration.
+        observe = getattr(fut, "add_done_callback", None)
+        if callable(observe):
+            observe(self._on_card_done)
 
     @staticmethod
     def _outcome(fut) -> str:
@@ -160,7 +148,7 @@ class _LateFailureWatch:
         return _approval_send_outcome(fut, timeout=0)
 
     def _on_card_done(self, fut) -> None:
-        if not self._armed:
+        if self._clarify_mod.get_pending(self._clarify_id) is None:
             return
         outcome = self._outcome(fut)
         if outcome == "sent":
@@ -172,29 +160,26 @@ class _LateFailureWatch:
             # release; the bounded wait's own timeout covers a card that truly never arrived.
             return
         if _withdrawn(fut):
-            return  # withdrawn before posting; whoever withdrew it already woke the waiter
+            self._clarify_mod.resolve_gateway_clarify(self._clarify_id, self._clarify_mod.CANCELLED)
+            return
         if outcome == "declined":
             # Refused destination: no text retry (see ``_clarify_send_then_wait``), and the notice
             # says so rather than the generic delivery failure.
-            self._release(UNDELIVERED_DECLINED)
+            self._clarify_mod.fail_delivery(self._clarify_id, declined=True)
             return
         fallback_fut = self._fallback() if self._fallback is not None else None
         if fallback_fut is None:
-            self._release()
+            self._clarify_mod.fail_delivery(self._clarify_id)
             return
         fallback_fut.add_done_callback(self._on_fallback_done)
 
     def _on_fallback_done(self, fut) -> None:
-        if not self._armed:
-            return
-        if self._outcome(fut) == "sent":
+        outcome = self._outcome(fut)
+        if outcome == "sent":
             logger.info("Clarify card undeliverable; plain-text prompt sent instead (id=%s)", self._clarify_id)
             return
-        self._release()
-
-    def _release(self, notice: str = UNDELIVERED) -> None:
-        self.undeliverable = notice
-        self._clarify_mod.clear_session(self._session_key)
+        if outcome in ("failed", "declined"):
+            self._clarify_mod.fail_delivery(self._clarify_id, declined=outcome == "declined")
 
 
 def _withdrawn(fut) -> bool:

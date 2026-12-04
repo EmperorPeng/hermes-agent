@@ -11,6 +11,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,11 @@ SKIPPED = "\x00skipped"
 CANCELLED = "\x00cancelled"
 
 
+class DeliveryFailure(str, Enum):
+    FAILED = "[clarify prompt could not be delivered]"
+    DECLINED = "[clarify prompt could not be delivered: destination refused]"
+
+
 def register(clarify_id: str, session_key: str, question: str, choices: Optional[list[str]],
              multi_select: bool = False, authority: Optional[dict] = None) -> _ClarifyEntry:
     """Register a pending clarify request; caller then blocks on ``wait_for_response``.
@@ -62,12 +68,12 @@ def register(clarify_id: str, session_key: str, question: str, choices: Optional
     return entry
 
 
-def wait_for_response(clarify_id: str, timeout: float) -> Optional[str]:
+def wait_for_response(clarify_id: str | _ClarifyEntry, timeout: float) -> Optional[str]:
     """Block until the entry resolves or ``timeout`` (``<= 0`` = unlimited) elapses; None on
     timeout/unknown id. Polls in 1s slices so the inactivity heartbeat keeps firing (a
     single long ``Event.wait`` would let the gateway watchdog kill a live prompt)."""
     with _lock:
-        entry = _entries.get(clarify_id)
+        entry = clarify_id if isinstance(clarify_id, _ClarifyEntry) else _entries.get(clarify_id)
     if entry is None:
         return None
     try:
@@ -95,23 +101,32 @@ def wait_for_response(clarify_id: str, timeout: float) -> Optional[str]:
         if touch_activity_if_due is not None:
             touch_activity_if_due(activity_state, "waiting for user clarify response")
     with _lock:
-        _entries.pop(clarify_id, None)  # regardless of outcome
         entry.event.set()  # Timeout also retires shared projections of this waiter.
-        ids = _session_index.get(entry.session_key) or []
-        if clarify_id in ids:
-            ids.remove(clarify_id)
+        if _entries.get(entry.clarify_id) is entry:
+            _entries.pop(entry.clarify_id)
+            ids = _session_index[entry.session_key]
+            ids.remove(entry.clarify_id)
             if not ids:
-                _session_index.pop(entry.session_key, None)
+                _session_index.pop(entry.session_key)
     return entry.response
 
 
 def resolve_gateway_clarify(clarify_id: str, response: str) -> bool:
     """Unblock the waiter on ``clarify_id``; False if already resolved/expired/unknown."""
+    return _settle(clarify_id, str(response) if response is not None else "")
+
+
+def fail_delivery(clarify_id: str, *, declined: bool = False) -> bool:
+    """Record a transport failure only if this question still needs an answer."""
+    return _settle(clarify_id, DeliveryFailure.DECLINED if declined else DeliveryFailure.FAILED)
+
+
+def _settle(clarify_id: str, response: str) -> bool:
     with _lock:
         entry = _entries.get(clarify_id)
         if entry is None or entry.event.is_set():
             return False
-        entry.response = str(response) if response is not None else ""
+        entry.response = response
         entry.event.set()
         return True
 

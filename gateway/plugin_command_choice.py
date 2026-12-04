@@ -45,7 +45,7 @@ def _ask_chat(runner, source, session_key, loop, question, labels) -> Optional[s
                 session_key=session_key, metadata=runner._thread_metadata_for_source(source))
     from approval.context import prompt_authority
     # Asked on the command's executor thread: the command's sender is the requester.
-    clarify_gateway.register(clarify_id, session_key, question, labels, authority=prompt_authority(
+    entry = clarify_gateway.register(clarify_id, session_key, question, labels, authority=prompt_authority(
         source.user_id or "", source.user_name or "", source.chat_type or ""))
 
     def fallback():
@@ -53,7 +53,7 @@ def _ask_chat(runner, source, session_key, loop, question, labels) -> Optional[s
         return None if coro is None else asyncio.run_coroutine_threadsafe(coro, loop)
     card = asyncio.run_coroutine_threadsafe(adapter.send_clarify(**send), loop)
     response, answered = _clarify_send_then_wait(card, clarify_id=clarify_id, session_key=session_key,
-                                                 clarify_mod=clarify_gateway, fallback=fallback)
+                                                 clarify_mod=clarify_gateway, fallback=fallback, entry=entry)
     if answered:
         return response
     retire = getattr(type(adapter), "retire_clarify_card", None)
