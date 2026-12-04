@@ -52,7 +52,14 @@ def _publish(path: Path, data: bytes) -> None:
             staged.unlink(missing_ok=True)
 
 
-def save_document(conn, task_id: str, directory: str | None, *, project_route: bool = False) -> dict:
+def _published_filename(output, review_event_id, versioned):
+    if versioned:
+        return f"final-r{review_event_id}-{output['sha256']}.docx"
+    return output["filename"]
+
+
+def save_document(conn, task_id: str, directory: str | None, *, project_route: bool = False,
+                  versioned: bool = False) -> dict:
     if bool(directory) == project_route:
         raise ValueError("Choose either an existing directory or --project-route")
     with kb.write_txn(conn):
@@ -70,7 +77,7 @@ def save_document(conn, task_id: str, directory: str | None, *, project_route: b
                                                   expected["attachment_id"], output=True)
         if current != expected or size != expected["size"]:
             raise ValueError("The saved DOCX differs from the output in the signed review")
-        path = folder / expected["filename"]
+        path = folder / _published_filename(expected, binding["review_event_id"], versioned)
         _publish(path, data)
         uri = path.as_uri()
         existing = conn.execute(
@@ -81,13 +88,15 @@ def save_document(conn, task_id: str, directory: str | None, *, project_route: b
         if existing:
             return json.loads(existing[0])
         receipt = {**binding, "output": expected, "uri": uri}
+        if versioned:
+            receipt.update(version_kind="final", published_filename=path.name)
         if filing:
             receipt["filing"] = filing
         kb._append_event(conn, task_id, "document_saved", receipt)
         return receipt
 
 
-def reopen_project_copy(review: dict, directory: str) -> dict:
+def reopen_project_copy(review: dict, directory: str, *, versioned: bool = False) -> dict:
     """Compare a project copy to its signed handoff, without restoring or replacing the file."""
     output = next((item["expected"] for item in review["files"] if item["role"] == "output"), None)
     if not output:
@@ -98,7 +107,8 @@ def reopen_project_copy(review: dict, directory: str) -> dict:
     if Path(filename).name != filename or Path(filename).suffix.lower() != ".docx":
         raise ValueError("The reviewed output does not identify a DOCX filename")
     try:
-        path = Path(directory).expanduser().resolve() / filename
+        path = (Path(directory).expanduser().resolve()
+                / _published_filename(output, review["review_event_id"], versioned))
     except (OSError, RuntimeError, ValueError) as exc:
         return {"status": "unavailable", "error": str(exc)}
     uri = path.as_uri()
