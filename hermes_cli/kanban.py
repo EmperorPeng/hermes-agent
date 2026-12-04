@@ -218,7 +218,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "apply-work-source",
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence",
     "service-health-issues", "attach-service-health", "check-service-health",
-    "inspect-outlook-work", "track-outlook-work", "review-outlook-work",
+    "inspect-outlook-work", "track-outlook-work", "review-outlook-work", "review-teams-work",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
 })
 
@@ -1036,6 +1036,14 @@ def _cmd_track_outlook_work(args):
     with kbc.connect_closing() as conn:
         receipt = track_actions(conn, selected, request)
     _print_json(receipt, ascii=True)
+    return 0
+
+
+def _cmd_review_teams_work(args):
+    from hermes_cli.kanban_teams_work import review_teams_work
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Personal Teams intake requires an operator session")
+    review_teams_work(_graph_file_session, kbc.connect_closing, args)
     return 0
 
 
@@ -2018,6 +2026,7 @@ _HANDLERS = {
     "track-planner": _cmd_track_planner,
     "track-todo": _cmd_track_todo,
     "find-outlook-meetings": _cmd_find_outlook_meetings,
+    "review-teams-work": _cmd_review_teams_work,
     "find-teams-transcripts": _cmd_find_teams_transcripts,
     "import-teams-transcript": _cmd_import_teams_transcript,
     "import-outlook-source": _cmd_import_outlook_source,
@@ -2086,6 +2095,7 @@ Common subcommands:
   `log <id>`            Worker log
 
 Use `/kanban review-outlook-work mail` or `meeting` for local Outlook review instructions.
+Use `/kanban review-teams-work -h` for personal commitments from a meeting transcript.
 Run `/kanban <subcommand> -h` for arguments. \
 Read-only commands are safe while an agent is running.\
 """
@@ -2148,6 +2158,11 @@ def run_slash(rest: str) -> str:
 
     if getattr(args, "kanban_action", None) in {"completion-review", "approve-completion"}:
         return "Open the operator review in a local terminal with hermes kanban."
+
+    if getattr(args, "kanban_action", None) == "review-teams-work":
+        return ("Teams 회의 약속은 로컬 터미널에서 검토하세요. 로그인된 Azure CLI 예시:\n"
+                "az account get-access-token --resource-type ms-graph --query accessToken -o tsv "
+                "| hermes kanban review-teams-work USER_ID MEETING_ID TRANSCRIPT_ID --tenant TENANT")
 
     if getattr(args, "kanban_action", None) in {"review-outlook-work", "inspect-outlook-work", "track-outlook-work"}:
         return ("Outlook 약속은 로컬 터미널에서 검토하세요. 로그인된 Azure CLI에서 다음 명령을 사용하세요.\n"

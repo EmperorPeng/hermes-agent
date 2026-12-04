@@ -1,13 +1,11 @@
 """Identify passages in one explicitly selected Outlook item for personal commitment intake."""
 
 import json
-import os
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 from hermes_cli import kanban_db as kb
-from hermes_cli.kanban_commitments import _identity, _text, track
+from hermes_cli.kanban_passage_review import choose_actions, display_review, operator_terminal, register_passages
 from hermes_cli.kanban_graph_identity import mapped_organization, verify_organization
 from hermes_cli.kanban_operator_review import review_digest
 from hermes_cli.kanban_outlook_sources import OutlookSources
@@ -59,91 +57,21 @@ def track_actions(conn, selected, request, *, board=None):
     provider = "outlook-mail" if origin["kind"] == "mail" else "outlook-event"
     passages = {row["line"]: row["text"] for row in selected["passages"]}
     passages[0] = selected["subject"] or ""
-    planning = {"disposition", "title", "category", "task_id", "importance", "urgency",
-                "due_at", "estimate_minutes", "awaiting_reply_from"}
-    results, seen = [], set()
-    with kb.write_txn(conn):
-        for action in request["actions"]:
-            if not isinstance(action, dict) or action.keys() - (planning | {"action_key", "line", "quote"}):
-                raise ValueError("Each action requires its own key, source passage, quote and ownership disposition")
-            key = _identity(action.get("action_key"), "action key")
-            if key in seen:
-                raise ValueError("Use each distinct action key only once in the submitted selection")
-            seen.add(key)
-            line = action.get("line")
-            quote = _text(action.get("quote"), "selected source quote", 1800)
-            if type(line) is not int or line not in passages or quote not in passages[line]:
-                raise ValueError(f"The quote for action {key!r} does not match its selected source passage")
-            source = {"provider": provider, "container_id": origin["mailbox_id"], "item_id": origin["item_id"],
-                      "revision": origin["change_key"], "action_key": key}
-            payload = {field: action[field] for field in planning if field in action}
-            location = "subject" if line == 0 else f"body line {line}"
-            payload.update(source=source, tenant=selected["tenant"], evidence=f"{location}: {quote}")
-            result = track(conn, payload, board=board, allow_nested=True)
-            results.append({"action_key": key, **result})
+    source = {"provider": provider, "container_id": origin["mailbox_id"], "item_id": origin["item_id"],
+              "revision": origin["change_key"]}
+    locations = {line: ("subject" if line == 0 else f"body line {line}") for line in passages}
+    results = register_passages(conn, source, passages, request["actions"], tenant=selected["tenant"], board=board,
+                                locations=locations)
     return {"selection_id": selected["selection_id"], "actions": results}
 
 
-def _display(value):
-    # Outlook text is untrusted. Keep controls in source material out of the terminal.
-    rendered = json.dumps(value, ensure_ascii=False)
-    print("".join(ch if ch.isprintable() else ascii(ch)[1:-1] for ch in rendered))
-
-
-def _choose_actions(ask, selected):
-    _display({key: selected[key] for key in ("subject", "sender", "organizer", "cancelled")})
-    passages = {0: selected["subject"] or ""}
-    passages.update((row["line"], row["text"]) for row in selected["passages"])
-    for line, text in passages.items():
-        print(line, end=" ")
-        _display(text)
-    actions = []
-    while True:
-        entry = ask("약속이 있는 줄 번호 (0=제목, Enter=선택 마침)")
-        if not entry:
-            return actions
-        line = int(entry)
-        if line not in passages:
-            raise ValueError("표시된 줄 번호를 선택하세요.")
-        quote = ask("선택한 줄의 근거 문구 (Enter=줄 전체)") or passages[line]
-        if not quote or quote not in passages[line]:
-            raise ValueError("선택한 줄에서 일치하는 문구를 입력하세요.")
-        action = {"line": line, "quote": quote, "action_key": ask("이 약속의 고유 키"),
-                  "disposition": ask("담당 판단 (mine, unclear, mention, other-owner)")}
-        if action["disposition"] not in ("mine", "unclear", "mention", "other-owner"):
-            raise ValueError("표시된 담당 판단 중 하나를 입력하세요.")
-        if action["disposition"] == "mine":
-            link = ask("연결할 기존 개인 업무 ID (Enter=새 업무)")
-            if link:
-                action["task_id"] = link
-            else:
-                action["title"] = ask("새 업무 제목")
-            action["category"] = ask("분류 (routine, customer, important-project, Enter=routine)") or "routine"
-        actions.append(action)
-
-
 def review_in_terminal(graph_session, connect, kind, tenant):
-    if not sys.stdout.isatty():
-        raise ValueError("Open Outlook review in a local interactive terminal")
-    # stdin belongs exclusively to the delegated token provider. Operator input uses the terminal.
-    try:
-        terminal = (open("CONIN$", encoding="utf-8") if os.name == "nt"
-                    else open("/dev/tty", encoding=sys.stdout.encoding or "utf-8"))
-    except OSError:
-        raise ValueError("Open Outlook review in a local interactive terminal") from None
-    with terminal:
-        def ask(label):
-            print(f"{label}: ", end="", flush=True)
-            answer = terminal.readline()
-            if not answer:
-                raise ValueError("입력이 종료되었습니다.")
-            return answer.strip()
-
+    with operator_terminal() as ask:
         graph = graph_session()
         organization = _organization(graph, tenant)
         outlook = OutlookSources(graph, show_account=True)
         board = kb.get_current_board()
-        _display({"board": board, "tenant": tenant, "organization": organization, "mailbox_id": outlook.mailbox_id,
+        display_review({"board": board, "tenant": tenant, "organization": organization, "mailbox_id": outlook.mailbox_id,
                   "account": outlook.account.get("userPrincipalName"), "name": outlook.account.get("displayName")})
         if ask("이 계정으로 검색하려면 yes") != "yes":
             return
@@ -158,7 +86,7 @@ def review_in_terminal(graph_session, connect, kind, tenant):
             return
         for index, row in enumerate(matches, 1):
             print(index, end=" ")
-            _display({key: value for key, value in row.items() if key not in ("id", "changeKey")})
+            display_review({key: value for key, value in row.items() if key not in ("id", "changeKey")})
         if found["more"]:
             print("첫 30개 결과입니다. 다른 항목을 찾으려면 검색 범위를 좁혀 주세요.")
         choice = ask("검토할 항목 번호 (Enter=종료)")
@@ -171,11 +99,14 @@ def review_in_terminal(graph_session, connect, kind, tenant):
         source = SimpleNamespace(kind=kind, tenant=tenant, mailbox_id=outlook.mailbox_id,
                                  item_id=row["id"], change_key=row["changeKey"])
         selected = inspect_selection(graph, source)
-        actions = _choose_actions(ask, selected)
+        display_review({key: selected[key] for key in ("subject", "sender", "organizer", "cancelled")})
+        passages = {0: selected["subject"] or ""}
+        passages.update((row["line"], row["text"]) for row in selected["passages"])
+        actions = choose_actions(ask, passages)
         if not actions:
             return
         for action in actions:
-            _display(action)
+            display_review(action)
         if ask("표시된 약속을 검토한 대로 처리하려면 yes") != "yes":
             return
         current = inspect_selection(graph, source)
@@ -185,4 +116,4 @@ def review_in_terminal(graph_session, connect, kind, tenant):
             with connect(board=board) as conn:
                 request = {"selection_id": selected["selection_id"], "actions": actions}
                 receipt = track_actions(conn, current, request, board=board)
-        _display(receipt)
+        display_review(receipt)
