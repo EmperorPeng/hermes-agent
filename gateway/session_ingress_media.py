@@ -9,6 +9,7 @@ from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 import hashlib
+import io
 import json
 import logging
 import os
@@ -361,12 +362,26 @@ def capture_native_media(paths):
 
 
 def _capture_file(path, limit, total, references, staged):
+    from gateway.attachment_privacy import validate_attachment_bytes
     from gateway.platforms.base import validate_inbound_media_size
     try:
         source = _open_regular(path)
     except (OSError, ValueError) as exc:
         raise AuthorityRefusal('invalid_params') from exc
     with source:
+        # Inspect the exact bytes that will be hashed and published. Reopening the mutable
+        # source after inspection would allow a different version to enter the retained store.
+        try:
+            with io.BytesIO() as snapshot:
+                while chunk := source.read(1024 * 1024):
+                    validate_inbound_media_size(total + snapshot.tell() + len(chunk), max_bytes=limit)
+                    snapshot.write(chunk)
+                data = snapshot.getvalue()
+            validate_attachment_bytes(data, filename=path.name)
+        except ValueError as exc:
+            raise AuthorityRefusal('invalid_params') from exc
+        size = len(data)
+        digest = hashlib.sha256(data)
         root = _media_root()
         if root.resolve() != root:
             raise AuthorityRefusal('invalid_params')
@@ -375,15 +390,7 @@ def _capture_file(path, limit, total, references, staged):
         temporary = Path(name)
         staged.append(temporary)
         with os.fdopen(fd, 'wb') as output:
-            digest, size = hashlib.sha256(), 0
-            while chunk := source.read(1024 * 1024):
-                size += len(chunk)
-                try:
-                    validate_inbound_media_size(total + size, max_bytes=limit)
-                except ValueError as exc:
-                    raise AuthorityRefusal('invalid_params') from exc
-                digest.update(chunk)
-                output.write(chunk)
+            output.write(data)
             output.flush()
             os.fsync(output.fileno())
         target = root / digest.hexdigest() / path.name

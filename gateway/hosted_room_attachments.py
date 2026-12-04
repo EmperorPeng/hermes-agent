@@ -185,6 +185,11 @@ class HostedRoomAttachmentStore:
         if len(data) > MAX_ATTACHMENT_BYTES:
             raise AttachmentError("attachment exceeds the per-file size limit")
         _validate_mime_and_kind(data, kind=kind, mime=mime)
+        from gateway.attachment_privacy import AttachmentPrivacyError, validate_attachment_bytes
+        try:
+            validate_attachment_bytes(data, filename=name, mime=mime)
+        except AttachmentPrivacyError as exc:
+            raise AttachmentError(str(exc)) from exc
         return self._repository.put(
             placement=self.placement, room_id=room_id, upload_id=upload_id, kind=kind, name=name,
             mime=mime, data=data, now=self._now())

@@ -21,6 +21,7 @@ from abc import ABC, abstractmethod
 from hermes_dir_acl import make_user_dir, unusable_dir_remedy
 from gateway.platforms.base_log_safety import _log_safe_path, describe_proxy_error, env_proxy_for_redaction, safe_proxy_url_for_log, safe_url_for_log
 from gateway.platforms.base_image_sniff import _looks_like_image
+from gateway.attachment_privacy import TEXT_ATTACHMENT_EXTENSIONS as _TEXT_INJECT_EXTENSIONS
 from gateway.platforms.base_media_flags import pad_inline_flags
 from gateway.platforms.base_kanban_media import _kanban_attachment_roots, _kanban_board_db_paths
 from gateway.runtime_footer import footer_onto_photo_caption, send_footer_unless_captioned
@@ -603,13 +604,12 @@ def _secure_media_cache_dir(cache_dir: Path) -> None:
 
 def _write_cache_file(cache_dir: Path, prefix: str, ext: str, data: bytes) -> str:
     """Publish approved media under a generated cache name with owner-only POSIX permissions."""
-    from gateway.attachment_privacy import validate_attachment_bytes, validate_attachment_name
+    from gateway.attachment_privacy import validate_attachment_bytes
     from utils.files import atomic_write_bytes
 
     if "/" in ext or "\\" in ext or "\x00" in ext:
         raise ValueError("Invalid attachment extension")
-    validate_attachment_name(ext)
-    validate_attachment_bytes(data)
+    validate_attachment_bytes(data, filename=ext)
     filepath = cache_dir / f"{prefix}_{uuid.uuid4().hex[:12]}{ext}"
     atomic_write_bytes(filepath, data, mode=0o600)
     return str(filepath)
@@ -1096,18 +1096,6 @@ SUPPORTED_DOCUMENT_TYPES = {
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ".ts": "text/plain", ".py": "text/plain", ".sh": "text/plain"}
 
-# Files safe to inline into the prompt when small. An extension gate, NOT a blind UTF-8 decode
-# (PDF/zip/docx can start with decodable ASCII). Non-members are still cached by path.
-_TEXT_INJECT_EXTENSIONS = {
-    ".txt", ".md", ".markdown", ".csv", ".tsv", ".log", ".json", ".jsonl", ".ndjson", ".xml",
-    ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env", ".properties", ".html", ".htm",
-    ".css", ".scss", ".sass", ".less", ".py", ".pyi", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx",
-    ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".c", ".h", ".cpp", ".cc", ".hpp", ".cs",
-    ".java", ".kt", ".go", ".rs", ".rb", ".php", ".pl", ".lua", ".r", ".jl", ".swift", ".m",
-    ".scala", ".clj", ".ex", ".exs", ".erl", ".sql", ".graphql", ".proto", ".tf", ".hcl",
-    ".dockerfile", ".makefile", ".cmake", ".gradle", ".rst", ".tex", ".srt", ".vtt", ".diff",
-    ".patch"}
-
 # Image exts platforms may deliver as "documents" (file-picker uploads); routed to the image cache.
 SUPPORTED_IMAGE_DOCUMENT_TYPES = {
     ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
@@ -1378,11 +1366,11 @@ def _strip_media_tag_directives(text: str) -> str:
     return _delete_spans(cleaned, _deliverable_tag_spans(cleaned))
 
 
-def cache_document_from_bytes(data: bytes, filename: str) -> str:
+def cache_document_from_bytes(data: bytes, filename: str, *, mime_type: str = "") -> str:
     """Save raw document bytes to the cache as ``doc_{uuid12}_{original_name}`` and return
     the absolute path; raises ValueError if the sanitized path escapes the cache directory."""
     import ntpath
-    from gateway.attachment_privacy import validate_attachment_bytes, validate_attachment_name
+    from gateway.attachment_privacy import validate_attachment_bytes
     from utils.files import atomic_write_bytes
 
     validate_inbound_media_size(len(data), media_type="document")
@@ -1390,10 +1378,7 @@ def cache_document_from_bytes(data: bytes, filename: str) -> str:
     safe_name = re.sub(r"[\x00-\x1f\x7f]", "", ntpath.basename(filename or "document")).strip()
     if not safe_name or safe_name in {".", ".."}:
         safe_name = "document"
-    validate_attachment_name(safe_name)
-    ext = Path(safe_name).suffix.casefold()
-    validate_attachment_bytes(data, text_expected=ext in _TEXT_INJECT_EXTENSIONS,
-                              json_lines=ext in {".jsonl", ".ndjson"})
+    validate_attachment_bytes(data, filename=safe_name, mime=mime_type)
     cache_dir = get_document_cache_dir()
     filepath = cache_dir / f"doc_{uuid.uuid4().hex[:12]}_{safe_name}"
     # Final safety check: ensure path stays inside cache dir
@@ -1468,7 +1453,7 @@ def cache_media_bytes(data: bytes, *, filename: str = "", mime_type: str = "",
     # Any other type is cached and surfaced as a path — an authorized user's uploads must never be
     # silently dropped. Unknown types get octet-stream so the agent reaches for terminal tools.
     fallback_name = filename or (f"document{ext}" if ext else "document.bin")
-    path = cache_document_from_bytes(data, fallback_name)
+    path = cache_document_from_bytes(data, fallback_name, mime_type=mime_type)
     out_mime = SUPPORTED_DOCUMENT_TYPES.get(ext) or mime or "application/octet-stream"
     return CachedMedia(path, out_mime, "document", display or fallback_name)
 

@@ -94,4 +94,4 @@ def cache_media_bytes(data: bytes, mime: str, *, filename_hint: str = "",
     if not filename:
         ext = ext_for_mime(primary, overrides=ext_overrides, fallback=".bin")
         filename = f"file_{uuid.uuid4().hex[:8]}{ext}"
-    return cache_document_from_bytes(data, filename)
+    return cache_document_from_bytes(data, filename, mime_type=primary)
