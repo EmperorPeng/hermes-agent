@@ -47,6 +47,7 @@ class Submission:
     ref: SessionRef
     payload: JsonObject
     intent: Literal["queue", "steer", "redirect"]
+    admit_before_ms: int | None = None
 
 
 @dataclass(frozen=True)

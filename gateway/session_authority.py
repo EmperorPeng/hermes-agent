@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 from functools import partial
 import sqlite3
 import threading
+import time
 from types import SimpleNamespace
 import uuid
 
@@ -801,7 +802,17 @@ class SessionAuthority:
     async def _submit(self, actor, request, *, queue_only=False, _kanban_card=None,
                       expected_fleet_version=_ANY_FLEET_VERSION, replaces=None, supersedes=None,
                       api_target=None, hosted=None):
-        fleet_version = self._require_execution_open(queue_only=queue_only)
+        deadline = request.admit_before_ms
+        initial_refusal = None
+        try:
+            fleet_version = self._require_execution_open(queue_only=queue_only)
+        except AuthorityRefusal as exc:
+            if deadline is None:
+                raise
+            # An already admitted retry can read its receipt. A new write still has to pass
+            # this original fleet check as well as the deadline inside its writer transaction.
+            initial_refusal = GateRefusal(exc.reason, field=exc.field, detail=exc.detail)
+            fleet_version = _ANY_FLEET_VERSION
         if expected_fleet_version is not _ANY_FLEET_VERSION and expected_fleet_version != fleet_version:
             raise AuthorityRefusal('stale_fleet_input')
         if (request.intent != 'queue' or not {'text'} <= set(request.payload) <= {
@@ -839,10 +850,18 @@ class SessionAuthority:
                 'principal_id': actor.subject}
         def admit():
             try:
+                fleet_gate = initial_refusal or self.gate_refusal(queue_only=queue_only, expected_fleet_version=fleet_version)
+
+                def check_timed_admission():
+                    decision = fleet_gate() if callable(fleet_gate) else fleet_gate
+                    if time.time_ns() // 1_000_000 >= deadline:
+                        return GateRefusal('admission_expired', field='admit_before_ms')
+                    return decision
+
                 row, _created = store.admissions.admit(
                     epoch=self.epoch, principal_id=actor.subject, session_id=request.ref.session_id,
                     request_id=request.request_id, payload=payload, intent=request.intent,
-                    gate=self.gate_refusal(queue_only=queue_only, expected_fleet_version=fleet_version),
+                    gate=check_timed_admission if deadline is not None else fleet_gate,
                     replaces=replaces, supersedes=supersedes,
                     api_target=api_target, hosted=hosted)
                 return admission_row(row)

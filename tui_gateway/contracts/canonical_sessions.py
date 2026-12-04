@@ -250,6 +250,8 @@ class CanonicalSubmitParams(CanonicalSessionParams):
     submission_id: str | None = None
     input_id: str | None = None
     queued: bool = False
+    # UTC Unix milliseconds. Applies at first durable admission only.
+    admit_before_ms: int | None = None
     attachments: list[CanonicalAttachment] | None = None
     finite: bool = False
     unattended: bool = False

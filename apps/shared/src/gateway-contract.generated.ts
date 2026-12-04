@@ -5544,6 +5544,7 @@ export interface CanonicalSubmitParams {
   submission_id?: string | null
   input_id?: string | null
   queued?: boolean
+  admit_before_ms?: number | null
   attachments?: CanonicalAttachment[] | null
   finite?: boolean
   unattended?: boolean

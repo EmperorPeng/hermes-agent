@@ -12018,6 +12018,18 @@
             "title": "Queued",
             "type": "boolean"
           },
+          "admit_before_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Admit Before Ms"
+          },
           "attachments": {
             "anyOf": [
               {

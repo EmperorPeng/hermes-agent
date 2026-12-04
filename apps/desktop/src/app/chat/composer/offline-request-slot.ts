@@ -1,5 +1,6 @@
 import { LOCAL_CONNECTION_ID, randomUuid } from '@hermes/shared'
 
+import { OFFLINE_SLOT_PREFIX, sweepOfflineRequests } from '@/lib/browser-offline-expiry'
 import { browserBootstrap, endpointUrl } from '@/lib/browser-transport'
 import type { BrowserHostGlobals } from '@/lib/platform'
 import { $connection } from '@/store/session'
@@ -34,13 +35,12 @@ export async function verifyOfflineIdentity(grant: string) {
 
 export type OfflineScope = NonNullable<ReturnType<typeof offlineRequestScope>>
 
-interface StoredRequest {
+interface RequestIdentity {
   id: string
   expires: number
   attempted: boolean
-  iv: string
-  ciphertext: string
 }
+type StoredRequest = RequestIdentity & ({ expired: true } | { expired?: false; iv: string; ciphertext: string })
 
 const bytes = new TextEncoder()
 const encode = (data: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(data)))
@@ -53,12 +53,13 @@ export async function openOfflineSlot({ scope, grant }: OfflineScope) {
     name: 'HKDF', hash: 'SHA-256', salt: bytes.encode(scope), info: bytes.encode('Hermes offline request v1')
   }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
   const namespace = await crypto.subtle.digest('SHA-256', bytes.encode(JSON.stringify(['hermes.offline-slot.v1', scope, grant])))
-  const name = 'hermes.offline-request.v1.' + encode(namespace)
+  const name = OFFLINE_SLOT_PREFIX + encode(namespace)
   const read = (): StoredRequest | null => {
     const value = JSON.parse(sessionStorage.getItem(name) ?? 'null')
     if (value === null) { return null }
     if (typeof value.id !== 'string' || !value.id || typeof value.attempted !== 'boolean' ||
-      !Number.isSafeInteger(value.expires) || typeof value.iv !== 'string' || typeof value.ciphertext !== 'string') {
+      !Number.isSafeInteger(value.expires) ||
+      (value.expired !== true && (typeof value.iv !== 'string' || typeof value.ciphertext !== 'string'))) {
       throw new Error('Invalid offline request record')
     }
     return value as StoredRequest
@@ -81,15 +82,16 @@ export async function openOfflineSlot({ scope, grant }: OfflineScope) {
       const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad(id, expires) }, key, bytes.encode(text))
       if (read()) { return false }
       write({ id, expires, attempted: false, iv: encode(iv.buffer), ciphertext: encode(encrypted) })
+      sweepOfflineRequests()
       return true
     },
-    text(row: StoredRequest) {
+    text(row: StoredRequest & { expired?: false }) {
       return crypto.subtle.decrypt({ name: 'AES-GCM', iv: decode(row.iv), additionalData: aad(row.id, row.expires) },
         key, decode(row.ciphertext)).then(plain => new TextDecoder().decode(plain))
     },
     claim(id: string, explicitRetry: boolean) {
       const row = read()
-      if (!row || row.id !== id || row.expires <= Date.now() || (row.attempted && !explicitRetry)) { return false }
+      if (!row || row.id !== id || row.expired || row.expires <= Date.now() || (row.attempted && !explicitRetry)) { return false }
       write({ ...row, attempted: true })
       return true
     },
