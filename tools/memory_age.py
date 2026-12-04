@@ -18,7 +18,7 @@ def _snapshot(keys):
     return hashlib.sha256("".join(sorted(keys)).encode("ascii")).hexdigest()
 
 
-def _dates(value):
+def validate_dates(value):
     try:
         if not isinstance(value, dict) or not valid_fingerprints(list(value)):
             raise ValueError
@@ -40,9 +40,9 @@ def _read(home, target, entries):
         raise OSError("Cannot read built-in memory first-write dates") from exc
     if not isinstance(data, dict) or set(data) not in ({"known"}, {"known", "after", "next"}):
         raise OSError("Invalid built-in memory age ledger")
-    dates = _dates(data["known"])
+    dates = validate_dates(data["known"])
     if "after" in data:
-        proposed = _dates(data.get("next"))
+        proposed = validate_dates(data.get("next"))
         if not valid_fingerprints([data["after"]]):
             raise OSError("Invalid built-in memory update fingerprint")
         if _snapshot(keys) == data["after"]:
@@ -124,31 +124,60 @@ def record_age_change(home, target, before, after, changes):
             _save(path, {"known": original})
         yield
         return
+    with _publish_dates(path, original, updated, keys):
+        yield
+
+
+@contextmanager
+def _publish_dates(path, original, updated, keys):
     _save(path, {"known": original, "after": _snapshot(keys), "next": updated})
     yield
     _save(path, {"known": updated})
 
 
+@contextmanager
+def restore_dates(home, target, existing, kept, imported_dates):
+    """Only newly introduced entries can acquire a date from the incoming snapshot."""
+    local = known_dates(home, target, existing)
+    existing_keys = {_fingerprint(target, entry) for entry in existing}
+    kept_keys = {_fingerprint(target, entry) for entry in kept}
+    updated = {key: day for key, day in local.items() if key in kept_keys}
+    for key in kept_keys - existing_keys:
+        if key in imported_dates:
+            updated[key] = imported_dates[key]
+    if updated == local:
+        yield
+        return
+    with _publish_dates(age_path(home, target), local, updated, kept_keys):
+        yield
+
+
 def prune_file(path, target):
     """Prune under the writer lock and register the removals with restore protection."""
-    from tools.memory_retention import record_memory_change
     from tools.memory_tool_store import MemoryStore
 
-    home = path.parent.parent
     try:
         path.stat()
     except FileNotFoundError:
         return [], 0
     with MemoryStore._file_lock(path):
-        raw, readable = MemoryStore._read_raw_checked(path)
-        if not readable:
-            raise OSError("Cannot read built-in memory during its retention check")
-        entries = MemoryStore._parse_entries(raw)
-        dates = known_dates(home, target, entries)
-        today = datetime.now(UTC).date()
-        expired = {key for key, day in dates.items() if due(day, today)}
-        kept = [e for e in entries if _fingerprint(target, e) not in expired]
-        if expired:
-            with record_memory_change(home, target, entries, kept):
-                MemoryStore._write_file(path, kept)
-        return kept, len(entries) - len(kept)
+        return prune_locked(path, target)
+
+
+def prune_locked(path, target):
+    from tools.memory_retention import record_memory_change
+    from tools.memory_tool_store import MemoryStore
+
+    home = path.parent.parent
+    raw, readable = MemoryStore._read_raw_checked(path)
+    if not readable:
+        raise OSError("Cannot read built-in memory during its retention check")
+    entries = MemoryStore._parse_entries(raw)
+    dates = known_dates(home, target, entries)
+    today = datetime.now(UTC).date()
+    expired = {key for key, day in dates.items() if due(day, today)}
+    kept = [e for e in entries if _fingerprint(target, e) not in expired]
+    if expired:
+        with record_memory_change(home, target, entries, kept):
+            MemoryStore._write_file(path, kept)
+    return kept, len(entries) - len(kept)

@@ -24,6 +24,8 @@ _SCOPE = (
     "Include memory in that selection for portable file-memory recovery. A memory-only backup cannot bind the ledger.",
     "The v1 ledger carries permanent deletions, v2 adds CLI prune evidence and v3 can include file-memory evidence. "
     "Deliberately re-adding the same entry can make an older ledger obsolete.",
+    "Encrypted memory selections can carry observed first-write dates tied to their archived file. "
+    "Matching entries already at the destination retain their local age, including unknown age.",
 )
 
 

@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import re
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from hermes_constants import get_default_hermes_root, hermes_home_key
@@ -128,26 +128,27 @@ def memory_location(path: Path, root: Path):
 
 
 @contextmanager
-def restore_copy(location, *, portable=()):
+def restore_copy(location, *, portable=(), dated_snapshot=None):
     """Take the same lock as add/edit/forget through the caller's atomic publication."""
     from tools.memory_tool_store import ENTRY_DELIMITER, MemoryStore
-    from tools.memory_age import settle_before_restore
+    from tools.memory_age import prune_locked, restore_dates, settle_before_restore
 
     home, filename, target = location
     live = home / "memories" / filename
     with MemoryStore._file_lock(live):
         settle_before_restore(home, target, live)
-        if not portable and not _has_ledger(home, target):
+        if not dated_snapshot and not portable and not _has_ledger(home, target):
             yield None
             return
         raw, readable = MemoryStore._read_raw_checked(live)
         if not readable:
             raise OSError("Cannot verify current memory entries before restore")
-        records, pending = _read(home, target, MemoryStore._parse_entries(raw))
+        existing = MemoryStore._parse_entries(raw)
+        records, pending = _read(home, target, existing)
         blocked = records.union(portable)
         if pending or blocked != records:
             _save(home, target, blocked)
-        if not blocked:
+        if not blocked and not dated_snapshot:
             yield None
             return
 
@@ -159,6 +160,19 @@ def restore_copy(location, *, portable=()):
                 raise OSError("Cannot check archived memory against the deletion ledger") from exc
             entries = MemoryStore._parse_entries(text)
             kept = [entry for entry in entries if _fingerprint(target, entry) not in blocked]
+            if dated_snapshot is not None:
+                if hashlib.sha256(data).hexdigest() != dated_snapshot["sha256"]:
+                    raise OSError("First-write metadata does not match the restored memory file")
+                archived_keys = {_fingerprint(target, entry) for entry in entries}
+                if dated_snapshot["dates"].keys() - archived_keys:
+                    raise OSError("First-write date refers to an entry outside the restored file")
+                publication.enter_context(restore_dates(home, target, existing, kept, dated_snapshot["dates"]))
             dst.write(data if len(kept) == len(entries) else ENTRY_DELIMITER.join(kept).encode("utf-8"))
 
-        yield copy_entries
+        with ExitStack() as publication:
+            yield copy_entries
+        if dated_snapshot is not None:
+            try:
+                prune_locked(live, target)
+            except RuntimeError as exc:
+                raise OSError("Restored memory was published, but its five-year prune could not finish") from exc

@@ -629,7 +629,11 @@ def _backup_selected_profile(args, *, private_dir=None, personal_root=None) -> b
                 archive.comment = selection_comment(sections)
                 if ledger_data is not None:
                     archive.writestr("retirements.json", ledger_data)
-                _write_zip_entries(archive, files, snapshot_dir / output.name, on_db_failure=failed_db,
+                remaining = files
+                if encrypted and "memory" in sections:
+                    from hermes_cli.backup_memory_age import write_dated_members
+                    remaining = write_dated_members(archive, files, home)
+                _write_zip_entries(archive, remaining, snapshot_dir / output.name, on_db_failure=failed_db,
                                    on_error=failed_file, on_progress=lambda _: None, track_bytes=False)
     except (OSError, ValueError) as exc:
         print(f"Selected backup failed: {exc}")
@@ -819,8 +823,22 @@ def _import_zip(args, source, *, encrypted=False, ledger=None) -> Optional[int]:
         prefix = _detect_prefix(zf)
         members = [n for n in zf.namelist() if not n.endswith("/")]
         file_count = len(members)
-        from hermes_cli.backup_selection import archive_selection
+        from hermes_cli.backup_selection import MEMORY_DATES_MEMBER, archive_selection
         selected = archive_selection(zf)
+        memory_dates = None
+        if selected and MEMORY_DATES_MEMBER in members:
+            if not encrypted or "memory" not in selected:
+                print("First-write metadata requires an encrypted memory selection.")
+                return 1
+            from hermes_cli.backup_memory_age import read_dated_members
+            try:
+                memory_dates = read_dated_members(zf)
+            except (ValueError, OSError, *_ZIP_MEMBER_READ_ERRORS) as exc:
+                print(f"Cannot restore memory first-write metadata: {exc}")
+                return 1
+            # This archive member is evidence, never a file to extract under the destination home.
+            members.remove(MEMORY_DATES_MEMBER)
+            file_count = len(members)
         if encrypted and not selected:
             print("Error: expected an encrypted Hermes selected-profile archive.")
             return 1
@@ -894,7 +912,7 @@ def _import_zip(args, source, *, encrypted=False, ledger=None) -> Optional[int]:
             with keep_host_import(args, zf, members, prefix, hermes_root) as keep_host:
                 restored, restored_external, errors, skipped_runtime, db_shrunk, kanban_shrunk = _import_members(
                     zf, members, prefix, hermes_root, file_count, keep_host,
-                    allow_selected_overwrite=args.force or needs_prompt, ledger=ledger)
+                    allow_selected_overwrite=args.force or needs_prompt, ledger=ledger, memory_dates=memory_dates)
         except (OwnershipConflict, KeepHostRefused) as exc:
             print(f"\nImport refused; no files restored: {exc}")
             sys.exit(1)
@@ -993,7 +1011,7 @@ def _import_zip(args, source, *, encrypted=False, ledger=None) -> Optional[int]:
 
 def _import_members(
     zf: zipfile.ZipFile, members: list[str], prefix: str, hermes_root: Path, file_count: int, keep_host=None,
-    *, allow_selected_overwrite: bool = False, ledger=None,
+    *, allow_selected_overwrite: bool = False, ledger=None, memory_dates=None,
 ) -> tuple[int, int, list[str], list[str], _ShrunkDbs, _ShrunkDbs]:
     """Reserve all affected profiles before publishing even the first config file."""
     from gateway.runtime_ownership import exclusive_maintenance
@@ -1025,13 +1043,14 @@ def _import_members(
                             raise ValueError(f"Selected destination appeared during import. Retry to confirm: {member}")
             except (OSError, ValueError) as exc:
                 return 0, 0, [str(exc)], [], [], []
-        if ledger is not None:
-            return _import_members_exclusive(zf, members, prefix, hermes_root, file_count, ledger=ledger)
+        if ledger is not None or memory_dates:
+            return _import_members_exclusive(zf, members, prefix, hermes_root, file_count,
+                                             ledger=ledger, memory_dates=memory_dates)
         restore = keep_host.around(_import_members_exclusive) if keep_host else _import_members_exclusive
         return restore(zf, members, prefix, hermes_root, file_count)
 
 
-def _publish_profile_member(zf, member, target, mode, root, ledger=None):
+def _publish_profile_member(zf, member, target, mode, root, ledger=None, *, dated_snapshot=None):
     from tools.memory_retention import memory_location, restore_copy
 
     if target.suffix.lower() == ".lock" and memory_location(target.with_suffix(""), root):
@@ -1041,7 +1060,8 @@ def _publish_profile_member(zf, member, target, mode, root, ledger=None):
         _extract_member_atomically(zf, member, target, mode)
         return
     portable = ledger.file_memory if ledger is not None else None
-    with restore_copy(location, portable=(portable or {}).get(location[2], ())) as copy_content:
+    records = (portable or {}).get(location[2], ())
+    with restore_copy(location, portable=records, dated_snapshot=dated_snapshot) as copy_content:
         _extract_member_atomically(zf, member, target, mode, copy_content=copy_content)
 
 
@@ -1079,7 +1099,7 @@ def _import_external_member(
 
 def _import_members_exclusive(
     zf: zipfile.ZipFile, members: list[str], prefix: str, hermes_root: Path, file_count: int, keep_host=None,
-    *, ledger=None,
+    *, ledger=None, memory_dates=None,
 ) -> tuple[int, int, list[str], list[str], _ShrunkDbs, _ShrunkDbs]:
     """Publish every member; return ``(restored, restored_external, errors, skipped_runtime, db_shrunk, kanban_shrunk)``.
 
@@ -1161,7 +1181,8 @@ def _import_members_exclusive(
                 if kanban_before and after and (after[0] < kanban_before[0] or after[1] < kanban_before[1]):
                     kanban_shrunk.append((rel, kanban_before, after))
             elif keep_host is None or not keep_host.publish(zf, member, parts, target, new_file_mode):
-                _publish_profile_member(zf, member, target, new_file_mode, hermes_root, ledger)
+                _publish_profile_member(zf, member, target, new_file_mode, hermes_root, ledger,
+                                        dated_snapshot=(memory_dates or {}).get(member))
             if target.name == "config.yaml":  # extraction keeps the live file's mode
                 drop_other_access(target)
             if target.name in _SECRET_FILE_NAMES:
