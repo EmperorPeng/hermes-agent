@@ -275,6 +275,22 @@ def _shutdown_backend_atexit() -> None:
         _stop_backend(backend, call_lock, lambda e: logger.debug("cua-driver atexit teardown failed (%s)", type(e).__name__))
 
 # ── Dispatch ────────────────────────────────────────────────────────────────
+class _CaptureRevoked(RuntimeError):
+    """The current tool call no longer has permission to release this frame."""
+
+
+def _check_capture_admission(backend: ComputerUseBackend, session_id: str) -> None:
+    from tools.context import is_interrupted
+
+    if is_interrupted():
+        raise _CaptureRevoked("The capture request was stopped.")
+    sid = _scoped_sid(session_id)
+    mode = _cua_permission_mode(session_id)
+    with _backend_lock:
+        if _backends.get(sid) is not backend or _backend_permission_modes.get(sid) != mode:
+            raise _CaptureRevoked("The session or its desktop permission mode changed. Request a new capture.")
+
+
 def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
     """Main entry point (tools.registry): a JSON string (text-only) or a dict marked `_multimodal`. Order: hard
     blocks (_reject_unsafe) -> approval scopes (destructive action, then 'bring_to_front' — persistent focus is a
@@ -331,10 +347,15 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
                     raise _bd_lease.HumanHasControl(
                         "A human took over this desktop while the action ran; its result was discarded. "
                         "Tell the user what you need and re-capture once they hand back.")
+                if action == "capture":
+                    _check_capture_admission(backend, session_id)
             _fence()  # input actions never receive fence=; refuse before the device op starts
             result = _dispatch(backend, action, args, fence=_fence, session_id=session_id or None)
-            _fence()
+            if action != "capture":  # explicit capture commits its copy and response together at its own final fence
+                _fence()
             return result
+    except _CaptureRevoked as exc:
+        return json.dumps({"ok": False, "action": action, "code": "capture_revoked", "error": str(exc)})
     except _bd_lease.HumanHasControl as e:
         return _refused(e)
     except Exception as e:
@@ -406,16 +427,30 @@ def _do_capture(backend, action, args, fence=lambda: None, session_id=None, **_)
         setting = {"image": "screenshots", "tree": "accessibility_trees"}.get(copy_kind) if isinstance(copy_kind, str) else None
         if not setting or _capture_cache_settings().get(setting) is not True:
             return json.dumps({"error": "The profile does not permit the requested capture copy"})
-    # pid/window_id forwarded only when given so older backends keep their defaults.
-    cap = backend.capture(mode=mode, app=args.get("app"), **{k: args[k] for k in ("pid", "window_id") if args.get(k) is not None})
-    fence()
-    if copy_kind:
-        if err := _approve_capture_copy(cap, copy_kind):
-            return json.dumps({"error": err})
+    def capture_fence():
         fence()
-        if _capture_cache_settings().get(setting) is not True:
-            return json.dumps({"error": "The capture copy is no longer enabled for this profile"})
-    return _capture_response(cap, session_id=session_id, copy_kind=copy_kind)
+        if copy_kind and _capture_cache_settings().get(setting) is not True:
+            raise _CaptureRevoked("The capture copy is no longer enabled for this profile.")
+
+    with contextlib.ExitStack() as pending:
+        # Disarm input tokens and drop the dedup reference if the caller never receives the snapshot.
+        if discard := getattr(backend, "discard_capture", None):
+            pending.callback(discard)
+        if session_id:
+            pending.callback(reset_screenshot_dedup, session_id)
+        capture_fence()
+        cap = backend.capture(mode=mode, app=args.get("app"),
+                              **{k: args[k] for k in ("pid", "window_id") if args.get(k) is not None})
+        capture_fence()
+        if copy_kind:
+            err = _approve_capture_copy(cap, copy_kind)
+            capture_fence()
+            if err:
+                return json.dumps({"error": err})
+        response = _capture_response(cap, session_id=session_id, copy_kind=copy_kind, fence=capture_fence, pending=pending)
+        capture_fence()
+        pending.pop_all()
+        return response
 
 def _do_listing(backend, action, args, key, **_):
     return json.dumps({key: (items := getattr(backend, action)()), "count": len(items)})
@@ -641,7 +676,8 @@ def _approve_capture_copy(cap: CaptureResult, kind: str) -> Optional[str]:
     return None if answer.get("approved") is True else "The capture copy was not approved"
 
 
-def _capture_view(cap: CaptureResult, max_elements: int, copy_kind: Optional[str] = None) -> SimpleNamespace:
+def _capture_view(cap: CaptureResult, max_elements: int, copy_kind: Optional[str] = None,
+                  *, fence: Callable[[], None] = lambda: None) -> SimpleNamespace:
     """One capture's derived facts, computed once for every response branch: ``visible`` is the capped element list,
     ``dims_omitted`` an image below the provider minimum."""
     visible, dims = cap.elements[:max_elements], None
@@ -654,6 +690,8 @@ def _capture_view(cap: CaptureResult, max_elements: int, copy_kind: Optional[str
     # The driver's own AX walk may have stopped at the ``max_elements`` the backend sent: then the spill file is
     # NOT the full tree, and the hint must not promise one.
     ax_capped = len(cap.elements) >= cap.ax_max_elements > 0
+    if copy_kind:
+        fence()  # decoding and dimension checks above may have outlived the operator's approval
     return SimpleNamespace(cap=cap, visible=visible, total=len(cap.elements), width=width, height=height,
                            truncated=len(cap.elements) - len(visible), bounds_scale=scale, bounds_note=note,
                            ax_capped=cap.ax_max_elements if ax_capped else 0,
@@ -700,8 +738,14 @@ def _capture_digest(cap: CaptureResult) -> str:
                           + (cap.png_b64 or "").encode("ascii", "ignore")).hexdigest()
 
 def _capture_response(cap: CaptureResult, max_elements: int = _DEFAULT_MAX_ELEMENTS,
-                      session_id: Optional[str] = None, copy_kind: Optional[str] = None) -> Any:
-    v = _capture_view(cap, max_elements, copy_kind)
+                      session_id: Optional[str] = None, copy_kind: Optional[str] = None, *,
+                      fence: Callable[[], None] = lambda: None, pending: Optional[contextlib.ExitStack] = None) -> Any:
+    v = _capture_view(cap, max_elements, copy_kind, fence=fence)
+    if pending is not None:
+        for path in (v.screenshot_path, v.elements_file):
+            if path:
+                pending.callback(_discard_unreleased_copy, path)
+    fence()
     lines = _capture_summary_lines(v)
     summary, extra = "\n".join(lines), None  # multimodal/aux paths use this; text paths append notes and rebuild
     if v.has_image and session_id and _screenshot_dedup_check(
@@ -730,7 +774,7 @@ def _capture_response(cap: CaptureResult, max_elements: int = _DEFAULT_MAX_ELEME
         # at the provider boundary even when auxiliary.vision was explicitly configured to handle this.
         routed = _route_capture_through_aux_vision(
             cap, summary, visible_elements=v.visible, truncated_elements=v.truncated,
-            elements_file=v.elements_file, screenshot_path=v.screenshot_path)
+            elements_file=v.elements_file, screenshot_path=v.screenshot_path, fence=fence)
         if routed is not None:
             return routed
         # Aux routing requested but failed (vision node down, empty analysis...): the multimodal envelope could
@@ -869,6 +913,16 @@ def _secure_dir_policy(cache_dir) -> None:
         cache_dir.mkdir(parents=True, exist_ok=True)
 
 
+def _discard_unreleased_copy(path: str) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        # Keep logs free of capture metadata and report incomplete rollback to the caller.
+        raise RuntimeError("Could not remove the unreleased capture copy from this profile's cache") from exc
+
+
 def _write_private_bytes(path, data: bytes) -> None:
     """Create a fresh capture file with owner-only POSIX permissions."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
@@ -984,7 +1038,7 @@ _VISION_PROMPT = ("Describe what is visible in this desktop application screensh
 
 def _route_capture_through_aux_vision(cap: CaptureResult, summary: str, *, visible_elements: Optional[list[UIElement]] = None,
                                       truncated_elements: int = 0, elements_file: Optional[str] = None,
-                                      screenshot_path: Optional[str] = None) -> Optional[str]:
+                                      screenshot_path: Optional[str] = None, fence: Callable[[], None] = lambda: None) -> Optional[str]:
     """Send in-memory pixels through auxiliary vision and combine the description with the AX/SOM summary."""
     if not cap.png_b64:
         return None
@@ -996,6 +1050,11 @@ def _route_capture_through_aux_vision(cap: CaptureResult, summary: str, *, visib
         ext = _capture_image_format(cap)[1]
         raw, scale_note = _shrink_capture_for_vision(raw, ext)
         prompt = _VISION_PROMPT + summary + (f"\n\nNote: {scale_note}" if scale_note else "")
+    except Exception as exc:
+        logger.warning("computer_use: auxiliary vision preparation failed (%s)", type(exc).__name__)
+        return None
+    fence()  # a stop or permission change while resizing must not submit the prepared frame
+    try:
         analysis_text = run_async(describe_capture_pixels(raw, prompt))
     except Exception as exc:
         logger.warning("computer_use: auxiliary vision unavailable (%s)", type(exc).__name__)

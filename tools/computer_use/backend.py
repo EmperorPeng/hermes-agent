@@ -108,8 +108,12 @@ class ComputerUseBackend(ABC):
         """Opt in to automatic capture only when every transport pins both identifiers."""
         return None
 
+    def discard_capture(self) -> None:
+        """Disarm snapshot-derived input state when an observation is withheld."""
+
     def discard_follow_up(self) -> None:
         """Disarm any input target or element tokens derived from a withheld follow-up."""
+        self.discard_capture()
 
     @abstractmethod
     def click(self, *, element: Optional[int] = None, x: Optional[int] = None, y: Optional[int] = None,
