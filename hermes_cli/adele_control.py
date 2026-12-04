@@ -16,6 +16,7 @@ from uuid import uuid4
 
 _PROTOCOL = "adele-control-v1"
 _VERBS = {
+    "card-project-records": "adele-card-project-records",
     "work-measurements": "adele-work-measurements",
     "work-document-brief": "adele-work-document-brief",
     "work-document-prepare": "adele-work-document-prepare",
@@ -38,7 +39,8 @@ _VERBS = {
     "reconcile-tool": "adele-tool-dispatch-reconcile",
     "observe-tool-exit": "adele-tool-exit-observe",
 }
-_READ_ACTIONS = {"status", "task-status", "task-runs", "task-review", "stop-receipt", "presence-status", "work-document-brief", "work-measurements"}
+_READ_ACTIONS = {"status", "task-status", "task-runs", "task-review", "stop-receipt", "presence-status", "work-document-brief", "work-measurements",
+                 "card-project-records"}
 _RUN_PROPOSALS = {"task-stop-prepare": "task-stop-check", "task-cancel-prepare": "task-cancel"}
 _MAX_REQUEST = 16 * 1024
 _MAX_REPLY = 512 * 1024
@@ -210,7 +212,8 @@ def _query_private_gateway(home: Path, verb: str, params: dict) -> dict | None:
 
     # PR-backed card completion can take longer than a status read or latch update.
     timeout = 30.0 if verb in (_VERBS["approve-task"], _VERBS["document-inspect"], _VERBS["document-publish"],
-                               _VERBS["work-document-brief"], _VERBS["work-document-prepare"], _VERBS["work-measurements"]) else 2.0
+                               _VERBS["work-document-brief"], _VERBS["work-document-prepare"], _VERBS["work-measurements"],
+                               _VERBS["card-project-records"]) else 2.0
     payload = {"protocol": CONTROL_PROTOCOL_VERSION, "id": 1, "verb": verb, "params": params}
     with connect_private(home, timeout) as peer:
         peer.sendall(json.dumps(payload, separators=(",", ":")).encode("ascii") + b"\n")
@@ -260,7 +263,7 @@ def _local_request(args, params) -> dict:
             return _response(args, params, "unconfirmed", code=code if code in known else "stop_receipt_unavailable")
         code = {"task-status": "task_status_unavailable", "task-runs": "task_status_unavailable", "task-review": "task_review_unavailable",
                 "presence-status": "presence_unavailable", "work-document-brief": "work_brief_unavailable",
-                "work-measurements": "work_brief_unavailable"}.get(
+                "work-measurements": "work_brief_unavailable", "card-project-records": "project_records_unavailable"}.get(
             args.action, "stop_state_unavailable")
         if args.action == "task-review" and result.get("code") == "review_key_unavailable":
             code = "review_key_unavailable"
@@ -305,6 +308,9 @@ def _valid_stop_state(stop) -> bool:
 def _available_status(action, params, result) -> bool:
     if result.get("state") != "available":
         return False
+    if action == "card-project-records":
+        return (all(result.get(k) == v for k, v in params.items()) and isinstance(result.get("entries"), list)
+                and len(result["entries"]) <= 30 and _identifier(result.get("customer")) and _identifier(result.get("project")))
     if action == "work-document-brief":
         return (result.get("profile") == params["profile"] and result.get("after") == params["after"] and
                 valid_board(result.get("board")) and isinstance(result.get("tenant"), str) and
@@ -479,10 +485,12 @@ def _forward_to_wsl(args, params) -> dict:
         ]
         if args.action in _READ_ACTIONS and "request_id" in params:
             command.append(f"--request-id={params['request_id']}")
-        if args.action in ("task-status", "task-review", "task-runs"):
+        if args.action in ("task-status", "task-review", "task-runs", "card-project-records"):
             command.extend([f"--board={params['board']}", f"--task-id={params['task_id']}"])
-        if args.action == "task-runs":
+        if args.action in ("task-runs", "card-project-records"):
             command.append(f"--cursor={params['cursor']}")
+        if args.action == "card-project-records":
+            command.extend([f"--work-profile={params['profile']}", f"--record-mode={params['mode']}"])
         if args.action == "presence-status":
             command.append(f"--presence-profile={params['profile']}")
         if args.action == "work-document-brief":
@@ -499,7 +507,8 @@ def _forward_to_wsl(args, params) -> dict:
         environment = {key: value for key, value in os.environ.items() if key.upper() != "WSLENV"}
         completed = subprocess.run(
             command, input=body, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=45 if args.action in ("approve-task", "document-inspect", "document-publish", "work-document-brief", "work-document-prepare", "work-measurements") else 20,
+            timeout=45 if args.action in ("approve-task", "document-inspect", "document-publish", "work-document-brief", "work-document-prepare",
+                                           "work-measurements", "card-project-records") else 20,
             env=environment, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         reply = (json.loads(completed.stdout, object_pairs_hook=_json_object)
@@ -567,7 +576,13 @@ def _execute(args) -> dict:
     params = {}
     if args.action != "work-measurements" and getattr(args, "history_days", None) is not None:
         return _response(args, params, "invalid_request", code="invalid_target")
-    if args.action == "work-measurements":
+    if args.action != "card-project-records" and getattr(args, "record_mode", None) is not None:
+        return _response(args, params, "invalid_request", code="invalid_target")
+    if args.action == "card-project-records":
+        if not _identifier(args.work_profile) or not args.work_profile.isprintable() or args.work_after is not None:
+            return _response(args, params, "invalid_request", code="invalid_target")
+        params.update(profile=args.work_profile, mode=args.record_mode or "current")
+    elif args.action == "work-measurements":
         if not _identifier(args.work_profile) or not args.work_profile.isprintable() or args.history_days not in (7, 30) or args.work_after is not None:
             return _response(args, params, "invalid_request", code="invalid_target")
         params.update(profile=args.work_profile, days=args.history_days)
@@ -603,13 +618,13 @@ def _execute(args) -> dict:
     elif getattr(args, "stop_request_id", None) is not None or getattr(args, "reason_sha256", None) is not None:
         return _response(args, params, "invalid_request", code="invalid_stop_receipt_query")
     cursor = getattr(args, "cursor", None)
-    if args.action == "task-runs":
+    if args.action in ("task-runs", "card-project-records"):
         if cursor is not None and not valid_history_cursor(cursor):
             return _response(args, params, "invalid_request", code="invalid_history_cursor")
         params["cursor"] = "start" if cursor is None else cursor
     elif cursor is not None:
         return _response(args, params, "invalid_request", code="invalid_history_cursor")
-    if args.action in ("task-status", "task-review", "task-runs") or args.action in _RUN_PROPOSALS:
+    if args.action in ("task-status", "task-review", "task-runs", "card-project-records") or args.action in _RUN_PROPOSALS:
         if not valid_task_target(args.board, args.task_id):
             return _response(args, params, "invalid_request", code="invalid_task_target")
         params.update(board=args.board, task_id=args.task_id)
@@ -640,7 +655,7 @@ def _execute(args) -> dict:
         return _stop_status(args, params)
     if args.action in _READ_ACTIONS:
         params["fleet_id"] = args.fleet_id
-        if args.action in ("presence-status", "work-document-brief", "work-measurements") and "request_id" not in params:
+        if args.action in ("presence-status", "work-document-brief", "work-measurements", "card-project-records") and "request_id" not in params:
             params["request_id"] = uuid4().hex
     else:
         try:
@@ -673,6 +688,7 @@ def _add_arguments(parser) -> None:
     parser.add_argument("--presence-profile", help="Expected local operator profile for presence-status")
     parser.add_argument("--work-profile", help="Expected local operator profile for personal briefing or measurement reads")
     parser.add_argument("--history-days", type=int, choices=(7, 30), help="Historical window for work-measurements")
+    parser.add_argument("--record-mode", choices=("current", "history"), help="Return current or historical linked decisions and requirements")
     parser.add_argument("--work-after", help="Continuation returned by work-document-brief")
     parser.add_argument("--run-id", help="Exact assigned run ID for task-stop-prepare or task-cancel-prepare")
     parser.add_argument("--key-id", help="Operator key for task-review, stop-receipt or a locally prepared proposal")
