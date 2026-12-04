@@ -11,6 +11,7 @@ import type { AdeleTaskStatus } from '../../../electron/adele-fleet-status'
 import { AdeleRunHistory } from './adele-run-history'
 import { AdeleReviewedDocument } from './adele-reviewed-document'
 import { AdelePresencePanel } from './adele-presence-panel'
+import { AdeleWorkDocumentBrief } from './adele-work-document-brief'
 import { ListRow } from './primitives'
 
 const words = {
@@ -93,6 +94,7 @@ export function AdeleChatTaskPanel({ sessionId, ownerConnection, ownerProfile }:
     <AdeleTaskStatusPanel chat={connection && profile && sessionId ? identity : undefined}
       localProfile={connection === LOCAL_CONNECTION_ID ? profile : undefined} />
     {connection === LOCAL_CONNECTION_ID && profile && <AdelePresencePanel profile={profile} />}
+    {connection === LOCAL_CONNECTION_ID && profile && window.hermesDesktop?.personalWorkDocuments && <AdeleWorkDocumentBrief profile={profile} />}
   </div>
 }
 

@@ -97,6 +97,13 @@ def resolve_memory_provider(name: str, say=None, *, agent=None):
             _warn_once(name, "Mem0 startup deferred: the catalog constructor cannot be inspected. "
                        "Configured built-in file memory remains available.", say=say, kind="startup-policy")
             return None
+    if name == "supermemory" and provider is not None:
+        from agent.adele_supermemory import verified_supermemory
+
+        if not verified_supermemory(provider):
+            _warn_once(name, "Supermemory deferred: its installed catalog adapter could not be verified. "
+                       "Configured built-in file memory remains available.", say=say, kind="startup-policy")
+            return None
     if provider is None or provider.is_available():
         return provider
     if _unavailable_warning_key(name) not in _warned_unavailable_providers:

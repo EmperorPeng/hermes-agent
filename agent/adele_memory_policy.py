@@ -1,4 +1,4 @@
-"""Review the destinations of the catalog Mem0 provider before handing it content."""
+"""Review memory provider destinations before handing them user content."""
 
 from dataclasses import dataclass, field
 import json
@@ -132,7 +132,7 @@ def review_remote_memory_tool(review: MemoryTransfer, tool_name: str, args: dict
     if review.blocked:
         return "Memory request deferred: " + " ".join(review.blocked)
     if local_models_required():
-        return "Automatic local-only tasks cannot send a tool request to remote Mem0."
+        return "Automatic local-only tasks cannot approve external memory tool requests."
     payload = json.dumps({"destinations": review.destinations, "tool": tool_name, "arguments": args},
                          ensure_ascii=False, sort_keys=True, allow_nan=False)
     if redact_approval_display(payload, force=True) != payload:

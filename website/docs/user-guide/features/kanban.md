@@ -341,6 +341,23 @@ for the source evidence. Pipe a partial JSON object to `update-work TASK_ID` to 
 fields or record `awaiting_reply_from`. Send `{"awaiting_reply_from":null}` when the reply arrives.
 Use the corresponding `--tenant` when reading or updating a tenant-scoped commitment.
 
+For a retrospective, use `work-brief --history-days 30` or the `history_days`
+argument of `kanban_work_brief`. Within the selected board, profile and tenant,
+the report counts cards completed during that window, including completed cards
+that were later archived. It shows median creation-to-completion elapsed seconds
+and median planning estimates with their respective sample counts. Up to 20 groups
+of completed cards with the same title (ignoring case and extra whitespace)
+are listed as possible recurring work, with a card ID to inspect for each.
+The block breakdown counts recorded dependency waits, blocks and loop escalations
+during the same window, including events on currently open cards. In-place
+classification of an existing block does not create a second occurrence.
+
+`work-detail TASK_ID` separates the card's planning estimate from elapsed time
+to completion, time covered by finished worker claims, and operator-reported
+investigation intervals across the card's history. Overlapping intervals within
+each measure count once. A missing measurement is returned as `null`; a worker
+claim measures time held by the dispatcher and can include waiting.
+
 ### Project requirements, issues and decisions
 
 Use `hermes kanban project-history CUSTOMER PROJECT --tenant TENANT` to read

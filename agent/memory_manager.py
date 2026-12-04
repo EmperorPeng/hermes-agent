@@ -317,6 +317,13 @@ class MemoryManager:
 
     def add_provider(self, provider: MemoryProvider) -> None:
         """Register a provider; builtin always accepted, only ONE external allowed."""
+        if provider.name == "supermemory":
+            from agent.adele_supermemory import SupermemoryDataAccess, verified_supermemory
+
+            if not verified_supermemory(provider):
+                logger.warning("Supermemory deferred: its installed SDK adapter could not be verified.")
+                return
+            provider = SupermemoryDataAccess(provider)
         if provider.name == "mem0":
             from agent.adele_memory_startup import verified_mem0_provider
 
