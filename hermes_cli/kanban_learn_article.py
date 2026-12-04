@@ -59,7 +59,7 @@ class LearnHttpError(ValueError):
         self.location = location
 
 
-def inspect_article(url):
+def inspect_article(url, *, excerpt=False):
     selected = article_url(url)
     request = Request(selected, headers={"Accept": "text/html"})
     opener = build_opener(ProxyHandler({}), _NoRedirect())
@@ -94,4 +94,8 @@ def inspect_article(url):
                 "document_id": page.meta["document_id"], "editorial_date": page.meta.get("ms.date"),
                 "updated_at": page.meta.get("updated_at"), "source_commit": commit.group(1) if commit else None,
                 "content_sha256": hashlib.sha256(content.encode()).hexdigest()}
-    return {**metadata, "revision": review_digest(metadata)}
+    result = {**metadata, "revision": review_digest(metadata)}
+    if excerpt:
+        from hermes_cli import kanban_db as kb
+        result["excerpt"] = kb.redact_review_value(content)[:240]
+    return result

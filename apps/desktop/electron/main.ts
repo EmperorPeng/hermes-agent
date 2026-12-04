@@ -49,6 +49,7 @@ import { submitPresence } from './adele-presence-change'
 import { operateAdeleRun } from './adele-run-cancel'
 import { personalWorkDocuments } from './adele-work-documents'
 import { readCardProjectRecords } from './adele-card-project-records'
+import { readCardMeetingTimes } from './adele-card-meeting-times'
 import { readWorkMeasurements } from './adele-work-measurements'
 import { searchDocumentPassages } from './adele-document-passages'
 import { desktopDocument } from './adele-document-publication'
@@ -13994,6 +13995,10 @@ ipcMain.handle('hermes:adele:card-run-control', (event, action, selection) => {
 ipcMain.handle('hermes:adele:card-project-records', (event, selection, mode, after) => {
   adeleOperatorWindow(event)
   return readCardProjectRecords(app.getPath('userData'), selection, mode, after)
+})
+ipcMain.handle('hermes:adele:card-meeting-candidates', (event, selection) => {
+  adeleOperatorWindow(event)
+  return readCardMeetingTimes(app.getPath('userData'), selection)
 })
 
 ipcMain.handle('hermes:adele:reviewed-document', (event, action, selection, language) => {

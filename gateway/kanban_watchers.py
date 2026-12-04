@@ -57,6 +57,17 @@ class GatewayKanbanWatchersMixin:
             await asyncio.sleep(min(1.0, interval - slept))
             slept += 1.0
 
+    async def _kanban_work_research_watcher(self) -> None:
+        from hermes_cli.kanban_work_research import run_once
+        while self._running:
+            try:
+                await _to_thread_process_service(lambda: run_once(keep_running=lambda: self._running))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Work research deferred (%s)", type(exc).__name__)
+            await self._sleep_between_ticks(300)
+
     async def _kanban_notifier_watcher(self, interval: float = 5.0) -> None:
         """Poll ``kanban_notify_subs`` and deliver terminal events to users.
 

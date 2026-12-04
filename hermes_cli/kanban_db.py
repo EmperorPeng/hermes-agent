@@ -1111,6 +1111,20 @@ CREATE TABLE IF NOT EXISTS document_search_filters (
 CREATE INDEX IF NOT EXISTS document_search_filter_scope ON document_search_filters(scope_id);
 CREATE INDEX IF NOT EXISTS document_search_filter_task ON document_search_filters(task_id);
 
+CREATE TABLE IF NOT EXISTS work_research_briefs (
+    rule_id TEXT PRIMARY KEY, owner TEXT NOT NULL, tenant TEXT NOT NULL, task_id TEXT NOT NULL,
+    lease TEXT, retry_at INTEGER NOT NULL, checked_at INTEGER, prepared_at INTEGER,
+    state TEXT NOT NULL, articles TEXT
+);
+CREATE INDEX IF NOT EXISTS work_research_anchor ON work_research_briefs(task_id);
+CREATE TRIGGER IF NOT EXISTS forget_closed_work_research AFTER UPDATE OF status ON tasks
+WHEN NEW.status IN ('done','archived') BEGIN
+    DELETE FROM work_research_briefs WHERE task_id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS forget_removed_work_research AFTER DELETE ON tasks BEGIN
+    DELETE FROM work_research_briefs WHERE task_id=OLD.id;
+END;
+
 
 -- Subscription from a gateway source (platform + chat + thread) to a
 -- task. The gateway's kanban-notifier watcher tails task_events and
