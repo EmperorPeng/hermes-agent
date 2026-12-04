@@ -19,6 +19,7 @@ _VERBS = {
     "status": "adele-stop-status",
     "stop-receipt": "adele-stop-receipt",
     "task-status": "adele-task-status",
+    "task-stop-check": "adele-kanban-run-stop-inspect",
     "task-review": "adele-task-review",
     "approve-task": "adele-kanban-completion-approve",
     "stop": "adele-emergency-stop",
@@ -31,7 +32,7 @@ _VERBS = {
 _READ_ACTIONS = {"status", "task-status", "task-review", "stop-receipt"}
 _MAX_REQUEST = 16 * 1024
 _MAX_REPLY = 512 * 1024
-_EXIT_STATUS = {"available": 0, "accepted": 0, "rejected": 1, "unconfirmed": 1, "invalid_request": 2}
+_EXIT_STATUS = {"available": 0, "prepared": 0, "accepted": 0, "rejected": 1, "unconfirmed": 1, "invalid_request": 2}
 
 
 def _identifier(value) -> bool:
@@ -45,6 +46,37 @@ def valid_status_request_id(value) -> bool:
 def valid_task_target(board, task_id) -> bool:
     return (isinstance(board, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", board) is not None
             and _identifier(task_id) and task_id.isprintable())
+
+
+def valid_stop_inspection(params) -> bool:
+    if not isinstance(params, dict):
+        return False
+    run = params.get("run_id")
+    return (valid_task_target(params.get("board"), params.get("task_id"))
+            and valid_status_request_id(params.get("request_id"))
+            and all(_identifier(params.get(k)) and params[k].isprintable() for k in ("fleet_id", "key_id"))
+            and isinstance(run, str) and re.fullmatch(r"[1-9][0-9]{0,18}", run) is not None
+            and int(run) <= 2**63 - 1)
+
+
+def _confirmed_inspection(params, result):
+    if (not valid_stop_inspection(params) or not isinstance(result, dict) or result.get("state") != "available"
+            or any(result.get(k) != params.get(k) for k in ("fleet_id", "request_id", "board", "task_id", "run_id", "key_id"))):
+        return False
+    observed = result.get("observation")
+    if not isinstance(observed, dict):
+        return False
+    if observed == {"phase": "not_found"}:
+        return True
+    if set(observed) != {"phase", "work_state", "ended_at"}:
+        return False
+    if observed.get("work_state") not in ("in_progress", "completed", "waiting", "stopped", "failed", "unknown"):
+        return False
+    if observed.get("phase") == "recorded_ended":
+        return type(observed.get("ended_at")) is int and observed["ended_at"] >= 0
+    if observed["phase"] == "selected_current":
+        return observed["work_state"] == "in_progress" and observed["ended_at"] is None
+    return observed["phase"] == "no_longer_current" and observed["ended_at"] is None
 
 
 def valid_receipt_query(params) -> bool:
@@ -125,6 +157,10 @@ def _local_request(args, params) -> dict:
             return _response(args, params, "rejected", code=code)
     if result.get("fleet_id") != args.fleet_id:
         return _response(args, params, "unconfirmed", code="fleet_unverified")
+    if args.action == "task-stop-check":
+        if _confirmed_inspection(params, result):
+            return _response(args, params, "available", result=result)
+        return _response(args, params, "unconfirmed", code="task_status_unavailable")
     if args.action in _READ_ACTIONS:
         if result.get("request_id") != params.get("request_id"):
             return _response(args, params, "unconfirmed", code="status_request_unverified")
@@ -292,10 +328,14 @@ def _valid_wsl_response(args, params, value, returncode: int) -> bool:
             or value.get("fleet_id") != args.fleet_id or value.get("request_id") != params.get("request_id")
             or not isinstance(outcome, str) or _EXIT_STATUS.get(outcome) != returncode):
         return False
+    if outcome == "prepared":
+        return False  # Preparation is local and never a Gateway reply.
     if outcome in {"accepted", "available"}:
         result = value.get("result")
         if not isinstance(result, dict) or result.get("fleet_id") != args.fleet_id:
             return False
+        if args.action == "task-stop-check":
+            return outcome == "available" and _confirmed_inspection(params, result)
         if args.action in _READ_ACTIONS:
             return (outcome == "available" and _available_status(args.action, params, result)
                     and result.get("request_id") == params.get("request_id"))
@@ -394,10 +434,10 @@ def _stop_status(args, correlation) -> dict:
 def _execute(args) -> dict:
     params = {}
     if args.request_id is not None:
-        if args.action not in _READ_ACTIONS | {"approval-status", "stop-status"} or not valid_status_request_id(args.request_id):
+        if args.action not in _READ_ACTIONS | {"approval-status", "stop-status", "task-stop-prepare"} or not valid_status_request_id(args.request_id):
             return _response(args, params, "invalid_request", code="invalid_status_request_id")
         params["request_id"] = args.request_id
-    if args.action in ("task-review", "stop-receipt"):
+    if args.action in ("task-review", "stop-receipt", "task-stop-prepare"):
         if not _identifier(args.key_id) or not args.key_id.isprintable():
             return _response(args, params, "invalid_request", code="invalid_review_key")
         params["key_id"] = args.key_id
@@ -410,7 +450,7 @@ def _execute(args) -> dict:
             return _response(args, params, "invalid_request", code="invalid_stop_receipt_query")
     elif getattr(args, "stop_request_id", None) is not None or getattr(args, "reason_sha256", None) is not None:
         return _response(args, params, "invalid_request", code="invalid_stop_receipt_query")
-    if args.action in ("task-status", "task-review"):
+    if args.action in ("task-status", "task-review", "task-stop-prepare"):
         if not valid_task_target(args.board, args.task_id):
             return _response(args, params, "invalid_request", code="invalid_task_target")
         params.update(board=args.board, task_id=args.task_id)
@@ -418,6 +458,14 @@ def _execute(args) -> dict:
         return _response(args, params, "invalid_request", code="invalid_task_target")
     if not _identifier(args.fleet_id) or "\0" in args.fleet_id or not _absolute_linux_path(args.gateway_home):
         return _response(args, params, "invalid_request", code="invalid_target")
+    if args.action == "task-stop-prepare":
+        params.update(request_id=params.get("request_id") or uuid4().hex, fleet_id=args.fleet_id, run_id=args.run_id)
+        if not valid_stop_inspection(params):
+            return _response(args, params, "invalid_request", code="invalid_task_target")
+        return _response(args, params, "prepared", result={"sign": {
+            "protocol": "adele-stop-v1", "verb": _VERBS["task-stop-check"], "params": params}})
+    if getattr(args, "run_id", None) is not None:
+        return _response(args, params, "invalid_request", code="invalid_task_target")
     selectors = (args.wsl_distro, args.wsl_user, args.wsl_python)
     if os.name == "nt":
         if (not all(_identifier(part) and not part.startswith("-") and "\0" not in part for part in selectors)
@@ -434,6 +482,8 @@ def _execute(args) -> dict:
     else:
         try:
             params = _read_signed_request(args.fleet_id)
+            if args.action == "task-stop-check" and not valid_stop_inspection(params):
+                return _response(args, params, "invalid_request", code="invalid_task_target")
             if args.action == "approve-task" and not valid_task_target(params.get("board"), params.get("task_id")):
                 return _response(args, params, "invalid_request", code="invalid_task_target")
         except (OSError, ValueError, RecursionError):
@@ -448,13 +498,14 @@ def command(args) -> int:
 
 
 def _add_arguments(parser) -> None:
-    parser.add_argument("action", choices=(*_VERBS, "approval-status", "stop-status"),
-                        help="Supply signed decisions for mutations, approval-status and stop-status on stdin")
+    parser.add_argument("action", choices=(*_VERBS, "approval-status", "stop-status", "task-stop-prepare"),
+                        help="Supply signed requests for mutations, approval-status, stop-status and task-stop-check on stdin")
     parser.add_argument("--fleet-id", required=True, help="Fleet identity configured by the operator")
     parser.add_argument("--request-id", help="Optional correlation ID for a status query")
     parser.add_argument("--board", help="Explicit Kanban board slug for a card query")
     parser.add_argument("--task-id", help="Kanban card ID for a card query")
-    parser.add_argument("--key-id", help="Configured operator key ID for task-review or stop-receipt")
+    parser.add_argument("--run-id", help="Exact assigned run ID for a read-only task-stop-prepare request")
+    parser.add_argument("--key-id", help="Operator key for task-review, stop-receipt or task-stop-prepare")
     parser.add_argument("--stop-request-id", help="Original emergency stop request ID for stop-receipt")
     parser.add_argument("--reason-sha256", help="Original stop reason SHA-256 for stop-receipt")
     parser.add_argument("--gateway-home", required=True, help="Absolute Linux home served by the target Gateway")
