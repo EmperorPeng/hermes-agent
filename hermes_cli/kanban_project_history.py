@@ -151,7 +151,7 @@ def browse(conn, scope, *, kind, key, current, before, limit):
             "next_before": entries[-1]["id"] if len(rows) > limit else None}
 
 
-def linked_records(conn, owner, tenant, *, task_id=None, before=None):
+def linked_records(conn, owner, tenant, *, task_id=None, before=None, current=False, kinds=None):
     """Read linked entries and same-project successors. The brief includes current entries only."""
     if before is not None and before < 1:
         raise ValueError("Supply a positive project history cursor")
@@ -159,6 +159,14 @@ def linked_records(conn, owner, tenant, *, task_id=None, before=None):
         return {}
     card_filter = "t.id=:task" if task_id else "t.status NOT IN ('done','archived')"
     row_filter = "(:before IS NULL OR e.id<:before)" if task_id else "s.id IS NULL"
+    filters = {}
+    if task_id and current:
+        row_filter += " AND s.id IS NULL"
+    if kinds is not None:
+        if not kinds or any(kind not in KINDS for kind in kinds):
+            raise ValueError("Select supported project record kinds")
+        filters = {f"kind{i}": kind for i, kind in enumerate(kinds)}
+        row_filter += " AND e.kind IN (" + ",".join(":" + key for key in filters) + ")"
     limit = 30 if task_id else 3
     query = f"""
         WITH RECURSIVE cards AS (
@@ -191,7 +199,7 @@ def linked_records(conn, owner, tenant, *, task_id=None, before=None):
     """
     result = {}
     try:
-        rows = conn.execute(query, {"owner": owner, "tenant": tenant, "task": task_id, "before": before, "limit": limit})
+        rows = conn.execute(query, {"owner": owner, "tenant": tenant, "task": task_id, "before": before, "limit": limit, **filters})
         for row in rows:
             item = result.setdefault(row["task_id"], {"tenant": tenant, "customer": row["customer"], "project": row["project"],
                                                      "entries": [], "has_more": row["total"] > limit})

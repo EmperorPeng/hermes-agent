@@ -302,6 +302,11 @@ def register_control_verbs(server, home: Path) -> None:
                 draft = read_completion_proposal(root, policy["fleet_id"], params["board"], params["task_id"], key_id)
                 return {"state": "available", "proposal": draft, **identity}
             task = read_task_status(root, policy["fleet_id"], params["board"], params["task_id"])
+            if task and policy.get("document_passage_search"):
+                from hermes_cli.kanban_desktop_project_records import available_profile as records_profile
+                profile = records_profile(root, home, policy, params["board"], params["task_id"])
+                if profile is not None:
+                    task["desktop_project_records_profile"] = profile
             if task and task.get("completion_receipt"):
                 from hermes_cli.kanban_desktop_document import available_profile
                 profile = available_profile(root, home, policy, params["board"], params["task_id"], task["completion_receipt"]["event_id"])
@@ -338,6 +343,22 @@ def register_control_verbs(server, home: Path) -> None:
             return {"state": "unavailable", "code": "target_unverified"}
         try:
             return read(root, home, policy, params)
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError, sqlite3.Error):
+            return {"state": "unavailable", "fleet_id": policy["fleet_id"], "request_id": params["request_id"]}
+
+    def card_project_records(params, _peer):
+        from hermes_cli.adele_control import valid_history_cursor, valid_status_request_id, valid_task_target
+        from hermes_cli.kanban_desktop_project_records import read
+        if (set(params) != {"fleet_id", "profile", "board", "task_id", "mode", "cursor", "request_id"} or
+                not valid_task_target(params["board"], params["task_id"]) or not valid_status_request_id(params["request_id"])
+                or not valid_history_cursor(params["cursor"]) or params["mode"] not in ("current", "history")):
+            raise ValueError("Invalid card project record request")
+        root = fleet_root()
+        policy = _trusted_policy(root)
+        if params["fleet_id"] != policy["fleet_id"]:
+            return {"state": "unavailable", "code": "target_unverified"}
+        try:
+            return {"state": "available", **params, **read(root, home, policy, params)}
         except (ValueError, KeyError, TypeError, OSError, RuntimeError, sqlite3.Error):
             return {"state": "unavailable", "fleet_id": policy["fleet_id"], "request_id": params["request_id"]}
 
@@ -494,6 +515,7 @@ def register_control_verbs(server, home: Path) -> None:
         return result
 
     server.private_handlers.update({
+        "adele-card-project-records": card_project_records,
         "adele-work-measurements": lambda params, peer: work_brief(params, peer, measurements=True),
         "adele-document-passages": project_passages,
         "adele-work-document-brief": work_brief,
