@@ -48,6 +48,7 @@ import { currentAdeleTaskScope, readAdeleFleetStatus, readAdelePresence, readAde
 import { submitPresence } from './adele-presence-change'
 import { operateAdeleRun } from './adele-run-cancel'
 import { personalWorkDocuments } from './adele-work-documents'
+import { readWorkMeasurements } from './adele-work-measurements'
 import { desktopDocument } from './adele-document-publication'
 import { HERMES_API_EXPECTED_404 } from './api-expected-404'
 import {
@@ -13957,6 +13958,11 @@ ipcMain.handle('hermes:adele:task-scope', event => {
 ipcMain.handle('hermes:adele:work-document-brief', (event, input) => {
   adeleOperatorWindow(event)
   return personalWorkDocuments(app.getPath('userData'), () => adeleOperatorWindow(event), input)
+})
+
+ipcMain.handle('hermes:adele:work-measurements', (event, profile, days) => {
+  adeleOperatorWindow(event)
+  return readWorkMeasurements(app.getPath('userData'), profile, days)
 })
 
 ipcMain.handle('hermes:adele:personal-presence', (event, profile) => {
