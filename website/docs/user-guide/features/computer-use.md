@@ -341,7 +341,11 @@ allow a truncated result to include an `elements_file` with the collected labels
 The caches rotate on new writes with a target of 20 files of each type. Turning
 a setting off stops new copies. Existing cache files keep their previous
 lifecycle. Hermes passes computer-use frames to auxiliary vision in memory.
-The capture driver may still use temporary files for transport.
+The cua-driver CLI fallback reads inline image bytes from its response. A
+driver that produces only a file path can still supply window elements, but
+image capture requires inline output. Window captures in accessibility mode
+request only the tree on drivers that advertise this option. For accessibility
+elements on the desktop shell, use `app="desktop"`.
 
 ### Whole screen vs. desktop surface
 

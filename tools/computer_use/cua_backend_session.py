@@ -5,12 +5,10 @@ helpers are looked up lazily through the facade."""
 from __future__ import annotations
 
 import asyncio
-import base64
 import concurrent.futures
 import contextlib
 import json
 import logging
-import os
 import threading
 from typing import Any, Dict, List, Optional
 
@@ -108,15 +106,16 @@ def _cli_run_json(cmd: list[str], env: dict[str, str], name: str, timeout: float
         except Exception as e:  # pragma: no cover - subprocess spawn failure
             raise RuntimeError(f"cua-driver CLI fallback for {name} failed to spawn: {e}") from e
         out, err = (proc.stdout or "").strip(), proc.stderr or ""
-        last_err = out[:200] or err[:200]
-        if "daemon is not running" in out or "daemon is not running" in err:
-            raise RuntimeError(f"cua-driver CLI fallback for {name} unavailable: the "
-                               "machine-wide cua-driver daemon is not running (the "
-                               "CLI transport requires it; the MCP runtime does not).")
+        # stdout can carry a partial frame or private window labels on a truncated reply.
+        last_err = f"exit {proc.returncode}, stdout length {len(out)}, stderr length {len(err)}"
         start = min((i for i in (out.find("{"), out.find("[")) if i != -1), default=-1)
         with contextlib.suppress(json.JSONDecodeError):
             if start != -1:
                 return json.loads(out[start:])
+        if "daemon is not running" in out or "daemon is not running" in err:
+            raise RuntimeError(f"cua-driver CLI fallback for {name} unavailable: the "
+                               "machine-wide cua-driver daemon is not running (the "
+                               "CLI transport requires it; the MCP runtime does not).")
         if attempt < _CLI_ATTEMPTS - 1:  # no JSON (EAGAIN warning / empty) — retry with backoff
             logger.warning("cua-driver CLI fallback for %s got no JSON (attempt %d/%d); "
                            "retrying in %.1fs", name, attempt + 1, _CLI_ATTEMPTS, backoff)
@@ -125,25 +124,20 @@ def _cli_run_json(cmd: list[str], env: dict[str, str], name: str, timeout: float
     raise RuntimeError(f"cua-driver CLI fallback for {name} returned no JSON after "
                        f"{_CLI_ATTEMPTS} attempts: {last_err}")
 
-def _cli_result(parsed: Any, shot_file: Optional[str]) -> dict[str, Any]:
-    """Remap a ``cua-driver call`` JSON body into the ``_extract_tool_result`` shape (no ``image_mime_types`` key)."""
+def _cli_result(parsed: Any) -> dict[str, Any]:
+    """Read a driver observation from its inline response."""
     if not isinstance(parsed, dict):
         return _tool_envelope(None, [], None, False)
     # In-band logical failures with exit 0 must still fail closed.
     is_error = parsed.get("isError") is True or parsed.get("is_error") is True
-    shot = parsed.get("screenshot_png_b64")
-    # Otherwise the screenshot was routed to a file (ours or the daemon's choice).
-    fpath = parsed.get("screenshot_file_path") or shot_file
-    if not shot and fpath and os.path.exists(fpath):
-        try:
-            with open(fpath, "rb") as fh:
-                shot = base64.b64encode(fh.read()).decode("ascii")
-        except Exception as e:
-            logger.debug("cua-driver CLI fallback: failed reading %s: %s", fpath, e)
+    shot = parsed.get("screenshot_png_b64") or parsed.get("png_b64")
+    mime = parsed.get("screenshot_mime_type") or parsed.get("mime_type")
+    parsed.pop("screenshot_file_path", None)
     data: Any = parsed.get("tree_markdown")
     if data is not None and parsed.get("element_count") is not None:
         data = f"{parsed['element_count']} elements\n{data}"
-    return _tool_envelope(data, [shot] if shot else [], parsed, is_error)
+    return _tool_envelope(data, [shot] if isinstance(shot, str) and shot else [], parsed, is_error,
+                          [mime] if isinstance(mime, str) and shot else [])
 
 
 def _logical_error_text(result: dict[str, Any]) -> str:
@@ -450,18 +444,10 @@ class _CuaDriverSession:
     def _call_tool_via_cli(self, name: str, args: dict[str, Any], timeout: float) -> dict[str, Any]:
         """Fallback transport: ``cua-driver call <tool> <json>`` subprocess. The MCP stdio bridge can persistently
         fail heavy calls (``get_window_state``) with EAGAIN while the plain CLI, on its own daemon socket, keeps
-        working. Output is remapped to the ``_extract_tool_result`` shape. ``get_window_state`` routes its
-        screenshot to a temp file (``screenshot_out_file``) so the daemon returns a tiny JSON body, not the
-        multi-megabyte base64 blob that congests the socket; ``_cli_result`` reads it back."""
-        import tempfile as _tempfile
+        working. Request inline pixels on both transports so an interrupted capture leaves no staging file."""
         from tools.computer_use import cua_backend as _cb
         from terminal_backends.local import _sanitize_subprocess_env
 
-        call_args, shot_file = dict(args), None
-        if name == "get_window_state" and "screenshot_out_file" not in call_args:
-            fd, shot_file = _tempfile.mkstemp(prefix="cua_shot_", suffix=".png")
-            os.close(fd)
-            call_args["screenshot_out_file"] = shot_file
         driver_command = _driver.resolve_cua_driver_cmd()
         if not driver_command:
             raise RuntimeError(_driver.cua_driver_install_hint())
@@ -470,13 +456,8 @@ class _CuaDriverSession:
         if daemon is not None:
             driver_command, child_env = daemon.proxy_invocation()[0], daemon.child_env()
             socket_args = ["--socket", daemon.socket_path]
-        cmd = [driver_command, "call", name, json.dumps(call_args), *socket_args]
-        try:
-            return _cli_result(_cli_run_json(cmd, _sanitize_subprocess_env(child_env), name, timeout), shot_file)
-        finally:
-            if shot_file and os.path.exists(shot_file):
-                with contextlib.suppress(OSError):
-                    os.remove(shot_file)
+        cmd = [driver_command, "call", name, json.dumps(args), *socket_args]
+        return _cli_result(_cli_run_json(cmd, _sanitize_subprocess_env(child_env), name, timeout))
 
     def call_tool(self, name: str, args: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
         if name not in self._LIFECYCLE_CALLS:

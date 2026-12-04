@@ -272,6 +272,8 @@ class _CaptureMixin:
         png_b64, image_mime_type, window_title = None, None, ""
         args = self._gws_args()
         args.pop("tree_format", None)
+        if self._session.supports_input_value("get_window_state", "include_accessibility_tree", False):
+            args["include_accessibility_tree"] = False
         if self._session._has_tool("screenshot") or not self._session.capabilities_discovered:
             png_b64, image_mime_type = _image_from_tool_result(self._call_capture_tool("screenshot", {
                 "window_id": self._active_window_id, "format": "jpeg", "quality": 85, "session": self._session_id}))
@@ -285,16 +287,18 @@ class _CaptureMixin:
                 "get_window_state", args, 30.0, "vision screenshot",
                 "cua-driver vision capture returned no image over MCP (window_id=%s); re-fetching via CLI transport",
                 self._active_window_id) or {}
-            if cli_out.get("images"):
-                png_b64, image_mime_type = cli_out["images"][0], "image/png"
+            png_b64, image_mime_type = _image_from_tool_result(cli_out)
         return png_b64, image_mime_type, [], window_title
 
-    def _capture_window_state(self) -> tuple[Optional[str], Optional[str], list[UIElement], str]:
+    def _capture_window_state(self, mode: str) -> tuple[Optional[str], Optional[str], list[UIElement], str]:
         """AX tree + screenshot. Returns ``(png_b64, mime, elements, window_title)``."""
         # A flaky bridge can return a degenerate result (no screenshot AND no parseable tree) WITHOUT raising
         # — a silent 0x0 to the model. Distinct from the EAGAIN path handled in call_tool: here MCP "succeeded".
+        args = self._gws_args()
+        if mode == "ax" and self._session.supports_input_value("get_window_state", "include_screenshot", False):
+            args["include_screenshot"] = False
         gws_out = self._fetch_or_refetch(
-            "get_window_state", self._gws_args(), 30.0, "get_window_state", _gws_is_empty,
+            "get_window_state", args, 30.0, "get_window_state", _gws_is_empty,
             "cua-driver get_window_state returned an empty result over MCP (pid=%s window_id=%s); re-fetching via CLI "
             "transport", self._active_pid, self._active_window_id)
         tree, window_title = _tree_and_title(gws_out)
@@ -311,7 +315,8 @@ class _CaptureMixin:
         window_title = window_title or next((e.label for e in elements if e.role == "AXWindow"), "")
         # Tokens are tied to this snapshot: overwrite the whole map (and clear it when the new capture carries none).
         self._snapshot_tokens = {e.index: e.element_token for e in elements if e.element_token}
-        return *_image_from_tool_result(gws_out), elements, window_title
+        pixels = (None, None) if mode == "ax" else _image_from_tool_result(gws_out)
+        return *pixels, elements, window_title
 
     def capture(self, mode: str = "som", app: Optional[str] = None, pid: Optional[int] = None,
                 window_id: Optional[int] = None) -> CaptureResult:
@@ -324,6 +329,8 @@ class _CaptureMixin:
         # Full-screen lane bypasses enumeration entirely (also keeps screenshots working when Windows UIA
         # enumeration hangs). app='desktop' deliberately does NOT take it: desktop icons stay clickable.
         if not exact_target and app and app.strip().lower() in _FULL_SCREEN_SENTINELS:
+            if mode == "ax":
+                return self._failed_capture(mode, "Accessibility capture needs a window. Select an app or use app='desktop'.")
             return self._capture_full_screen(mode)
         windows = self._resolve_capture_windows(mode, app, pid, window_id)
         if isinstance(windows, CaptureResult):
@@ -335,7 +342,9 @@ class _CaptureMixin:
         if app or not self._last_app:
             self._last_app = app_name or app or ""
         png_b64, image_mime_type, elements, window_title = (
-            self._capture_vision() if mode == "vision" else self._capture_window_state())
+            self._capture_vision() if mode == "vision" else self._capture_window_state(mode))
+        if mode == "vision" and not png_b64:
+            return self._failed_capture(mode, "The driver returned no inline screenshot. Try an accessibility capture.")
         png_bytes_len, width, height = _png_metrics(png_b64, 0, 0) if png_b64 else (0, 0, 0)
         return CaptureResult(mode=mode, width=width, height=height, png_b64=png_b64, elements=elements, app=app_name,
                              window_title=window_title, png_bytes_len=png_bytes_len, image_mime_type=image_mime_type,
