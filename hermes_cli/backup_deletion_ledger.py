@@ -18,6 +18,7 @@ from persistence.sqlite.conversation._store import pruned_cli
 
 _FORMAT = "hermes-session-retirements-v1"
 _PRUNED_FORMAT = "hermes-session-retirements-v2"
+_MEMORY_FORMAT = "hermes-session-retirements-v3"
 _MEMBER = "retirements.json"
 _MAX_BYTES = 64 * 1024 * 1024
 
@@ -26,6 +27,7 @@ class DeletionLedger(NamedTuple):
     store_id: str
     records: dict[str, str]
     pruned: frozenset[str] = frozenset()
+    file_memory: dict[str, list[str]] | None = None
 
 
 def _store_id(conn):
@@ -47,6 +49,8 @@ def _record(value):
 
 
 def export_ledger(database: Path) -> bytes:
+    from tools.memory_retention import export_fingerprints
+
     # One read-only snapshot binds the deletion records to the database that supplied them.
     try:
         with closing(connect_tracked(read_only_db_uri(database), uri=True, tracking_path=database)) as conn:
@@ -59,6 +63,9 @@ def export_ledger(database: Path) -> bytes:
     payload = {"format": _FORMAT, "store": store_id, "records": records}
     if pruned:
         payload.update(format=_PRUNED_FORMAT, pruned_cli=sorted(pruned))
+    file_memory = export_fingerprints(database.parent)
+    if file_memory:
+        payload.update(format=_MEMORY_FORMAT, pruned_cli=sorted(pruned), file_memory=file_memory)
     data = json.dumps(payload,
                       ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode("ascii")
     if len(data) > _MAX_BYTES:
@@ -74,6 +81,8 @@ def _unique_pairs(pairs):
 
 
 def load_ledger(path: Path, identity: Path) -> DeletionLedger:
+    from tools.memory_retention import valid_fingerprints
+
     try:
         with decrypted_archive(path, identity) as plaintext, ZipFile(plaintext) as archive:
             if archive_selection(archive) != ("deletion-ledger",):
@@ -83,11 +92,11 @@ def load_ledger(path: Path, identity: Path) -> DeletionLedger:
             data = json.loads(archive.read(_MEMBER), object_pairs_hook=_unique_pairs)
     except (BadZipFile, RecursionError) as exc:
         raise ValueError("Cannot read the deletion ledger") from exc
-    if (not isinstance(data, dict) or data.get("format") not in (_FORMAT, _PRUNED_FORMAT) or not isinstance(data.get("store"), str)
+    if (not isinstance(data, dict) or data.get("format") not in (_FORMAT, _PRUNED_FORMAT, _MEMORY_FORMAT) or not isinstance(data.get("store"), str)
             or not isinstance(data.get("records"), dict)):
         raise ValueError("Invalid deletion ledger header")
     pruned = []
-    if data["format"] == _PRUNED_FORMAT:
+    if data["format"] in (_PRUNED_FORMAT, _MEMORY_FORMAT):
         pruned = data.get("pruned_cli")
         if not isinstance(pruned, list) or any(not pruned_cli.valid_proof(proof) for proof in pruned):
             raise ValueError("Invalid CLI retention recovery records")
@@ -100,7 +109,14 @@ def load_ledger(path: Path, identity: Path) -> DeletionLedger:
         if not isinstance(value, dict) or value.keys() - {"own", "retired_at"}:
             raise ValueError("Unrecognized deletion record fields")
         records[sid] = json.dumps(_record(value))
-    return DeletionLedger(data["store"], records, frozenset(pruned))
+    file_memory = data.get("file_memory")
+    if data["format"] == _MEMORY_FORMAT:
+        if (not isinstance(file_memory, dict) or not file_memory or file_memory.keys() - {"memory", "user"}
+                or any(not valid_fingerprints(values) for values in file_memory.values())):
+            raise ValueError("Invalid file-memory deletion records")
+    elif "file_memory" in data:
+        raise ValueError("File-memory deletion records require the v3 ledger")
+    return DeletionLedger(data["store"], records, frozenset(pruned), file_memory)
 
 
 def reconcile_staged_store(staged: Path, ledger: DeletionLedger, home: Path) -> None:
