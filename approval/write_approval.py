@@ -88,6 +88,9 @@ def stage_write(subsystem: str, payload: dict[str, Any], *, summary: str, origin
         "summary": (summary or "").strip(), "origin": origin or "foreground",
         "created_at": time.time(), "payload": payload,
     }
+    if subsystem == MEMORY:
+        from tools.memory_history import tool_source
+        record["memory_evidence"] = tool_source(get_hermes_home())
     from approval.staged_intent import staging_task
     with staging_task(record):
         atomic_json_write(_pending_path(subsystem, pid), record, mode=0o600, fsync_dir=True)

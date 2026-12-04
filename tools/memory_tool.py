@@ -252,7 +252,10 @@ def memory_tool(action: str | None = None, target: str = "memory", content: str 
         return tool_error("Memory is not available. It may be disabled in config or this environment.", success=False)
     token = FAILURE_CLASS.set("other")
     try:
-        outcome, result = _memory_tool(action, target, content, old_text, new_text, operations, store)
+        from hermes_constants import get_hermes_home
+        from tools.memory_history import tool_source, write_source
+        with write_source(tool_source(get_hermes_home())):
+            outcome, result = _memory_tool(action, target, content, old_text, new_text, operations, store)
         failure_class = "none" if outcome == "success" else FAILURE_CLASS.get()
     finally:
         FAILURE_CLASS.reset(token)

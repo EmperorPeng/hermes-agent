@@ -528,16 +528,23 @@ class MemoryStore:
         return self._mutate(target, lambda entries, _: {"success": True, "entries": list(entries)},
                             skip_drift=True)
 
+    def history_for_review(self, target: str, entry: str):
+        from tools.memory_history import entry_events
+
+        return entry_events(self._path_for(target), target, entry)
+
     def add_reviewed_entry(self, target: str, content: str) -> dict[str, Any]:
         """Append one entry typed by the operator in the local memory manager."""
         from tools.memory_tool import _memory_target_error
+        from tools.memory_history import write_source
 
         error = _memory_target_error(self, target)
         if error is not None:
             return error
         if ENTRY_DELIMITER.strip() in content.splitlines():
             return _error("Enter one memory entry at a time.", "invalid_content")
-        return self.add(target, content)
+        with write_source({"source": "operator"}):
+            return self.add(target, content)
 
     def change_reviewed_entry(self, target: str, entry: str, replacement: Optional[str]) -> dict[str, Any]:
         """Edit the exact entry displayed by the local memory manager."""
@@ -547,7 +554,9 @@ class MemoryStore:
                 return _error("Enter one non-empty memory entry.", "invalid_content")
             if scan_error := _scan_memory_content(replacement):
                 return _error(scan_error, "scan_blocked")
-        return self._edit(target, entry, replacement, matched_entry=entry, operator_reviewed=True)
+        from tools.memory_history import write_source
+        with write_source({"source": "operator"}):
+            return self._edit(target, entry, replacement, matched_entry=entry, operator_reviewed=True)
 
     def remove_reviewed_entries(self, target: str, selected: list[str]) -> dict[str, Any]:
         """Remove a group of exact operator selections together, including protected legacy notes."""

@@ -98,7 +98,8 @@ def record_memory_change(home, target, before, after, *, age_changes=()):
     if retiring or revived or pending:
         _save(home, target, records, retiring, revived)
     from tools.memory_age import record_age_change
-    with record_age_change(home, target, old, new, age_changes):
+    from tools.memory_history import record_change
+    with record_age_change(home, target, old, new, age_changes), record_change(home, target, old, new, age_changes):
         yield
     if retiring or revived:
         _save(home, target, (records | retiring) - revived)
@@ -128,16 +129,18 @@ def memory_location(path: Path, root: Path):
 
 
 @contextmanager
-def restore_copy(location, *, portable=(), dated_snapshot=None):
+def restore_copy(location, *, portable=(), dated_snapshot=None, canonical=True):
     """Take the same lock as add/edit/forget through the caller's atomic publication."""
     from tools.memory_tool_store import ENTRY_DELIMITER, MemoryStore
     from tools.memory_age import prune_locked, restore_dates, settle_before_restore
+    from tools import memory_history
 
     home, filename, target = location
     live = home / "memories" / filename
     with MemoryStore._file_lock(live):
         settle_before_restore(home, target, live)
-        if not dated_snapshot and not portable and not _has_ledger(home, target):
+        history = canonical and memory_history.has_history(home, target)
+        if not history and not dated_snapshot and not portable and not _has_ledger(home, target):
             yield None
             return
         raw, readable = MemoryStore._read_raw_checked(live)
@@ -148,7 +151,7 @@ def restore_copy(location, *, portable=(), dated_snapshot=None):
         blocked = records.union(portable)
         if pending or blocked != records:
             _save(home, target, blocked)
-        if not blocked and not dated_snapshot:
+        if not history and not blocked and not dated_snapshot:
             yield None
             return
 
@@ -167,6 +170,8 @@ def restore_copy(location, *, portable=(), dated_snapshot=None):
                 if dated_snapshot["dates"].keys() - archived_keys:
                     raise OSError("First-write date refers to an entry outside the restored file")
                 publication.enter_context(restore_dates(home, target, existing, kept, dated_snapshot["dates"]))
+            if history:
+                publication.enter_context(memory_history.record_change(home, target, existing, kept, ()))
             dst.write(data if len(kept) == len(entries) else ENTRY_DELIMITER.join(kept).encode("utf-8"))
 
         with ExitStack() as publication:

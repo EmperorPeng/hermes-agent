@@ -32,23 +32,28 @@ def validate_dates(value):
 
 def _read(home, target, entries):
     keys = {_fingerprint(target, e) for e in entries}
+    return read_active_metadata(age_path(home, target), keys, validate_dates)
+
+
+def read_active_metadata(path, keys, validate):
+    """Resolve an interrupted sidecar publication against the live file under its writer lock."""
     try:
-        data = json.loads(age_path(home, target).read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}, False
     except (ValueError, RecursionError) as exc:
-        raise OSError("Cannot read built-in memory first-write dates") from exc
+        raise OSError("Cannot read built-in memory metadata") from exc
     if not isinstance(data, dict) or set(data) not in ({"known"}, {"known", "after", "next"}):
-        raise OSError("Invalid built-in memory age ledger")
-    dates = validate_dates(data["known"])
+        raise OSError("Invalid built-in memory metadata")
+    values = validate(data["known"])
     if "after" in data:
-        proposed = validate_dates(data.get("next"))
+        proposed = validate(data.get("next"))
         if not valid_fingerprints([data["after"]]):
             raise OSError("Invalid built-in memory update fingerprint")
         if _snapshot(keys) == data["after"]:
-            dates = proposed
-    active = {key: day for key, day in dates.items() if key in keys}
-    return active, "after" in data or len(active) != len(dates)
+            values = proposed
+    active = {key: value for key, value in values.items() if key in keys}
+    return active, "after" in data or len(active) != len(values)
 
 
 def known_dates(home, target, entries):
@@ -124,12 +129,12 @@ def record_age_change(home, target, before, after, changes):
             _save(path, {"known": original})
         yield
         return
-    with _publish_dates(path, original, updated, keys):
+    with publish_metadata(path, original, updated, keys):
         yield
 
 
 @contextmanager
-def _publish_dates(path, original, updated, keys):
+def publish_metadata(path, original, updated, keys):
     _save(path, {"known": original, "after": _snapshot(keys), "next": updated})
     yield
     _save(path, {"known": updated})
@@ -148,18 +153,22 @@ def restore_dates(home, target, existing, kept, imported_dates):
     if updated == local:
         yield
         return
-    with _publish_dates(age_path(home, target), local, updated, kept_keys):
+    with publish_metadata(age_path(home, target), local, updated, kept_keys):
         yield
 
 
 def prune_file(path, target):
     """Prune under the writer lock and register the removals with restore protection."""
     from tools.memory_tool_store import MemoryStore
+    from tools.memory_history import has_history
 
     try:
         path.stat()
     except FileNotFoundError:
-        return [], 0
+        # An interrupted reset may have removed the file before its metadata
+        # was finalized. Reconcile under the writer lock when evidence exists.
+        if not has_history(path.parent.parent, target):
+            return [], 0
     with MemoryStore._file_lock(path):
         return prune_locked(path, target)
 
@@ -167,12 +176,14 @@ def prune_file(path, target):
 def prune_locked(path, target):
     from tools.memory_retention import record_memory_change
     from tools.memory_tool_store import MemoryStore
+    from tools.memory_history import settle_live
 
     home = path.parent.parent
     raw, readable = MemoryStore._read_raw_checked(path)
     if not readable:
         raise OSError("Cannot read built-in memory during its retention check")
     entries = MemoryStore._parse_entries(raw)
+    settle_live(home, target, entries)
     dates = known_dates(home, target, entries)
     today = datetime.now(UTC).date()
     expired = {key for key, day in dates.items() if due(day, today)}
