@@ -364,6 +364,9 @@ sent to memory providers at turn completion, session end and before compression.
 Tool progress events, verbose console output, and delegated tool-result logs use the
 action receipt as well. Argument previews omit typed text, selected window names and
 element labels. The running agent still receives the observation needed for its next action.
+When importing Codex app-server events into Hermes session history, Hermes also replaces
+screen-call arguments and results with a receipt. The projected call keeps its original
+ID and MCP or dynamic tool name, including when a batch contains a screen call.
 
 On the Responses API, requests that include a `computer_use` call or result
 use Hermes context compression. Hermes omits the provider's compaction
