@@ -69,6 +69,9 @@ def cmd_memory(args):
     elif sub == "manage":
         from hermes_cli.memory_manage import manage_entries
         manage_entries(args.target)
+    elif sub == "retention-status":
+        from hermes_cli.memory_retention_status import status_command
+        status_command(args)
     else:
         from hermes_cli.memory_setup import memory_command
         memory_command(args)

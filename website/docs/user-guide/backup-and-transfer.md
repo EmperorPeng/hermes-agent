@@ -77,6 +77,29 @@ For a new device, make the original encrypted backup with both `--include sessio
 
 Matching covers the exact normalized entry in its original memory target. Earlier deletions, direct filesystem edits, paraphrases, historical conversation copies and third-party provider stores have no such file-memory record.
 
+### Inspect restore protection for a profile
+
+```sh
+hermes -p work memory retention-status
+hermes -p work memory retention-status --compare-ledger deletions.zip.age --identity hermes-identity.txt --json
+```
+
+The first command reports current entry counts in agent notes and the user profile,
+retired entry counts, permanent session deletions, and pruned CLI session generations.
+It also shows the profile's ended-session auto-prune setting and inactivity threshold
+alongside the design targets of one year for conversations and five years for long-term
+memory. The built-in file ledger tracks explicit changes. It has no per-entry age
+field from which to establish five-year expiry.
+The optional comparison decrypts the specified standalone ledger locally and checks
+its store identity. It reports how many records appear only in the current evidence
+or only in the supplied ledger. For example, an older ledger may lack a recent deletion,
+or still include an entry deliberately added back. A scope change on a permanent session
+record also appears as a difference. Unreadable evidence is marked unavailable.
+
+These commands print counts without entry text, session IDs or fingerprints. A match
+compares recorded evidence only. It cannot establish whether another archive contains
+a copy, whether a sync service uploaded it, or whether a restore was performed.
+
 ## Transfer to Hermes Cloud
 
 1. Sign in to Nous Portal if the section asks you to. It then lists your Hermes Cloud agents.

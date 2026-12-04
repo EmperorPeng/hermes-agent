@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Callable
+from pathlib import Path
 
 from hermes_cli.subcommands._shared import add_yes_flag
 
@@ -23,6 +24,11 @@ def build_memory_parser(subparsers, *, cmd_memory: Callable) -> None:
         "provider", nargs="?", default=None,
         help="Provider to configure directly (e.g. honcho), skipping the picker")
     memory_sub.add_parser("status", help="Show current memory provider config")
+    retention = memory_sub.add_parser("retention-status", help="Show content-free memory and restore evidence counts")
+    retention.add_argument("--json", action="store_true", help="Emit machine-readable counts and restore scope")
+    retention.add_argument("--compare-ledger", type=Path, metavar="ENCRYPTED_LEDGER",
+                           help="Compare a standalone encrypted deletion ledger with this profile")
+    retention.add_argument("--identity", type=Path, help="age identity for --compare-ledger")
     memory_sub.add_parser("off", help="Disable external provider (built-in only)")
     manage = memory_sub.add_parser("manage", help="Review, edit or delete individual built-in memory entries")
     manage.add_argument("--target", choices=["memory", "user"], default="memory",
