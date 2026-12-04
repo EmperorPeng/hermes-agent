@@ -155,10 +155,8 @@ def investigation(entries):
             state = "investigating"
         elif kind == "resolution":
             state = "resolved"
-    seconds, covered = 0, None
-    for start, end in sorted(intervals):
-        seconds += max(0, end - (max(start, covered) if covered is not None else start))
-        covered = end if covered is None else max(covered, end)
+    from hermes_cli.kanban_work_history import covered_seconds
+    seconds = covered_seconds(intervals)
     action = {"missing-information": "ask_for_information", "risk": "report_risk", "resolved": "record_follow_up"}.get(state)
     if not action:
         action = "report_unresolved" if seconds >= 600 and len(methods) >= 5 else "continue_investigation"

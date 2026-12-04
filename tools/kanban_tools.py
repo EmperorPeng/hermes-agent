@@ -826,7 +826,9 @@ def _handle_work_brief(args: dict, **kw) -> str:
     _check(not os.environ.get("HERMES_TENANT") or tenant == os.environ["HERMES_TENANT"],
            "Briefing belongs to a different tenant")
     with _board(args.get("board")) as (_, conn):
-        return _ok(**briefing(conn, tenant=tenant, horizon_hours=args.get("horizon_hours", 24)))
+        conn.execute("BEGIN")
+        return _ok(**briefing(conn, tenant=tenant, horizon_hours=args.get("horizon_hours", 24),
+                              history_days=args.get("history_days")))
 
 
 @_kanban_handler("kanban_prepare_work_document")
