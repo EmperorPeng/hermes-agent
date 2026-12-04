@@ -192,6 +192,10 @@ def start_document(conn, plan_id: str, *, assignee: str | None, author: str) -> 
         if recipe := inputs.get("production_recipe"):
             body += (f" Prepare the initial editable document with {recipe['authoring_tool']}. "
                      f"{recipe['authoring_reason']} {recipe['render_reason']}")
+        if inputs.get("producer_review_required"):
+            body += (" Reopen this DOCX and report your own observations in metadata.document.self_review. "
+                     "Include output_sha256 and lists of checks, changes since the prior handoff, and "
+                     "remaining_issues. Use empty lists for changes or remaining_issues when applicable.")
         form_policy = inputs.get("form_policy", {})
         if form_policy.get("kind") == "official":
             body += (
@@ -358,6 +362,14 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
     elif new_submission or "production_recipe" in (metadata.get("document_versions") or {}):
         # Preserve the exact pre-recipe manifest when checking an older signed review.
         manifest["production_recipe"] = _production_recipe(manifest["template"], render_engine)
+    if contract == PLAN_CONTRACT:
+        if "self_review" in spec:
+            raise ValueError("The producer submits self_review with the finished DOCX")
+        if reviewer is None and (new_submission or (metadata.get("document_versions") or {}).get("producer_review_required")):
+            manifest["producer_review_required"] = True
+    elif (binding and approved.get("producer_review_required")) or "self_review" in spec:
+        from hermes_cli.kanban_document_quality import producer_review
+        manifest["self_review"] = producer_review(spec.get("self_review"), manifest["output"])
     if contract == CONTRACT and ("render" in spec or render_engine):
         manifest["render"] = _render_versions(conn, directory, spec.get("render"), versions, output, render_engine)
         if purpose_designed:
@@ -421,5 +433,6 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
             "plan": plan, "render": render, "files_match": all(entry["status"] == "match" for entry in files), "files": files,
             "saved_copies": [json.loads(row[0]) for row in saved],
             **({"production_recipe": versions["production_recipe"]} if "production_recipe" in versions else {}),
+            **{key: versions[key] for key in ("producer_review_required", "self_review") if key in versions},
             **({"filing": versions["filing"]} if "filing" in versions else {}),
             "independent_review": quality_status(conn, task_id, review["id"]) if plan and versions.get("independent_reviewer") else None}

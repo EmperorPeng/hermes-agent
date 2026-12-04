@@ -9,6 +9,19 @@ from hermes_cli.kanban_document_review import CONTRACT, document_versions
 DIMENSIONS = ("accuracy", "requirements", "editability", "office_compatibility", "design", "user_rework")
 
 
+def producer_review(report, output):
+    if not isinstance(report, dict) or report.get("output_sha256") != output["sha256"]:
+        raise ValueError("Bind metadata.document.self_review to the submitted DOCX with output_sha256")
+    result = {"output_sha256": output["sha256"]}
+    for key in ("checks", "changes", "remaining_issues"):
+        notes = report.get(key)
+        if (not isinstance(notes, list) or (key == "checks" and not notes)
+                or any(not isinstance(note, str) or not note.strip() for note in notes)):
+            raise ValueError(f"Supply a list of observations for self_review.{key}; checks must be nonempty")
+        result[key] = [kb.redact_review_value(note.strip()) for note in notes]
+    return result
+
+
 def assign_quality_review(conn, task_id, run_id, producer_run_id, manifest):
     reviewer = manifest["independent_reviewer"]
     producer = conn.execute(
