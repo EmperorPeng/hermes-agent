@@ -90,6 +90,20 @@ def sign_in_of(request: Request) -> Optional[str]:
     return getattr(request.state, "webapp_sign_in", None)
 
 
+def offline_request_key(request: Request) -> Optional[str]:
+    """Local outbox key for this verified browser identity. No endpoint accepts it as a credential."""
+    session = getattr(request.state, "session", None)
+    generation = sign_in_of(request)
+    if not generation or not session or not session.user_id:
+        return None
+    credential = browser_credential.current_if(generation)
+    if not credential:
+        return None
+    identity = json.dumps(["offline-request-v1", session.provider, session.issuer, session.org_id,
+                           session.user_id], ensure_ascii=True, separators=(",", ":"))
+    return hmac.new(credential.encode(), identity.encode(), hashlib.sha256).hexdigest()
+
+
 def _set(response: Response, request: Request, token: str) -> None:
     from hermes_cli.dashboard_auth.cookies import detect_https, set_webapp_signin_cookie
     from hermes_cli.dashboard_auth.prefix import prefix_from_request

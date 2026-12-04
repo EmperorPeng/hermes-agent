@@ -230,6 +230,12 @@ def mount_spa(application: FastAPI):
         # none, so a tab on any other profile names that profile on every request.
         from hermes_cli.web_server_profiles import serving_profile_name as _serving_profile_name
         serving_profile_js = json.dumps(_serving_profile_name()).replace("</", "<\\/")
+        offline_js = ""
+        if gated and surface == "webapp":
+            from hermes_cli.webapp_sign_in import offline_request_key
+            key = offline_request_key(request)
+            if key:
+                offline_js = f"window.__HERMES_OFFLINE_REQUEST_KEY__={json.dumps(key)};"
         bootstrap_script = (
             f"<script>{token_js}"
             f"window.__HERMES_DASHBOARD_EMBEDDED_CHAT__={chat_js};"
@@ -237,6 +243,7 @@ def mount_spa(application: FastAPI):
             f"window.__HERMES_AUTH_REQUIRED__={'true' if gated else 'false'};"
             f"window.__HERMES_INITIAL_PROFILE__={initial_profile_js};"
             f"{surface_js}"
+            f"{offline_js}"
             f"window.__HERMES_DASHBOARD_PROFILE__={serving_profile_js};"
             f"</script>"
         )

@@ -678,9 +678,13 @@ async def api_auth_me(request: Request):
             "provider": "loopback",
             "expires_at": 0,
         }
-    return {
+    result = {
         "user_id": sess.user_id, "email": sess.email, "display_name": sess.display_name,
         "org_id": sess.org_id, "provider": sess.provider, "expires_at": sess.expires_at}
+    if request.query_params.get("offline_request") == "1":
+        result["offline_request_key"] = webapp_sign_in.offline_request_key(request)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+    return result
 
 
 @router.post("/api/auth/ws-ticket", name="auth_ws_ticket")
