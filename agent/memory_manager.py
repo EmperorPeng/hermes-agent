@@ -17,7 +17,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from functools import partial
 from typing import Any, Callable, Dict, List, Optional
 
-from agent.adele_memory_policy import remote_mem0_target, review_remote_memory_tool
+from agent.adele_memory_policy import mem0_transfer, review_remote_memory_tool
 from agent.adele_model_policy import local_model_scope
 from agent.redact import redact_for_egress
 from agent.redaction.computer_use import computer_use_history_view
@@ -278,7 +278,7 @@ class MemoryManager:
         ``label`` completes the log line ``Memory provider '<name>' <label>: <exc>``."""
         results: list[Any] = []
         for provider in self._providers if providers is None else providers:
-            if automatic and remote_mem0_target(provider):
+            if automatic and mem0_transfer(provider):
                 # Mem0 sends data through its own SDK. Stop before its callback can queue a thread.
                 continue
             try:
@@ -661,14 +661,16 @@ class MemoryManager:
         if accepted is not None:
             kwargs = {k: v for k, v in kwargs.items() if k in accepted}
         args = _redact_for_provider(args, urls=False)  # the provider may fetch a URL argument
-        if target := remote_mem0_target(provider):
+        if transfer := mem0_transfer(provider, tool_name=tool_name):
             # Redaction may return the caller's original containers. Freeze the exact input before waiting for consent.
             try:
                 args = json.loads(json.dumps(args, allow_nan=False))
             except (TypeError, ValueError):
                 return tool_error("Remote memory tool arguments must be valid JSON.")
-            if refusal := review_remote_memory_tool(target, tool_name, args):
+            if refusal := review_remote_memory_tool(transfer, tool_name, args):
                 return tool_error(refusal)
+            if mem0_transfer(provider, tool_name=tool_name) != transfer:
+                return tool_error("Mem0 destinations changed during approval. Request the operation again.")
         from hermes_cli.observability.shared_metrics_loop import record_provider_memory_call
         try:
             result = provider.handle_tool_call(tool_name, args, **kwargs)
