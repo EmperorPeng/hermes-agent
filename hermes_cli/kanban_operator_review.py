@@ -237,6 +237,11 @@ def snapshot(conn, task_id):
     }
 
 
+def document_handoff_digest(card, run):
+    return review_digest({"task_id": card["id"], "title": card["title"], "tenant": card["tenant"],
+                          "run_id": run["id"], "summary": run["summary"], "metadata": run["metadata"]})
+
+
 def review_digest(review):
     data = json.dumps(review, ensure_ascii=True, separators=(",", ":"), sort_keys=True).encode("ascii")
     return hashlib.sha256(data).hexdigest()

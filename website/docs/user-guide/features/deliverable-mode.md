@@ -405,6 +405,11 @@ signed destination, checks the DOCX bytes and returns the save event ID. A retry
 already recorded copy returns the prior receipt. A different file at the destination is
 preserved. The operator can still select a directory directly using the CLI.
 
+New approval events also retain a digest of the document handoff verified during signing.
+`document-status` compares it before exposing recorded files or publication details and
+reports `changed` if the card identity, tenant, title, submitted summary or metadata differs.
+Earlier approvals report `not_recorded` for this additional check.
+
 To review an existing Word document, import it onto a plan and run
 `hermes kanban document-paragraphs PLAN_ID ATTACHMENT_ID`. It lists paragraph numbers in
 Word main-body XML order (including tables), styles and the source hash. Add `--excerpts`
