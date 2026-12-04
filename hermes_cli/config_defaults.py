@@ -2507,7 +2507,7 @@ DEFAULT_CONFIG = {
             "exclude_title_contains": ["password", "passkey", "비밀번호", "암호"],
         },
         # Optional profile-local copies, independent of transient capture delivery.
-        "capture_cache": {"screenshots": False, "accessibility_trees": False},
+        "capture_cache": {"screenshots": False, "accessibility_trees": False, "max_age_minutes": 1440},
         # Bound cua-driver's accessibility-tree WALK on every capture (get_window_state max_elements).
         # _DEFAULT_MAX_ELEMENTS in tools/computer_use/tool.py caps the SURFACED element list at 100 and
         # optionally spills the rest to a cache file, so an unbounded walk pays for nodes the model never sees:

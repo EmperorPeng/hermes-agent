@@ -282,6 +282,8 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
     action = (args.get("action") or "").strip().lower()
     if not action:
         return json.dumps({"error": "missing `action`"})
+    if args.get("save_copy") is not None and action != "capture":
+        return json.dumps({"error": "A saved copy requires an explicit capture action"})
     session_id = str(kwargs.get("session_id") or "")  # approval-state / daemon-mode isolation key
     # Bot Desktop lease: while a human drives the screen every action, capture included, is refused.
     from bots.desktop import lease as _bd_lease
@@ -399,10 +401,21 @@ def _do_scroll(backend, action, args, **delivery):
 def _do_capture(backend, action, args, fence=lambda: None, session_id=None, **_):
     if (mode := str(args.get("mode", "som"))) not in {"som", "vision", "ax"}:
         return json.dumps({"error": f"bad mode {mode!r}; use som|vision|ax"})
+    copy_kind = args.get("save_copy")
+    if copy_kind is not None:
+        setting = {"image": "screenshots", "tree": "accessibility_trees"}.get(copy_kind) if isinstance(copy_kind, str) else None
+        if not setting or _capture_cache_settings().get(setting) is not True:
+            return json.dumps({"error": "The profile does not permit the requested capture copy"})
     # pid/window_id forwarded only when given so older backends keep their defaults.
     cap = backend.capture(mode=mode, app=args.get("app"), **{k: args[k] for k in ("pid", "window_id") if args.get(k) is not None})
     fence()
-    return _capture_response(cap, session_id=session_id)
+    if copy_kind:
+        if err := _approve_capture_copy(cap, copy_kind):
+            return json.dumps({"error": err})
+        fence()
+        if _capture_cache_settings().get(setting) is not True:
+            return json.dumps({"error": "The capture copy is no longer enabled for this profile"})
+    return _capture_response(cap, session_id=session_id, copy_kind=copy_kind)
 
 def _do_listing(backend, action, args, key, **_):
     return json.dumps({key: (items := getattr(backend, action)()), "count": len(items)})
@@ -606,7 +619,29 @@ def _capture_cache_settings() -> dict:
     return settings if isinstance(settings, dict) else {}
 
 
-def _capture_view(cap: CaptureResult, max_elements: int) -> SimpleNamespace:
+def _approve_capture_copy(cap: CaptureResult, kind: str) -> Optional[str]:
+    """A review covers one in-memory capture; the prompt contains no observed window text."""
+    from approval.gate import request_exact_tool_approval
+    from agent.redact import redact_sensitive_text
+    if not cap.elements or (kind == "image" and (cap.mode == "ax" or not cap.png_b64)):
+        return "A saved copy requires a window capture with accessibility metadata"
+    # AX coverage is partial. Block evidence of protected fields before asking the
+    # operator to check any visible information the driver could not describe.
+    sensitive = re.compile(r"password|passcode|passkey|secure.?text|비밀번호|암호|주민등록|"
+                           r"(?<!\d)\d{6}[- ]?[1-8]\d{6}(?!\d)|(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)", re.I)
+    values = [cap.app, cap.window_title]
+    for element in cap.elements:
+        values.extend((element.app, element.role, element.label))
+    if any(sensitive.search(value) or redact_sensitive_text(value, force=True) != value for value in values if value):
+        return "This capture contains protected information and cannot be cached"
+    answer = request_exact_tool_approval(
+        f"Keep one {kind} copy of the just-captured {cap.width}×{cap.height} window in this profile's local cache?",
+        "Approve once only if the window contains no passwords, card numbers or resident registration numbers.",
+        uuid.uuid4().hex)
+    return None if answer.get("approved") is True else "The capture copy was not approved"
+
+
+def _capture_view(cap: CaptureResult, max_elements: int, copy_kind: Optional[str] = None) -> SimpleNamespace:
     """One capture's derived facts, computed once for every response branch: ``visible`` is the capped element list,
     ``dims_omitted`` an image below the provider minimum."""
     visible, dims = cap.elements[:max_elements], None
@@ -614,19 +649,16 @@ def _capture_view(cap: CaptureResult, max_elements: int) -> SimpleNamespace:
         dims = image_dimensions_from_bytes(base64.b64decode(cap.png_b64, validate=False)) if cap.png_b64 else None
     width, height = dims or (cap.width, cap.height)
     scale, note = _bounds_hints(visible, width, height)
-    # Capped labels / capped element array: spill the complete tree for on-demand reads.
-    lost_detail = len(cap.elements) > len(visible) or any(len(e.label) > _MAX_ELEMENT_LABEL_CHARS for e in visible)
     too_small = bool(dims) and min(dims) < _MIN_PROVIDER_IMAGE_DIMENSION
     has_image = bool(cap.png_b64) and cap.mode != "ax" and not too_small
     # The driver's own AX walk may have stopped at the ``max_elements`` the backend sent: then the spill file is
     # NOT the full tree, and the hint must not promise one.
     ax_capped = len(cap.elements) >= cap.ax_max_elements > 0
-    cache = _capture_cache_settings()
     return SimpleNamespace(cap=cap, visible=visible, total=len(cap.elements), width=width, height=height,
                            truncated=len(cap.elements) - len(visible), bounds_scale=scale, bounds_note=note,
                            ax_capped=cap.ax_max_elements if ax_capped else 0,
-                           elements_file=_spill_elements_to_file(cap) if lost_detail and cache.get("accessibility_trees") is True else None,
-                           screenshot_path=_persist_capture_image(cap) if has_image and cache.get("screenshots") is True else None,
+                           elements_file=_spill_elements_to_file(cap) if copy_kind == "tree" else None,
+                           screenshot_path=_persist_capture_image(cap) if has_image and copy_kind == "image" else None,
                            dims_omitted=dims if too_small else None, has_image=has_image)
 
 def _capture_summary_lines(v: SimpleNamespace) -> list[str]:
@@ -668,8 +700,8 @@ def _capture_digest(cap: CaptureResult) -> str:
                           + (cap.png_b64 or "").encode("ascii", "ignore")).hexdigest()
 
 def _capture_response(cap: CaptureResult, max_elements: int = _DEFAULT_MAX_ELEMENTS,
-                      session_id: Optional[str] = None) -> Any:
-    v = _capture_view(cap, max_elements)
+                      session_id: Optional[str] = None, copy_kind: Optional[str] = None) -> Any:
+    v = _capture_view(cap, max_elements, copy_kind)
     lines = _capture_summary_lines(v)
     summary, extra = "\n".join(lines), None  # multimodal/aux paths use this; text paths append notes and rebuild
     if v.has_image and session_id and _screenshot_dedup_check(

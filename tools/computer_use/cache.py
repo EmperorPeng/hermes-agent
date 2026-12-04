@@ -16,7 +16,15 @@ SCREENSHOT_FILES = f"computer_use_{_UUID_HEX}.*"
 
 
 def expire_capture_files(directory, pattern):
-    return unlink_files_older_than(directory, pattern, MEDIA_CACHE_MAX_AGE_HOURS * 3600)
+    from hermes_cli.config import load_config_readonly
+    maximum = MEDIA_CACHE_MAX_AGE_HOURS * 60
+    try:
+        minutes = load_config_readonly()["computer_use"]["capture_cache"].get("max_age_minutes", maximum)
+    except (KeyError, TypeError, AttributeError):
+        minutes = maximum
+    if type(minutes) is not int or not 1 <= minutes <= maximum:
+        minutes = 1
+    return unlink_files_older_than(directory, pattern, minutes * 60)
 
 
 def _copy_directories():
