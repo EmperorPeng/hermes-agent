@@ -18,6 +18,7 @@ from functools import partial
 from typing import Any, Callable, Dict, List, Optional
 
 from agent.redact import redact_for_egress
+from agent.redaction.computer_use import computer_use_history_view
 
 from agent.memory_caller_scope import bound_scope, caller_scope, claim_instance, in_owner_home, refused_tool_message
 # Moved to agent.memory_context / agent.memory_manager_tools / session_rules.turns; still importable here because agent.memory_manager is a public
@@ -166,7 +167,7 @@ def _redact_messages_for_egress(messages: Optional[list[Any]]) -> Optional[list[
     """Scrubbed copies of whole transcript rows safe to hand to a memory provider."""
     if messages is None:
         return None
-    return list(_redact_for_provider(_without_provider_invisible_display_data(messages)))
+    return computer_use_history_view(_redact_for_provider(_without_provider_invisible_display_data(messages)))
 
 
 class _StuckCallGate:
@@ -503,7 +504,10 @@ class MemoryManager:
         if not clean_user_content or not self._owner_allows("sync_turn"):
             return
         clean_user_content, assistant_content, redacted_messages = _redact_for_provider(
-            clean_user_content, assistant_content, messages)
+            clean_user_content, assistant_content, _without_provider_invisible_display_data(messages))
+        if redacted_messages is not None:
+            # Scrub first so secrets detected in tool output are also masked in the turn text.
+            redacted_messages = computer_use_history_view(redacted_messages)
         optional_kwargs = {"messages": redacted_messages, "turn_author": turn_author}
 
         def _sync(provider: MemoryProvider) -> None:
@@ -764,6 +768,9 @@ class MemoryManager:
             _without_provider_invisible_display_data(messages or []),
             _without_provider_invisible_display_data(evidence_messages),
         )
+        messages = computer_use_history_view(messages)
+        if evidence_messages is not None:
+            evidence_messages = computer_use_history_view(evidence_messages)
         for provider in self._providers:
             version = self._checkpoint_api_version(provider)
             if version is None:

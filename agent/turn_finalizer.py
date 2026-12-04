@@ -98,8 +98,9 @@ def _clone_background_review_messages(messages):
     """Copy the review input without aliasing the live transcript."""
     # Lazy: conversation_loop imports this module (cycle).
     from agent.conversation_loop import _clone_message_for_send
+    from agent.redaction.computer_use import computer_use_history_view
 
-    return [_clone_message_for_send(message) for message in messages]
+    return [_clone_message_for_send(message) for message in computer_use_history_view(messages)]
 
 
 def _invoke_hook_safely(name: str, logger: logging.Logger, **kwargs) -> list:

@@ -358,6 +358,9 @@ current screen before acting. These rules apply to tool results written
 after the update. They do not remove earlier records or text the assistant
 has quoted in its own messages. Hermes also uses the receipt when creating
 its own context summaries, including prepared, fallback and rolling summaries.
+Iteration-limit summaries and background memory or skill reviews also receive
+the receipt. Hermes applies the same rule to tool results in transcripts
+sent to memory providers at turn completion, session end and before compression.
 
 On the Responses API, requests that include a `computer_use` call or result
 use Hermes context compression. Hermes omits the provider's compaction
