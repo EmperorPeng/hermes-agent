@@ -99,9 +99,22 @@ on 28 February of the fifth year. To inspect or apply this policy without openin
 a chat, use `hermes memory prune --dry-run` or `hermes memory prune`. Add
 `--target user` to limit the command to the user profile. Pruning records the same
 restore evidence as an explicit removal. Re-adding removed text through the tool
-starts a new retention period. First-write dates belong to the local host and
-profile. A v3 portable deletion ledger can carry completed retirements to another
-device, but it does not carry ages for entries still present.
+starts a new retention period.
+
+For a device replacement, include `memory` in the encrypted selected-profile
+backup. The backup captures the observed dates for `memories/MEMORY.md` and
+`memories/USER.md` with their exact file snapshots. On import the destination
+checks the file digest, applies deletion records, and transfers dates for newly
+restored entries. Matching entries already present keep their local dates,
+including unknown ages. The five-year prune runs under the memory file lock
+as part of restoring a dated snapshot.
+
+The standalone v3 ledger still carries completed retirements. To bring later
+deletions forward as well, select both `memory` and `session-store` when making
+the encrypted data backup, then use `--deletions-from` with the matching ledger
+when importing it. Older backups, plaintext backups, legacy root filenames and
+entries without observed dates do not supply a first-write date. Hermes versions
+predating dated memory backups can reject a selection containing date metadata.
 
 The optional comparison decrypts the specified standalone ledger locally and checks
 its store identity. It reports how many records appear only in the current evidence

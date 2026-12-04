@@ -10,6 +10,7 @@ SECTIONS = {
     "deletion-ledger": ("retirements.json",),
 }
 _PREFIX = b"hermes-profile-selection:"
+MEMORY_DATES_MEMBER = "memory-first-writes.json"
 
 
 def selection_comment(sections) -> bytes:
@@ -27,6 +28,8 @@ def archive_selection(archive: ZipFile) -> tuple[str, ...]:
     if "deletion-ledger" in sections and len(sections) != 1:
         raise ValueError("A deletion ledger must be a separate recovery archive")
     allowed = {name for section in sections for name in SECTIONS[section]}
+    if "memory" in sections:
+        allowed.add(MEMORY_DATES_MEMBER)
     names = archive.namelist()
     if len(names) != len(set(names)) or set(names) - allowed:
         raise ValueError("Archive contains duplicate files or files outside the declared selection")
