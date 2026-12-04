@@ -14,6 +14,8 @@ const words = {
   en: {
     title: 'Adele task status', board: 'Board slug', task: 'Task ID', read: 'Look up task', loading: 'Checking…',
     recent: 'Recently checked in this chat', target_changed: 'The Windows fleet target changed. Enter the board and task again.',
+    lane: { triage: 'Triage', todo: 'To do', ready: 'Ready', running: 'Running', review: 'In review', blocked: 'Blocked',
+      scheduled: 'Scheduled', done: 'Done', archived: 'Archived' },
     setup: 'Configure the WSL target in', invalid_target: 'The WSL target is invalid.',
     invalid_task_target: 'Enter a valid board slug and a separate task ID.',
     gateway_unconfirmed: 'The Gateway could not be reached or identified.',
@@ -38,6 +40,8 @@ const words = {
   ko: {
     title: '아델 작업 카드 상태', board: '보드 식별자', task: '작업 ID', read: '카드 조회', loading: '조회 중…',
     recent: '이 대화에서 최근 조회한 카드', target_changed: 'Windows 플릿 대상이 바뀌었습니다. 보드와 작업 ID를 다시 입력하세요.',
+    lane: { triage: '분류 대기', todo: '할 일', ready: '실행 준비', running: '실행 중', review: '검토 중', blocked: '진행 보류',
+      scheduled: '예약됨', done: '완료', archived: '보관됨' },
     setup: 'WSL 대상 설정 파일', invalid_target: 'WSL 대상 설정을 확인해 주세요.',
     invalid_task_target: '올바른 보드 식별자와 작업 ID를 각각 입력해 주세요.',
     gateway_unconfirmed: 'Gateway 연결 또는 대상을 확인할 수 없습니다.',
@@ -151,7 +155,9 @@ function AdeleTaskStatusPanel({ operatorControls = false, chat }: { operatorCont
     if (result.state === 'not_found') {
       fields.push(copy.absent)
     } else {
-      fields.push(`${copy[result.workState]} (${result.status})`, result.operatorReview ? copy.required : copy.ordinary,
+      const workState = copy[result.workState]
+      const lane = Object.hasOwn(copy.lane, result.status) ? copy.lane[result.status as keyof typeof copy.lane] : null
+      fields.push(lane && lane !== workState ? `${workState} (${lane})` : workState, result.operatorReview ? copy.required : copy.ordinary,
         result.approvalEvent ? `${copy.recorded} (#${result.approvalEvent})` : copy[result.approval])
       if (result.matchedDecision) { fields.push(copy.matched) }
     }

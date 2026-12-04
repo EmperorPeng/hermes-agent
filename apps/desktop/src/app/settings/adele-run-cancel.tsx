@@ -55,7 +55,8 @@ export function AdeleRunCancel({ fleet, board, taskId, runId, active, busy, onBu
     if (!operate || busy) { return }
     onBusy(true)
     try {
-      const next = await operate(action, { fleet, board, taskId, runId, keyId, requestId })
+      const next = await operate(action, { fleet, board, taskId, runId, keyId, requestId,
+        dialogLanguage: locale.startsWith('ko') ? 'ko' : 'en' })
       if (next.state !== 'canceled') { setResult(next) }
       if (next.state === 'receipt') { setReceipt(next) }
       if (next.state === 'prepared') { setRequest(next.requestId) }
