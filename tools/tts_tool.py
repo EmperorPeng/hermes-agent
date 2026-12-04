@@ -24,6 +24,7 @@ from typing import Callable, Dict, Any, List, Optional
 
 import copy
 
+from agent.adele_model_policy import local_model_scope, local_models_required
 from hermes_constants import display_hermes_home, get_hermes_dir
 
 logger = logging.getLogger(__name__)
@@ -110,6 +111,10 @@ def _check_piper_available() -> bool: return _package_installed("piper")
 
 # --- Defaults / config ---
 DEFAULT_PROVIDER = "edge"
+_AUTOMATIC_TTS_PROVIDERS = frozenset({"piper", "kittentts"})
+_LOCAL_TTS_DEFERRED = (
+    "Automatic speech deferred. Select Piper with an installed voice or a preloaded KittenTTS model."
+)
 
 
 def _default_output_dir() -> str:
@@ -391,6 +396,8 @@ def _text_to_speech_single(
     Command providers resolve BEFORE built-in dispatch, but built-in names short-circuit so
     ``tts.providers.openai.command`` can't shadow OpenAI. Plugins fire only for names that are
     neither; a None return falls through to built-in dispatch (unknown -> Edge default)."""
+    if local_models_required() and (provider not in _AUTOMATIC_TTS_PROVIDERS or command_provider_config is not None):
+        return _error_json(_LOCAL_TTS_DEFERRED)
     try:
         if command_provider_config is not None:
             logger.info("Generating speech with command TTS provider '%s'...", provider)
@@ -469,6 +476,12 @@ def _synthesize_chunks(chunks: list[str], base_path: Path, generated_artifacts: 
     return encoded_paths, chunk_results
 
 
+def synthesize_automatic_reply(text: str, output_path: str) -> str:
+    """Speak a host-generated response without authorizing a remote model."""
+    with local_model_scope():
+        return text_to_speech_tool(text=text, output_path=output_path)
+
+
 def text_to_speech_tool(
     text: str, output_path: Optional[str] = None, speed: Optional[float] = None,
     instructions: Optional[str] = None,
@@ -480,6 +493,8 @@ def text_to_speech_tool(
     separate valid files and no over-limit artifact is ever returned. ``find_voices`` (ElevenLabs
     only) searches voices instead of speaking."""
     if find_voices is not None:  # {} = browse with the defaults
+        if local_models_required():
+            return _error_json(_LOCAL_TTS_DEFERRED)
         return _find_voices(find_voices)
     if not text or not text.strip():
         return tool_error("Text is required", success=False)
@@ -491,6 +506,8 @@ def text_to_speech_tool(
     if not text:
         return tool_error("Text is empty after TTS cleanup", success=False)
     tts_config, provider = _apply_call_overrides(_load_tts_config(), speed)
+    if local_models_required() and provider not in _AUTOMATIC_TTS_PROVIDERS:
+        return _error_json(_LOCAL_TTS_DEFERRED)
     tts_config, error = _apply_voice_override(tts_config, provider, voice_id)
     if error:
         return error
@@ -623,6 +640,8 @@ def check_tts_requirements() -> bool:
     ``check_fn``, so it runs on every tool listing and must never install."""
     tts_config = _load_tts_config()
     provider = _get_provider(tts_config)
+    if local_models_required():
+        return provider in _AUTOMATIC_TTS_PROVIDERS and _BUILTIN_REQUIREMENTS[provider]()
     if _resolve_command_provider_config(provider, tts_config) is not None:
         return True
     check = _BUILTIN_REQUIREMENTS.get(provider)

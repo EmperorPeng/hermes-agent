@@ -205,6 +205,11 @@ def resolve_streaming_provider(
 
     A plugin ``TTSProvider`` that opted into raw PCM (``streams_pcm``) streams here too, after the
     built-ins and under the same rules (a pinned name never substitutes another voice)."""
+    from agent.adele_model_policy import local_models_required
+    if local_models_required():
+        # Built-in PCM streamers are external SDKs. Plugin availability can
+        # itself contact a provider. Use the local whole-file path instead.
+        return None
     pinned = str((tts_config.get("streaming") or {}).get("provider") or "").lower().strip()
     if pinned == "auto":
         for name in _PROVIDER_PRIORITY:
