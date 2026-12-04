@@ -20,6 +20,18 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
             raise ValueError(f"No evidence with key {key!r} on this customer case")
         selected.append(available[key])
 
+    relevant_keys = {row["key"] for row in evidence + selected}
+    if draft:
+        relevant_keys.update(draft.get("evidence_keys", []))
+    latest_reviews = {}
+    for entry in entries:
+        review = entry.get("learn_review")
+        if entry["kind"] == "learn-review" and review["evidence_key"] in relevant_keys:
+            latest_reviews[review["evidence_key"]] = {
+                "review_key": entry["key"], "decision": review["decision"], "summary": entry["summary"],
+                "source_state": review["state"], "observation_id": review["observation_id"],
+                "citing_drafts_at_review": review["citing_drafts"]}
+
     paragraphs = [draft["summary"]] if draft else []
     if selected:
         if not draft:
@@ -38,6 +50,7 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
         "investigation": investigation(episode),
         "hypotheses": [row["summary"] for row in episode if row["kind"] == "hypothesis"],
         "evidence_by_claim": [{"claim": claim, "sources": rows} for claim, rows in by_claim.items()],
+        "latest_learn_reviews": latest_reviews,
         "attempts": [{"method": row["method"], "outcome": row["summary"]} for row in episode if row["kind"] == "attempt"],
         "decisions": [{"kind": row["kind"], "summary": row["summary"]} for row in episode
                       if row["kind"] in ("missing-information", "risk", "resume", "resolution", "reopen")],

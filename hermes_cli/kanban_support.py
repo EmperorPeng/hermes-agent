@@ -60,8 +60,14 @@ def _payload(data):
     return payload
 
 
-def record_entry(conn, task_id, tenant, data, *, learn_article=None):
-    payload = _payload(data)
+def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_review=None):
+    if learn_review is None:
+        payload = _payload(data)
+    else:
+        if not isinstance(data, dict) or set(data) != {"key", "summary"}:
+            raise ValueError("Supply a local Learn review key and assessment summary")
+        payload = {"kind": "learn-review", "summary": kb.redact_review_value(_text(data["summary"], "assessment", 4000)),
+                   "learn_review": kb.redact_review_value(learn_review)}
     if learn_article is not None:
         if payload.get("source_type") != "microsoft" or payload["reference"] != learn_article["canonical_url"]:
             raise ValueError("The pinned Learn article must match the Microsoft evidence reference")
@@ -79,6 +85,14 @@ def record_entry(conn, task_id, tenant, data, *, learn_article=None):
         if case["status"] in ("done", "archived"):
             raise ValueError("This support case is closed")
         entries = history(conn, task_id)
+        if learn_review is not None:
+            evidence_key = learn_review["evidence_key"]
+            evidence = next((row for row in entries if row["key"] == evidence_key and row["kind"] == "evidence"), None)
+            citations = [row["key"] for row in entries if row["kind"] == "reply-draft"
+                         and evidence_key in row.get("evidence_keys", [])]
+            if (not evidence or (evidence.get("learn_article") or {}).get("revision") != learn_review["pinned_revision"]
+                    or citations != learn_review["citing_drafts"]):
+                raise ValueError("The evidence or its draft citations changed. Check the Learn sources again.")
         if "evidence_keys" in payload:
             available = {entry["key"] for entry in entries if entry["kind"] == "evidence"}
             if set(payload["evidence_keys"]) - available:
