@@ -114,6 +114,11 @@ of the output, its sources, and its template in the review run. The operator use
 submission requires a new review handoff. The package check covers the Word main part and body.
 The reviewer records content accuracy and layout findings in the handoff summary.
 
+Run `hermes kanban document-status TASK_ID` to compare the output and each input with the
+submitted SHA-256 values. It returns JSON with the review run, any recorded approval event,
+and each file's current status. The command exits with a nonzero status if a file changed or
+could not be reopened. Pass `--review-event ID` to inspect an earlier handoff.
+
 ## Connecting more services with MCP
 
 Beyond the artifact-delivery pipeline, the agent can reach into other

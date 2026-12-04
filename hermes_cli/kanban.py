@@ -903,6 +903,20 @@ def _cmd_completion_review(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_document_status(args: argparse.Namespace) -> int:
+    import sqlite3
+    from contextlib import closing
+    from hermes_cli.kanban_document_review import document_status
+
+    uri = kb.kanban_db_path().resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")
+        status = document_status(conn, args.task_id, args.review_event)
+    _print_json(status, ascii=True)
+    return 0 if status["files_match"] else 1
+
+
 def _cmd_approve_completion(args: argparse.Namespace) -> int:
     from hermes_cli.adele_control import _json_object
     if sys.stdin.isatty():
@@ -1377,6 +1391,7 @@ _HANDLERS = {
     "attachments": _cmd_attachments, "attach-rm": _cmd_attach_rm,
     "complete": _cmd_complete, "edit": _cmd_edit, "block": _cmd_block,
     "completion-review": _cmd_completion_review, "approve-completion": _cmd_approve_completion,
+    "document-status": _cmd_document_status,
     "schedule": _cmd_schedule, "unblock": _cmd_unblock,
     "request-review": _cmd_request_review, "request-changes": _cmd_request_changes,
     "reopen-review": _cmd_reopen_review, "promote": _cmd_promote,

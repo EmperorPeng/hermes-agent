@@ -296,6 +296,8 @@ _SPECS = [
     _cmd("completion-review", [_TASK_ID, _arg("--fleet-id", required=True), _arg("--key-id", required=True)],
          help="Show the card handoff and signing payload for operator approval"),
     _cmd("approve-completion", [_TASK_ID], help="Complete the reviewed card using signed JSON on stdin"),
+    _cmd("document-status", [_TASK_ID, _arg("--review-event", type=int, help="Earlier review event ID (default: latest)")],
+         help="Reopen a reviewed DOCX and compare the saved attachments with the recorded versions (JSON)"),
     _cmd("complete", [
         _arg("task_ids", nargs="+", help="One or more task ids (only --result applies to all of them)"),
         _arg("--result", help="Result summary"),
