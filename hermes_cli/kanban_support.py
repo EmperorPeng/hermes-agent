@@ -130,3 +130,31 @@ def support_status(conn, task_id, tenant):
     return {"task_id": task_id, "tenant": tenant, "card_status": case["status"], "sources": case["sources"],
             "crm": crm_status(conn, task_id),
             "investigation": investigation(entries), "entries": entries, "evidence_by_claim": evidence}
+
+
+def closure_snapshot(conn, task_id):
+    """Summarize the case for the signer and bind the full evidence to this review."""
+    from hermes_cli.kanban_operator_review import review_digest
+    from hermes_cli.kanban_support_crm import crm_status
+
+    # A Windows operator can open an older board read-only before it is migrated.
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                                         "AND name IN ('task_support_entries','task_support_crm')")}
+    entries = history(conn, task_id) if "task_support_entries" in tables else []
+    crm = crm_status(conn, task_id) if "task_support_crm" in tables else None
+    if not entries and crm is None:
+        return None
+    state = investigation(entries)
+    review = {"state": state["state"], "next_action": state["next_action"],
+              "investigation_seconds": state["investigation_seconds"], "method_count": len(state["distinct_methods"]),
+              "entry_count": len(entries), "latest_entry": entries[-1] if entries else None,
+              "history_sha256": review_digest(entries)}
+    if crm is not None:
+        updates = crm.pop("updates")
+        sent = crm.pop("sent_replies")
+        confirmed = next((row for row in reversed(updates) if row["state"] == "confirmed"), None)
+        review["crm"] = {**crm, "sent_reply_count": len(sent), "pending_versions": sum(
+            row["state"] == "pending" for row in updates), "latest_version": updates[-1]["version"] if updates else None,
+            "last_confirmed": json.loads(confirmed["receipt"]) if confirmed else None,
+            "history_sha256": review_digest({"replies": sent, "updates": updates})}
+    return review
