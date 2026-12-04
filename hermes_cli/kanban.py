@@ -210,7 +210,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "claim", "comment", "attach", "attach-rm", "complete", "edit", "block",
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
-    "request-review", "request-changes", "reopen-review", "start-document",
+    "request-review", "request-changes", "reopen-review", "start-document", "save-document",
     "gc",
 })
 
@@ -912,6 +912,15 @@ def _cmd_start_document(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_save_document(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_document_storage import save_document
+
+    with kbc.connect_closing() as conn:
+        receipt = save_document(conn, args.task_id, args.directory)
+    _print_json(receipt, ascii=True)
+    return 0
+
+
 def _cmd_document_status(args: argparse.Namespace) -> int:
     import sqlite3
     from contextlib import closing
@@ -1402,6 +1411,7 @@ _HANDLERS = {
     "completion-review": _cmd_completion_review, "approve-completion": _cmd_approve_completion,
     "document-status": _cmd_document_status,
     "start-document": _cmd_start_document,
+    "save-document": _cmd_save_document,
     "schedule": _cmd_schedule, "unblock": _cmd_unblock,
     "request-review": _cmd_request_review, "request-changes": _cmd_request_changes,
     "reopen-review": _cmd_reopen_review, "promote": _cmd_promote,

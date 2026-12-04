@@ -93,10 +93,10 @@ def _attachment_version(conn, directory, attachment_id, *, output):
     if output:
         _read_docx(data)
     return {"attachment_id": attachment_id, "filename": row.filename, "size": size,
-            "sha256": hashlib.sha256(data).hexdigest()}, row.size
+            "sha256": hashlib.sha256(data).hexdigest()}, row.size, data
 
 
-def _approved_plan(conn, plan_id):
+def _approved_review(conn, task_id, contract):
     row = conn.execute(
         "SELECT t.title, t.status, a.id AS approval_id, e.id AS review_id, r.summary, r.metadata "
         "FROM tasks t JOIN task_events a ON a.task_id=t.id AND a.kind='operator_completion_approved' "
@@ -105,11 +105,11 @@ def _approved_plan(conn, plan_id):
         "JOIN task_runs r ON r.task_id=t.id AND r.id=e.run_id AND r.outcome='review_requested' "
         "WHERE t.id=? AND t.completion_contract=? AND t.operator_review=1 AND t.completed_at IS NOT NULL "
         "AND t.status IN ('done','archived') ORDER BY a.id DESC LIMIT 1",
-        (plan_id, PLAN_CONTRACT),
+        (task_id, contract),
     ).fetchone()
     if not row:
-        raise ValueError("The document plan requires a completed, signed plan review on this board")
-    binding = {"task_id": plan_id, "review_event_id": row["review_id"], "approval_event_id": row["approval_id"]}
+        raise ValueError(f"The card requires a completed, signed {contract} review on this board")
+    binding = {"task_id": task_id, "review_event_id": row["review_id"], "approval_event_id": row["approval_id"]}
     return row, binding, json.loads(row["metadata"])
 
 
@@ -117,7 +117,7 @@ def start_document(conn, plan_id: str, *, assignee: str | None, author: str) -> 
     from hermes_cli import kanban_db as kb
 
     with kb.write_txn(conn):
-        plan, binding, metadata = _approved_plan(conn, plan_id)
+        plan, binding, metadata = _approved_review(conn, plan_id, PLAN_CONTRACT)
         previous = conn.execute(
             "SELECT json_extract(payload,'$.production_task_id') FROM task_events "
             "WHERE task_id=? AND kind='document_production_created' AND json_extract(payload,'$.approval_event_id')=?",
@@ -164,7 +164,7 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
                                (task_id,)).fetchone()
         if started:
             binding = json.loads(started[0])
-            _, current_binding, plan_metadata = _approved_plan(conn, binding["task_id"])
+            _, current_binding, plan_metadata = _approved_review(conn, binding["task_id"], PLAN_CONTRACT)
             if current_binding != binding:
                 raise ValueError("The production card is bound to an older plan approval")
             if "source_attachment_ids" in spec or "template_attachment_id" in spec:
@@ -185,8 +185,8 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
     versions = {}
     for attachment_id in dict.fromkeys(ids):
         is_output = attachment_id == output
-        version, stored_size = _attachment_version(conn, directory if is_output else input_directory,
-                                                   attachment_id, output=is_output)
+        version, stored_size, _ = _attachment_version(conn, directory if is_output else input_directory,
+                                                      attachment_id, output=is_output)
         if version["size"] != stored_size:
             raise ValueError(f"Size differs from the stored attachment record for {attachment_id}")
         versions[attachment_id] = version
@@ -230,11 +230,16 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
         location = directory if role == "output" else input_directory
         entry = {"role": role, "task_id": location.name, "expected": expected}
         try:
-            observed, size = _attachment_version(conn, location, expected["attachment_id"], output=role == "output")
+            observed, size, _ = _attachment_version(conn, location, expected["attachment_id"], output=role == "output")
             entry.update(observed=observed, status="match" if expected == observed and size == observed["size"] else "changed")
         except (ValueError, OSError) as exc:
             entry.update(status="unavailable", error=str(exc))
         files.append(entry)
+    saved = conn.execute(
+        "SELECT payload FROM task_events WHERE task_id=? AND kind='document_saved' "
+        "AND json_extract(payload,'$.review_event_id')=? ORDER BY id", (task_id, review["id"]),
+    )
     return {"task_id": task_id, "card_status": card["status"], "review_event_id": review["id"],
             "review_run_id": review["run_id"], "approval_event_id": approval[0] if approval else None,
-            "plan": plan, "files_match": all(entry["status"] == "match" for entry in files), "files": files}
+            "plan": plan, "files_match": all(entry["status"] == "match" for entry in files), "files": files,
+            "saved_copies": [json.loads(row[0]) for row in saved]}

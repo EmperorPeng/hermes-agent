@@ -298,6 +298,8 @@ _SPECS = [
     _cmd("approve-completion", [_TASK_ID], help="Complete the reviewed card using signed JSON on stdin"),
     _cmd("start-document", [_TASK_ID, _arg("--assignee", help="Profile to assign the DOCX production card")],
          help="Create or find the DOCX production card for a signed document plan"),
+    _cmd("save-document", [_TASK_ID, _arg("directory", help="Existing destination project directory")],
+         help="Save the signed DOCX to a project folder and return its receipt (JSON)"),
     _cmd("document-status", [_TASK_ID, _arg("--review-event", type=int, help="Earlier review event ID (default: latest)")],
          help="Reopen a reviewed DOCX and compare the saved attachments with the recorded versions (JSON)"),
     _cmd("complete", [

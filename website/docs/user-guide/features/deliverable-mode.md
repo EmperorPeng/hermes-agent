@@ -152,6 +152,16 @@ submitted SHA-256 values. It returns JSON with the review run, any recorded appr
 and each file's current status. The command exits with a nonzero status if a file changed or
 could not be reopened. Pass `--review-event ID` to inspect an earlier handoff.
 
+After signed completion, run `hermes kanban save-document TASK_ID DIRECTORY` to place the reviewed
+DOCX in an existing project folder under its attachment filename. Hermes reopens the board copy,
+compares it with the approved version, and checks the saved bytes before returning a JSON receipt
+with the file URI, SHA-256, size, attachment ID, and review and approval event IDs. An existing
+identical copy can be reused. A different file with the same name stops the save.
+
+`document-status` lists the receipts for the selected review in `saved_copies`. Each receipt
+describes the project copy at the time it was saved. Repeat `save-document` with the same folder
+to check the project copy again or restore a missing copy from the approved board attachment.
+
 ## Connecting more services with MCP
 
 Beyond the artifact-delivery pipeline, the agent can reach into other
