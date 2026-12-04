@@ -1193,13 +1193,31 @@ def _cmd_record_document_draft(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_document_status(args: argparse.Namespace) -> int:
+@contextlib.contextmanager
+def _document_board_snapshot():
     import sqlite3
-    from contextlib import closing
+
+    uri = kb.kanban_db_path().resolve().as_uri() + "?mode=ro"
+    with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")
+        yield conn
+
+
+def _cmd_find_project_documents(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_document_library import find_documents
+
+    with _document_board_snapshot() as conn:
+        result = find_documents(conn, args.tenant, args.customer, args.project, args.document_type,
+                                args.query, args.limit)
+    _print_json(result, ascii=True)
+    return 0
+
+
+def _cmd_document_status(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_document_review import document_status
     from hermes_cli.kanban_document_sources import derived_production_cards, source_impact
 
-    uri = kb.kanban_db_path().resolve().as_uri() + "?mode=ro"
     directory = getattr(args, "source_directory", None)
     check_remote = getattr(args, "check_drive_sources", False)
     check_outlook = getattr(args, "check_outlook_sources", False)
@@ -1208,10 +1226,8 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
     versioned = getattr(args, "versioned", False)
     if versioned and not getattr(args, "saved_directory", None):
         raise ValueError("--versioned requires --saved-directory when inspecting a published copy")
-    with closing(sqlite3.connect(uri, uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
-        conn.execute("BEGIN")
-        if args.kanban_action == "document-history":
+    with _document_board_snapshot() as conn:
+        if getattr(args, "kanban_action", None) == "document-history":
             from hermes_cli.kanban_document_history import history
             _print_json(history(conn, args.task_id), ascii=True)
             return 0
@@ -1716,6 +1732,7 @@ _HANDLERS = {
     "completion-review": _cmd_completion_review, "approve-completion": _cmd_approve_completion,
     "document-status": _cmd_document_status,
     "document-history": _cmd_document_status,
+    "find-project-documents": _cmd_find_project_documents,
     "record-document-draft": _cmd_record_document_draft,
     "start-document": _cmd_start_document,
     "find-document-sources": _cmd_find_document_sources,
