@@ -565,6 +565,23 @@ distinguish customer reports, proposed explanations, research and outcomes.
 Evidence requires `reference` and `source_type` (microsoft, internal, test, community,
 customer-environment or past-case). Add a common `claim` identifier to compare observations.
 `support-status` keeps the sources visible, including conflicting observations.
+
+When observations contradict one another, record what they disagree about with
+`support-log`. Give each competing statement its own evidence keys from the case.
+For example, after recording evidence under claim `supported-mode`:
+
+```json
+{"kind":"evidence-conflict","key":"mode-comparison","claim":"supported-mode","summary":"Published support and local behavior differ","positions":[{"statement":"The documented configuration supports this mode","evidence_keys":["learn-mode"]},{"statement":"The local check failed in this mode","evidence_keys":["lab-mode"]}]}
+```
+
+`support-brief` displays each statement alongside its source observations and
+references. For disputed claims it ranks Microsoft material first, then internal
+material, then actual tests. It preserves unranked sources and reports ties.
+The leading position identifies the source precedence only. A Learn source
+marked for revision or deferred review is flagged alongside it. When a draft
+cites disputed evidence, its operator report lists the affected keys and
+`--reply-only` prints a review notice on stderr.
+
 For an attempt, supply a stable `method` and the actual `started_at` and `ended_at` timestamps
 with UTC offsets. Overlapping intervals count once. Repeating a method adds time but leaves
 the distinct-method count unchanged. An unresolved investigation reaches the reporting
