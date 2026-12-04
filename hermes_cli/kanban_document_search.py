@@ -7,10 +7,30 @@ from hermes_cli.kanban_document_library import cited_files, project_reviews
 from hermes_cli.kanban_document_review import PLAN_CONTRACT, _approved_review, _attachment_version, _read_docx, _task_directory
 
 
-def paragraph_text(paragraph, ns):
-    content = "".join((node.text or "") if node.tag == ns + "t" else " " for node in paragraph.iter()
-                      if node.tag in (ns + "t", ns + "tab", ns + "br", ns + "cr"))
-    return kb.redact_review_value(" ".join(content.split()))
+def word_paragraphs(body, ns):
+    """Keep Word XML paragraph numbers stable while omitting deleted or directly hidden runs."""
+    paragraph, run, prop = ns + "p", ns + "r", ns + "rPr"
+    removed = {ns + "del", ns + "moveFrom"}
+    space = {ns + "tab", ns + "br", ns + "cr"}
+    paragraphs = []
+    pending = [(body, False, None)]
+    while pending:
+        node, hidden, parts = pending.pop()
+        hidden = hidden or node.tag in removed
+        if node.tag == run and not hidden:
+            flag = node.find(prop + "/" + ns + "vanish")
+            hidden = flag is not None and flag.get(ns + "val", "1").lower() not in ("0", "false", "off")
+        if node.tag == paragraph:
+            parts = []
+            paragraphs.append(parts)
+        elif parts is not None and not hidden:
+            if node.tag == ns + "t":
+                parts.append(node.text or "")
+            elif node.tag in space:
+                parts.append(" ")
+        pending.extend((child, hidden, parts) for child in reversed(node))
+    for number, parts in enumerate(paragraphs, 1):
+        yield number, " ".join("".join(parts).split())
 
 
 def _paragraphs(conn, task_id, version):
@@ -18,8 +38,8 @@ def _paragraphs(conn, task_id, version):
     if (size != current["size"] or any(current[key] != version[key] for key in ("size", "sha256", "filename"))):
         raise ChangedDocument
     body, ns = _read_docx(data)
-    for number, paragraph in enumerate(body.iter(ns + "p"), 1):
-        yield number, paragraph_text(paragraph, ns)
+    for number, text in word_paragraphs(body, ns):
+        yield number, kb.redact_review_value(text)
 
 
 class ChangedDocument(ValueError):

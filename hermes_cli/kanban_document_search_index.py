@@ -10,7 +10,7 @@ from hermes_cli.kanban_document_review import DOCUMENT_CONTRACTS, _approved_revi
 from hermes_cli.kanban_document_search import _paragraphs
 
 
-_FORMAT = 1
+_FORMAT = 2
 _BYTES = 16384
 
 
