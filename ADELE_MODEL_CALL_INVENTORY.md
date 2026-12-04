@@ -27,6 +27,7 @@
 | 등록된 플러그인의 주기적 유휴 작업(Q.067·068) | `run_plugin_idle_tasks` → `_execute` → 등록 콜백 → `ctx.llm.complete/acomplete` | 호스트 작업 스레드에서 콜백이 실행되는 동안 로컬 정책을 유지한다. 콜백 밖까지 전달된 경로 거절은 작업별 `deferred` 상태로 기록하고 설정 주기를 따른다. |
 | 로컬 전용 작업에서 Codex App Server 턴·압축을 요청하는 경우(Q.067–069) | `run_codex_app_server_turn`·`compact_thread` → `_run_with_usage_slot` → 구독 계정 조회 및 모델 RPC | 로컬 정책이 활성화된 동안에는 서버 시작·재개, 사용량 예약, 계정 조회 및 턴·압축 명령 전에 요청을 보류한다. 건너뛴 압축은 통신 실패 대기시간을 발생시키지 않는다. |
 | App Server 요청 전 보류의 사용량 귀속(B03) | `_request_under_usage_slot`의 `model_dispatch_attempted` → `_finish_codex_turn` → `_record_codex_app_server_usage` → 세션 사용량 저장소 | 예약 충돌·구독 확인 실패·전송 전 중단은 세션 호출 수와 DB 사용량에 더하지 않는다. 전송을 시도한 뒤 응답에서 사용량을 받지 못한 턴은 요청 시도 1회로 기록한다. |
+| 전송 후 실패·중단된 명시적 App Server 압축의 사용량(B03) | `_compress_context_via_codex_app_server` → `compact_thread` → `_record_codex_app_server_usage` | 압축 실패 전 수신한 토큰과 전송 시도를 원래 세션에 기록한다. 토큰 보고가 없으면 시도 횟수만 기록한다. 실패한 압축으로 대화의 토큰 기준점을 갱신하지 않는다. |
 
 호스트가 관리하는 보조 LLM 호출은 명시된 로컬 Chat Completions 서버와 모델을 사용하고, 루프백에 연결된 HTTP 클라이언트를 확인한다. 기본 모델을 상속할 때도 같은 조건을 적용한다. 오류가 발생하면 다른 모델 공급자 탐색이나 계정 교체 없이 호출자에게 반환한다. 외부 MCP 서버 자체의 추론과 루프백 서버의 외부 재전송은 이 경계 밖에 있다. 이번 변경은 소스 경로를 대조했으며 실행 시험은 보류했다.
 

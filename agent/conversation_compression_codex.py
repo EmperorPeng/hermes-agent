@@ -112,6 +112,12 @@ def _compress_context_via_codex_app_server(
             codex_session.close()
         agent._codex_session = None
     if failed:
+        if getattr(result, "model_dispatch_attempted", False):
+            # A timeout or interruption can follow a provider usage notification. Account
+            # for the attempt without treating its partial result as a new context anchor.
+            from agent.codex_runtime import _record_codex_app_server_usage
+            with _swallow("failed Codex compact usage recording failed", exc_info=True):
+                _record_codex_app_server_usage(agent, result, update_context=False)
         with contextlib.suppress(Exception):
             agent._emit_warning(f"⚠ Codex app-server compaction failed: {result.error}")
         # The transcript is returned unchanged, so the session is still over
