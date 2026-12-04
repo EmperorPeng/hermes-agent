@@ -517,7 +517,10 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
         "AND json_extract(payload,'$.review_event_id')=? ORDER BY id", (task_id, review["id"]),
     )
     from hermes_cli.kanban_document_quality import quality_status
+    from hermes_cli.kanban_work_documents import review_sources
+    work_sources = review_sources(conn, plan["task_id"] if plan else task_id, versions["sources"], card["tenant"])
     return {"task_id": task_id, "card_status": card["status"], "review_event_id": review["id"],
+            **({"work_source_status": work_sources} if work_sources else {}),
             **({"form_policy": versions["form_policy"]} if "form_policy" in versions else {}),
             **({"design_review": versions["design_review"]} if "design_review" in versions else {}),
             "review_run_id": review["run_id"], "approval_event_id": approval[0] if approval else None,
