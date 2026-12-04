@@ -12,6 +12,7 @@ import { PanelPill } from '../../overlays/panel'
 import { SETTINGS_ROUTE } from '../../routes'
 import { BrowserRealProfilePanel } from '../../settings/browser-real-profile-panel'
 import { ComputerUsePanel } from '../../settings/computer-use-panel'
+import { ObservationScopePanel } from '../../settings/observation-scope-panel'
 import { asText, toolNames, toolsetDisplayLabel } from '../../settings/helpers'
 import { TerminalBackendPanel } from '../../settings/terminal-backend-panel'
 import { ToolsetConfigPanel } from '../../settings/toolset-config-panel'
@@ -91,7 +92,10 @@ export function ToolsetDetail({
         </div>
       )}
       {configure && toolset.name === 'computer_use' && (
-        <ComputerUsePanel onConfiguredChange={onConfiguredChange} profile={profile} />
+        <>
+          <ObservationScopePanel key={profileScopeKey(profile)} profile={profile} />
+          <ComputerUsePanel onConfiguredChange={onConfiguredChange} profile={profile} />
+        </>
       )}
       {/* Real-profile consent toggle ABOVE the backend/provider matrix — the
           config option users kept missing because its only GUI home was the

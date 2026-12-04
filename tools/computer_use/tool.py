@@ -793,7 +793,9 @@ def _permitted_follow_target(backend: ComputerUseBackend, frame: Optional[Captur
     from tools.context import is_interrupted
 
     policy = load_config_readonly()["computer_use"]["capture_after_policy"]
-    if is_interrupted() or policy["allow_apps"] == []:
+    revision = policy.get("control_revision", "")
+    if (is_interrupted() or policy.get("paused", False) is not False or not isinstance(revision, str)
+            or policy["allow_apps"] == []):
         return None
 
     def names(key):
@@ -812,6 +814,8 @@ def _permitted_follow_target(backend: ComputerUseBackend, frame: Optional[Captur
         return None
     # Window discovery can block (including a WSL host bridge reconnect).
     policy = load_config_readonly()["computer_use"]["capture_after_policy"]
+    if policy.get("paused", False) is not False or policy.get("control_revision", "") != revision:
+        return None
     allowed = None if policy["allow_apps"] is None else names("allow_apps")
     excluded, sensitive = names("exclude_apps"), names("exclude_title_contains")
     app = rows[0].get("app_name")
@@ -827,7 +831,7 @@ def _permitted_follow_target(backend: ComputerUseBackend, frame: Optional[Captur
         titles.append(frame.window_title.strip().casefold())
     if sensitive and any(not value or any(fragment in value for fragment in sensitive) for value in titles):
         return None
-    return {"pid": target[0], "window_id": target[1], "app": app}
+    return {"pid": target[0], "window_id": target[1], "app": app, "revision": revision}
 
 
 def _maybe_follow_capture(backend: ComputerUseBackend, res: ActionResult, do_capture: bool,
@@ -851,6 +855,18 @@ def _maybe_follow_capture(backend: ComputerUseBackend, res: ActionResult, do_cap
         return _text_response(res)
     if cap is None:
         return json.dumps({**_action_payload(res), "follow_up_capture": "withheld"})
+    def observation_fence():
+        from hermes_cli.config import load_config_readonly
+        from tools.context import is_interrupted
+        fence()
+        try:
+            policy = load_config_readonly()["computer_use"]["capture_after_policy"]
+            active = policy.get("paused", False) is False and policy.get("control_revision", "") == target["revision"]
+        except (KeyError, TypeError, AttributeError):
+            active = False
+        if is_interrupted() or not active:
+            raise _CaptureRevoked("Automatic observation paused.")
+
     release = False
     try:
         fence()
@@ -861,12 +877,18 @@ def _maybe_follow_capture(backend: ComputerUseBackend, res: ActionResult, do_cap
             current = None
         if current != target:
             return json.dumps({**_action_payload(res), "follow_up_capture": "withheld"})
-        fence()
+        observation_fence()
+        resp = _capture_response(cap, session_id=session_id, fence=observation_fence)
+        observation_fence()
         release = True
+    except _CaptureRevoked:
+        return json.dumps({**_action_payload(res), "follow_up_capture": "withheld"})
     finally:
         if not release:
             backend.discard_follow_up()
-    resp, payload = _capture_response(cap, session_id=session_id), _action_payload(res)
+            if session_id:
+                reset_screenshot_dedup(session_id)
+    payload = _action_payload(res)
     if isinstance(resp, dict) and resp.get("_multimodal"):
         # Keep the evidence/verdict contract visible alongside the image — it governs whether input may repeat.
         resp["content"][0]["text"] = resp["text_summary"] = json.dumps(payload) + "\n\n" + resp["text_summary"]

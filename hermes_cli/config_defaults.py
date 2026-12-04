@@ -2502,6 +2502,8 @@ DEFAULT_CONFIG = {
         # vision = pixels only.
         "capture_after_mode": "som",
         "capture_after_policy": {
+            "paused": False,
+            "control_revision": "",  # refreshed by the pause/resume control to invalidate pending observations
             "allow_apps": None,
             "exclude_apps": ["1Password", "1Password.exe", "Bitwarden", "Bitwarden.exe",
                              "KeePass", "KeePass.exe", "KeePassXC", "KeePassXC.exe"],

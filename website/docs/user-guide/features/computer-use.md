@@ -334,6 +334,13 @@ computer_use:
     exclude_title_contains: ["password", "passkey", "비밀번호", "암호", "Payroll"]
 ```
 
+In Desktop, open **Capabilities → Tools → Computer Use** for the selected profile.
+The panel lists allowed apps, excluded apps and excluded title fragments. **Pause
+automatic post-action captures** suspends follow-ups while keeping all three
+lists. Resuming from the panel only admits new requests. In a terminal, use
+`hermes config get computer_use.capture_after_policy` to inspect the policy.
+The Settings config editor and `hermes config set` can edit individual lists.
+
 App entries match the driver's app name exactly, ignoring case. `exclude_apps`
 takes priority over `allow_apps`. The defaults exclude named password managers
 and titles containing password or passkey terms. A null allow list permits all
