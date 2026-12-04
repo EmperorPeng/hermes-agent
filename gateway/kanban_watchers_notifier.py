@@ -705,10 +705,28 @@ class _KanbanNotification:
         if sub.get("thread_id") and not metadata.get("thread_id"):
             metadata["thread_id"] = sub["thread_id"]
         _send_res = None
+        unconfirmed = False
         async def send_ping():
-            nonlocal _send_res
+            nonlocal _send_res, unconfirmed
+            if ev.kind == "support_crm_confirmed":
+                from hermes_cli import kanban_crm_notices as receipts
+
+                op = _payload(ev, "operation_id")
+                scope = next((metadata[k] for k in ("scope_id", "guild_id", "slack_team_id", "team_id")
+                              if metadata.get(k)), "")
+                destination = [self.platform_str, scope, sub["chat_id"],
+                               metadata.get("thread_id") or "", metadata.get("parent_chat_id") or ""]
+                target, state = await asyncio.to_thread(receipts.claim, op, destination)
+                if state != "new":
+                    unconfirmed = state != "accepted"
+                    return
+                _send_res = await adapter.send(sub["chat_id"], msg, metadata=metadata)
+                if getattr(_send_res, "success", True) is not False:
+                    await asyncio.to_thread(receipts.accepted, op, target)
+                return
             _send_res = await adapter.send(sub["chat_id"], msg, metadata=metadata)
-        if not await present_notification(send_ping, platform=self.platform_str, diagnostic=diagnostic_event(ev)):
+        presented = await present_notification(send_ping, platform=self.platform_str, diagnostic=diagnostic_event(ev))
+        if not presented or unconfirmed:
             return False
         # SendResult(success=False) without an exception is a FAILED delivery
         # (else the event is lost); None / non-SendResult keeps the
