@@ -30,6 +30,7 @@ from persistence.authority.adele_stop import (
 STATUS_VERB = "adele-stop-status"
 STOP_RECEIPT_VERB = "adele-stop-receipt"
 TASK_STATUS_VERB = "adele-task-status"
+TASK_RUNS_VERB = "adele-task-runs"
 TASK_REVIEW_VERB = "adele-task-review"
 RUN_STOP_INSPECT_VERB = "adele-kanban-run-stop-inspect"
 RUN_CANCEL_VERB = "adele-kanban-run-cancel"
@@ -228,15 +229,18 @@ def register_control_verbs(server, home: Path) -> None:
             return {"state": "unavailable", "code": "stop_not_observed", **params}
         return {"state": "available", "recorded_stop": asdict(receipt), **params}
 
-    def task_query(params, *, review=False):
-        from hermes_cli.adele_control import valid_status_request_id, valid_task_target
-        from hermes_cli.kanban_operator_review import read_completion_proposal, read_task_status
+    def task_query(params, *, review=False, history=False):
+        from hermes_cli.adele_control import valid_history_cursor, valid_status_request_id, valid_task_target
+        from hermes_cli.kanban_operator_review import read_completion_proposal, read_run_history, read_task_status
 
         required = {"fleet_id", "board", "task_id"}
         if review:
             required.add("key_id")
+        if history:
+            required.add("cursor")
         if (set(params) - {"request_id"} != required or not valid_task_target(params["board"], params["task_id"])
-                or ("request_id" in params and not valid_status_request_id(params["request_id"]))):
+                or ("request_id" in params and not valid_status_request_id(params["request_id"]))
+                or (history and not valid_history_cursor(params["cursor"]))):
             raise ValueError("Invalid Adele task status query")
         root = fleet_root()
         policy = _trusted_policy(root)
@@ -244,6 +248,9 @@ def register_control_verbs(server, home: Path) -> None:
             return {"state": "unavailable", "code": "target_unverified"}
         identity = dict(params)
         try:
+            if history:
+                page = read_run_history(root, policy["fleet_id"], params["board"], params["task_id"], params["cursor"])
+                return {"state": "available", "history": page, **identity}
             if review:
                 key_id = params["key_id"]
                 key = policy["keys"].get(key_id) if isinstance(key_id, str) else None
@@ -365,6 +372,7 @@ def register_control_verbs(server, home: Path) -> None:
         STATUS_VERB: status,
         STOP_RECEIPT_VERB: stop_receipt,
         TASK_STATUS_VERB: lambda params, _peer: task_query(params),
+        TASK_RUNS_VERB: lambda params, _peer: task_query(params, history=True),
         TASK_REVIEW_VERB: lambda params, _peer: task_query(params, review=True),
         KANBAN_APPROVE_VERB: lambda params, _peer: signed_control(KANBAN_APPROVE_VERB, params),
         RUN_STOP_INSPECT_VERB: lambda params, _peer: signed_control(RUN_STOP_INSPECT_VERB, params),
