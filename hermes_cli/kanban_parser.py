@@ -337,6 +337,7 @@ _SPECS = [
          _arg("end", help="Working interval end including UTC offset"), _TENANT],
          help="Propose focus blocks using Outlook calendar availability (delegated Graph token on stdin)"),
     _cmd("document-status", [_TASK_ID, _arg("--review-event", type=int, help="Earlier review event ID (default: latest)"),
+         _arg("--saved-directory", help="Reopen the signed DOCX saved to this project folder and report its current state"),
          _arg("--source-directory", help="Compare imported originals inside this local project directory and list dependent outputs"),
          _arg("--check-drive-sources", action="store_true", help="Compare Microsoft 365 item eTags using a delegated Graph token on stdin"),
          _arg("--check-outlook-sources", action="store_true", help="Compare Outlook change keys using a delegated Graph token on stdin")],
