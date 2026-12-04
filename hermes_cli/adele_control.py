@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from typing import Any
+from uuid import uuid4
 
 _PROTOCOL = "adele-control-v1"
 _VERBS = {
@@ -60,7 +61,7 @@ def _json_object(items):
 
 def _read_signed_request(fleet_id: str) -> dict[str, Any]:
     if sys.stdin.isatty():
-        raise ValueError("Adele mutations require a signed JSON object on stdin")
+        raise ValueError("Supply the signed Adele request as a JSON object on stdin")
     raw = sys.stdin.buffer.read(_MAX_REQUEST + 1)
     if len(raw) > _MAX_REQUEST:
         raise ValueError("signed Adele request exceeds its size limit")
@@ -322,10 +323,38 @@ def _forward_to_wsl(args, params) -> dict:
     return _response(args, params, "unconfirmed", code="wsl_reply_unconfirmed")
 
 
+def _approval_status(args, correlation) -> dict:
+    """Compare the operator's original decision locally against a read-only task-status reply."""
+    query = {"fleet_id": args.fleet_id, "request_id": correlation.get("request_id") or uuid4().hex}
+    try:
+        decision = _read_signed_request(args.fleet_id)
+    except (OSError, ValueError, RecursionError):
+        return _response(args, query, "invalid_request", code="invalid_signed_request")
+    if (not valid_task_target(decision.get("board"), decision.get("task_id"))
+            or not _identifier(decision.get("signature")) or not _identifier(decision.get("review_digest"))):
+        return _response(args, query, "invalid_request", code="invalid_signed_request")
+    query.update(board=decision["board"], task_id=decision["task_id"])
+    reader = argparse.Namespace(**{**vars(args), "action": "task-status"})
+    reply = _forward_to_wsl(reader, query) if os.name == "nt" else _local_request(reader, query)
+    identity = {**query, "approval_request_id": decision["request_id"]}
+    if reply.get("outcome") != "available":
+        return _response(args, query, "unconfirmed", code=reply.get("code") or "task_status_unavailable", result=identity)
+    task = reply["result"]["task"]
+    if task is None or "completion_receipt" not in task:
+        return _response(args, query, "unconfirmed", code="task_receipt_unavailable", result=identity)
+    identity["work_state"] = task["work_state"]
+    receipt = task["completion_receipt"]
+    if receipt is None:
+        return _response(args, query, "unconfirmed", code="approval_not_observed", result=identity)
+    if not _matches_receipt("approve-task", decision, {**identity, "completion_receipt": receipt}):
+        return _response(args, query, "unconfirmed", code="approval_receipt_mismatch", result=identity)
+    return _response(args, query, "available", result={**identity, "completion_receipt": receipt})
+
+
 def _execute(args) -> dict:
     params = {}
     if args.request_id is not None:
-        if args.action not in _READ_ACTIONS or not valid_status_request_id(args.request_id):
+        if args.action not in _READ_ACTIONS | {"approval-status"} or not valid_status_request_id(args.request_id):
             return _response(args, params, "invalid_request", code="invalid_status_request_id")
         params["request_id"] = args.request_id
     if args.action == "task-review":
@@ -349,6 +378,8 @@ def _execute(args) -> dict:
             return _response(args, params, "invalid_request", code="missing_wsl_target")
     elif os.name != "posix" or any(selectors) or os.geteuid() == 0:
         return _response(args, params, "invalid_request", code="unsupported_local_target")
+    if args.action == "approval-status":
+        return _approval_status(args, params)
     if args.action in _READ_ACTIONS:
         params["fleet_id"] = args.fleet_id
     else:
@@ -368,7 +399,8 @@ def command(args) -> int:
 
 
 def _add_arguments(parser) -> None:
-    parser.add_argument("action", choices=_VERBS, help="Signed mutations read a JSON object from stdin")
+    parser.add_argument("action", choices=(*_VERBS, "approval-status"),
+                        help="Supply signed decisions for mutations and approval-status on stdin")
     parser.add_argument("--fleet-id", required=True, help="Fleet identity configured by the operator")
     parser.add_argument("--request-id", help="Optional correlation ID for a status query")
     parser.add_argument("--board", help="Explicit Kanban board slug for a card query")

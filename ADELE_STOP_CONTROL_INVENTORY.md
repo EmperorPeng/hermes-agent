@@ -85,6 +85,8 @@ Windows에서 `hermes adele-control task-status --board default --task-id t_1234
 
 확인한 승인안을 제출하려면 `result.proposal.sign` 객체를 기존 Ed25519 규칙으로 서명한다. `sign.params`에 Base64 `signature`를 추가한 JSON을 `hermes adele-control approve-task`의 표준 입력에 전달한다. 대상 옵션은 조회와 같다. 보드와 카드 ID는 서명된 객체에 포함되어 있다. `accepted` 응답의 `result.completion_receipt`에는 보드에 기록된 승인 이벤트 번호와 서명 결정의 해시가 들어간다. WSL과 Windows가 이 해시를 각각 대조한다. 시간 초과 또는 `unconfirmed` 응답 후에는 `task-status`로 결과를 조회한다. 다시 제출할 때는 원래 서명 결정을 사용한다.
 
+승인 결과를 자동 대조할 때는 `hermes adele-control approval-status`에 같은 대상 옵션을 붙이고, 표준 입력으로 원래 서명한 결정을 전달한다. Windows는 선택한 플릿의 보드·카드 상태를 WSL에 조회하고 서명 결정과 영수증을 로컬에서 대조한다. 조회 ID를 생략하면 새로 발급한다. 일치할 때만 `available`과 영수증을 반환한다. `approval_not_observed`는 조회 시점에 영수증이 없다는 뜻이고, `approval_receipt_mismatch`는 다른 결정의 영수증이 있다는 뜻이다. 카드 삭제, 구버전 Gateway 또는 조회 실패로 확인할 수 없는 경우에도 `unconfirmed`를 반환한다.
+
 ### 중지 요청 후 상태 표시
 
 WSL과 Windows는 접수 영수증의 작업별 필드를 대조한다. 중지는 잠금이 설정된 세대, 복구 검토는 요청한 권위 식별자·세대와 발급된 검토 번호, 재가동은 같은 권위의 다음 세대·잠금 해제·서명한 검토 번호를 확인한다. Codex 사용량 보류 해제는 서명에 포함된 보류 번호와 일치해야 한다. 재가동 응답에 검토 번호가 없는 이전 Gateway를 사용하는 경우에는 `unconfirmed`로 처리하므로 현재 상태를 다시 조회한다.
