@@ -390,6 +390,12 @@ the recipe records that tool and its host requirement. The production card inher
 signed selection. Inspect `document-status` for the planned tools and reasons and the
 separate render receipt for the submitted result.
 
+With the Kanban toolset enabled, the orchestrator can read the plan with
+`kanban_document_status` and pass its exact `approval_event_id`, plan ID and producer
+profile to `kanban_start_document`. Retrying the same approval returns the existing production
+card. A worker can inspect its own document, the signed plan for its production assignment,
+or the production review named in its independent quality assignment.
+
 To review an existing Word document, import it onto a plan and run
 `hermes kanban document-paragraphs PLAN_ID ATTACHMENT_ID`. It lists paragraph numbers in
 Word main-body XML order (including tables), styles and the source hash. Add `--excerpts`
