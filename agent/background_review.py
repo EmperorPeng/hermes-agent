@@ -18,6 +18,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+from agent.adele_model_policy import local_model_scope
 from agent.i18n import t
 from agent.prompt_cache_scope import conversation_id, resolve_prompt_cache_scope_safe
 from agent.thread_scoped_output import thread_scoped_silence
@@ -1503,7 +1504,10 @@ def spawn_background_review_thread(
             agent, messages_snapshot, prompt, task_cfg=task_cfg, review_run=review_run,
             review_memory=review_memory, explicit=explicit, accounting_session_id=accounting_session_id)
 
-    return _target, prompt
+    # Bind inside the daemon thread so the review fork and its managed retries
+    # and auxiliary calls keep the automatic review's local-only policy.
+    worker = _target if explicit else local_model_scope()(_target)
+    return worker, prompt
 
 
 __all__ = [
