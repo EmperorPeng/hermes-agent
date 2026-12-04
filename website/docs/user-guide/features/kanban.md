@@ -871,7 +871,8 @@ hermes kanban return-manual-work TASK_ID --tenant sales --cancel-request REQUEST
 The command appends the correction to the card comments used for the worker's
 next context and releases the card through the normal dependency and review
 rules in one transaction. The receipt identifies the comment and resulting
-card state. Resending the same correction returns that receipt. A newer run
+card state. The first worker after handback gets the correction even if
+later comments fill its discussion window. Resending the same correction returns that receipt. A newer run
 or a different blocking event makes the old cancellation ineligible for handback.
 
 Run `hermes kanban work-attention` to see which tracked commitments need attention and why.

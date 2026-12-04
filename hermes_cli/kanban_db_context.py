@@ -220,12 +220,27 @@ def _ctx_role_history(lines: list[str], conn: sqlite3.Connection, task: Task, no
     lines.append("")
 
 
-def _ctx_comments(lines: list[str], comments: list[Comment], now: int) -> None:
+def _ctx_comments(lines: list[str], comments: list[Comment], now: int, *, conn=None, task_id=None) -> None:
     """Newest ``_CTX_MAX_COMMENTS`` comments. The explicit "comment from
     worker" framing stops an operator-controlled HERMES_PROFILE like
     "hermes-system" being read as a system directive above an
     attacker-influenceable body (defense-in-depth)."""
     shown, omitted_note = _ctx_tail(comments, _CTX_MAX_COMMENTS, "comment")
+    if omitted_note and conn is not None:
+        # Keep the operator's submitted corrections for the first worker after handback,
+        # even if an active discussion displaced that comment from the usual tail.
+        event = conn.execute(
+            "SELECT e.payload FROM task_events e WHERE e.task_id=? AND e.kind='operator_work_returned' "
+            "AND NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id=e.task_id AND r.id>e.run_id "
+            "AND r.ended_at IS NOT NULL) ORDER BY e.id DESC LIMIT 1", (task_id,),
+        ).fetchone()
+        if event:
+            comment_id = _kb._json_dict(event["payload"]).get("comment_id")
+            correction = next((c for c in comments[:-_CTX_MAX_COMMENTS] if c.id == comment_id), None)
+            if correction is not None:
+                shown = [correction, *shown[1:]]
+                omitted_note = (f"_({len(comments) - len(shown)} comments omitted; "
+                                "showing the handback comment and recent discussion)_")
     if not shown:
         return
     lines.append("## Comment thread")
