@@ -892,7 +892,7 @@ The platform-specific setting under `slack:` takes precedence over the global se
 stt_enabled: true
 ```
 
-When `true` (the default), incoming audio messages are automatically transcribed using the configured STT provider before being processed by the agent.
+When `true` (the default), incoming voice clips are transcribed locally before being processed by the agent.
 
 ### Full Example
 
@@ -1010,7 +1010,7 @@ Tokens from this file are merged with any tokens specified via `SLACK_BOT_TOKEN`
 
 Hermes supports voice on Slack:
 
-- **Incoming:** Voice/audio messages are automatically transcribed using the configured STT provider: local `faster-whisper`, Groq Whisper (`GROQ_API_KEY`), or OpenAI Whisper (`VOICE_TOOLS_OPENAI_KEY`)
+- **Incoming:** Voice messages use installed `faster-whisper` and cached local model weights for automatic transcription. The agent receives the audio path if a local transcript is unavailable.
 - **Outgoing:** TTS responses are sent as audio file attachments
 
 ---
