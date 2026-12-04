@@ -484,6 +484,31 @@ After submission, `document-status` on the plan or its production card compares 
 commitment with the current board. `work_source_status` distinguishes an unchanged revision,
 a changed title, deadline or source, and a commitment unavailable to the current profile.
 
+### Include a recorded test result in a Word report
+
+Configure an existing runner output directory under `kanban.test_evidence_directories` for the
+specific profile, board, tenant and environment. Give the test runner write access and Hermes
+read access. Use a directory where the runner publishes completed reports. The report writer
+is the source of the outcome.
+
+```sh
+hermes kanban import-test-evidence PLAN_ID qa run-48/junit.xml \
+  --classname Appointments --case reschedule --capture run-48/reschedule.png
+```
+
+Choose an existing UTF-8 JUnit report and an exact case. Import reads its recorded outcome and
+never starts the runner. Omit `--capture` for a result alone. For a capture, the runner must set
+the selected testcase's `properties/property` named `adele_capture_sha256` to the lowercase
+SHA-256 of that PNG in its `value` attribute. The board stores the one case summary, the report's
+location and hash, and the explicitly selected image. The full XML and its logs stay in the
+runner directory.
+
+Add the returned outcome and optional capture attachment IDs to the plan's
+`source_attachment_ids`. After plan approval, read `verification_evidence` with
+`document-status`. Put each exact caption in a paragraph and embed the selected PNG there
+or in the paragraph immediately before or after it. Production review checks these against
+the submitted DOCX. The recorded caption distinguishes passed, failed, error and skipped.
+
 ## Connecting more services with MCP
 
 Beyond the artifact-delivery pipeline, the agent can reach into other
