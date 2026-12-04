@@ -957,6 +957,18 @@ def _cmd_find_outlook_mail(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_todo_lists(args):
+    from hermes_cli.kanban_todo import ToDoSources
+    _print_json(ToDoSources(_graph_file_session()).lists(args.limit), ascii=True)
+    return 0
+
+
+def _cmd_todo_tasks(args):
+    from hermes_cli.kanban_todo import ToDoSources
+    _print_json(ToDoSources(_graph_file_session()).tasks(args.user_id, args.list_id, args.limit), ascii=True)
+    return 0
+
+
 def _cmd_find_teams_transcripts(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_teams_transcripts import TeamsTranscripts
 
@@ -1772,6 +1784,8 @@ _HANDLERS = {
     "find-drive-sources": _cmd_find_drive_sources,
     "import-drive-source": _cmd_import_drive_source,
     "find-outlook-mail": _cmd_find_outlook_mail,
+    "todo-lists": _cmd_todo_lists,
+    "todo-tasks": _cmd_todo_tasks,
     "find-outlook-meetings": _cmd_find_outlook_meetings,
     "find-teams-transcripts": _cmd_find_teams_transcripts,
     "import-teams-transcript": _cmd_import_teams_transcript,
