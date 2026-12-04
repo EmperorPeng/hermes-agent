@@ -215,7 +215,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "import-document-source", "import-test-evidence", "link-document-copy",
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log", "prepare-work-document",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
-    "apply-work-source",
+    "apply-work-source", "record-project-entry", "project-history",
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence",
     "service-health-issues", "attach-service-health", "check-service-health",
     "inspect-outlook-work", "track-outlook-work", "review-outlook-work", "review-teams-work",
@@ -1096,6 +1096,27 @@ def _cmd_import_outlook_source(args: argparse.Namespace) -> int:
         receipt = outlook.capture(conn, args.task_id, args.kind, args.mailbox_id, args.item_id,
                                   args.change_key, _profile_author())
     _print_json(receipt, ascii=True)
+    return 0
+
+
+def _cmd_project_history(args):
+    from hermes_cli.kanban_project_history import browse, project_scope, record
+
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Open the project history in an operator session")
+    pinned = os.environ.get("HERMES_TENANT")
+    if pinned and args.tenant != pinned:
+        raise ValueError("Select the assigned tenant")
+    scope = project_scope(args.tenant, args.customer, args.project)
+    if args.kanban_action == "record-project-entry":
+        data = _work_input()
+        with kbc.connect_closing() as conn:
+            result = record(conn, scope, data, _profile_author())
+    else:
+        with kbc.connect_closing() as conn:
+            result = browse(conn, scope, kind=args.kind, key=args.key, current=args.current,
+                            before=args.before, limit=args.limit)
+    _print_json(result, ascii=True)
     return 0
 
 
@@ -2063,6 +2084,8 @@ _HANDLERS = {
     "document-paragraphs": _cmd_document_paragraphs,
     "document-history": _cmd_document_status,
     "find-project-documents": _cmd_find_project_documents,
+    "record-project-entry": _cmd_project_history,
+    "project-history": _cmd_project_history,
     "document-dependents": _cmd_document_dependents,
     "link-document-copy": _cmd_link_document_copy,
     "record-document-draft": _cmd_record_document_draft,
@@ -2214,6 +2237,9 @@ def run_slash(rest: str) -> str:
 
     if getattr(args, "kanban_action", None) in {"completion-review", "approve-completion"}:
         return "Open the operator review in a local terminal with hermes kanban."
+
+    if getattr(args, "kanban_action", None) == "record-project-entry":
+        return "Pipe the entry JSON into hermes kanban record-project-entry CUSTOMER PROJECT --tenant TENANT in a local terminal."
 
     if getattr(args, "kanban_action", None) == "review-teams-work":
         return ("Teams 회의 약속은 로컬 터미널에서 검토하세요. 로그인된 Azure CLI 예시:\n"

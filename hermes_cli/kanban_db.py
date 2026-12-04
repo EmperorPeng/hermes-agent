@@ -916,6 +916,30 @@ CREATE TABLE IF NOT EXISTS task_commitment_sources (
     PRIMARY KEY (owner, tenant, provider, container_id, item_id, action_key)
 );
 CREATE INDEX IF NOT EXISTS idx_commitment_sources_task ON task_commitment_sources(task_id);
+CREATE TABLE IF NOT EXISTS project_history_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant TEXT NOT NULL,
+    customer TEXT NOT NULL,
+    project TEXT NOT NULL,
+    entry_key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    supersedes TEXT,
+    recorded_by TEXT NOT NULL,
+    recorded_at INTEGER NOT NULL,
+    request_digest TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    UNIQUE(tenant,customer,project,entry_key),
+    UNIQUE(tenant,customer,project,supersedes)
+);
+CREATE INDEX IF NOT EXISTS project_history_page ON project_history_entries(tenant,customer,project,id);
+
+CREATE TABLE IF NOT EXISTS project_history_task_scope (
+    task_id TEXT PRIMARY KEY,
+    tenant TEXT NOT NULL,
+    customer TEXT NOT NULL,
+    project TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS task_support_entries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id TEXT NOT NULL,
