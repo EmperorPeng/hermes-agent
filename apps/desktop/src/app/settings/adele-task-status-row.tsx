@@ -9,6 +9,7 @@ import { $activeConnectionId } from '@/store/connections'
 import { $activeGatewayProfile } from '@/store/profile'
 import type { AdeleTaskStatus } from '../../../electron/adele-fleet-status'
 import { AdeleRunHistory } from './adele-run-history'
+import { AdeleCardApprovalHistory } from './adele-card-approval-history'
 import { AdeleReviewedDocument } from './adele-reviewed-document'
 import { AdeleCardProjectRecords } from './adele-card-project-records'
 import { AdeleCardMeetingCandidates } from './adele-card-meeting-candidates'
@@ -196,6 +197,11 @@ function AdeleTaskStatusPanel({ operatorControls = false, chat, localProfile }: 
           onClick={() => void query(true)}>{copy.compare}</Button>}
       </div>
       <span role="status">{detail}</span>
+      {result?.state === 'available' && localProfile && result.approvalHistoryProfile === localProfile &&
+        result.targetScope && window.hermesDesktop?.cardApprovalHistory &&
+        <AdeleCardApprovalHistory key={JSON.stringify([result.targetScope, localProfile, result.board, result.taskId])}
+          selection={{ fleet: result.fleet, profile: localProfile, board: result.board, task: result.taskId, scope: result.targetScope }}
+          busy={checking || runBusy} onBusy={setRunBusy} />}
       {result?.state === 'available' && localProfile && result.recordsProfile === localProfile && result.targetScope && window.hermesDesktop?.cardProjectRecords &&
         <AdeleCardProjectRecords key={JSON.stringify([result.targetScope, localProfile, result.board, result.taskId])}
           selection={{ fleet: result.fleet, board: result.board, task: result.taskId, profile: localProfile, scope: result.targetScope }}

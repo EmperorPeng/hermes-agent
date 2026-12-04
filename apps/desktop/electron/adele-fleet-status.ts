@@ -101,7 +101,7 @@ export type AdeleTaskStatus =
   | ({ state: 'not_found' } & TaskIdentity)
   | ({ state: 'available'; status: string; workState: CardState; operatorReview: boolean; progress: RunProgress; dependencies: Dependencies;
        approval: 'recorded' | 'not_recorded' | 'unsupported'; approvalEvent?: number; matchedDecision?: true; documentProfile?: string;
-       recordsProfile?: string; meetingProfile?: string } & TaskIdentity)
+       recordsProfile?: string; meetingProfile?: string; approvalHistoryProfile?: string } & TaskIdentity)
 
 export function targetName(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 256 &&
@@ -163,6 +163,7 @@ export async function currentAdeleTaskScope(userData: string): Promise<string | 
 }
 
 type ReadAction = 'status' | 'stop-receipt' | 'task-status' | 'task-runs' | 'presence-status' | 'work-measurements' | 'card-project-records' | 'card-meeting-candidates'
+  | 'card-approval-history'
 type ControlAction = ReadAction | 'presence-set' | 'task-cancel-prepare' | 'task-stop-prepare' |
   'task-cancel' | 'task-stop-check' | 'document-inspect' | 'document-publish' | 'work-document-brief' | 'work-document-prepare' | 'document-passages'
 
@@ -337,6 +338,7 @@ export async function readAdeleTaskStatus(userData: string, board: unknown, task
     const base = { ...identity, status: task.status, workState: task.work_state, operatorReview: task.operator_review,
       ...(targetName(task.desktop_project_records_profile) ? { recordsProfile: task.desktop_project_records_profile } : {}),
       ...(targetName(task.desktop_meeting_candidates_profile) ? { meetingProfile: task.desktop_meeting_candidates_profile } : {}),
+      ...(targetName(task.desktop_card_approval_history_profile) ? { approvalHistoryProfile: task.desktop_card_approval_history_profile } : {}),
       progress: runProgress(task.run_progress), dependencies: taskDependencies(task.dependencies) }
     if (!Object.hasOwn(task, 'completion_receipt')) {
       return decision ? { state: 'unconfirmed', code: 'task_receipt_unavailable' }

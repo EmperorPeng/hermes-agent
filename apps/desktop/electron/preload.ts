@@ -6,6 +6,7 @@ import type { ProjectCardScope, RecordMode } from './adele-card-project-records'
 import type { MeetingCard } from './adele-card-meeting-times'
 import type { BriefInput } from './adele-work-documents'
 import type { MeasurementDays } from './adele-work-measurements'
+import type { ApprovalCard } from './adele-card-approval-history'
 import type { PassageSearch } from './adele-document-passages'
 import type { DocumentAction, DocumentSelection } from './adele-document-publication'
 import type { HudModifierApi, HudModifierStatus } from './hud-modifier-types'
@@ -521,6 +522,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     cardMeetingCandidates: (selection: MeetingCard) => ipcRenderer.invoke('hermes:adele:card-meeting-candidates', selection),
     personalWorkDocuments: (input: BriefInput) => ipcRenderer.invoke('hermes:adele:work-document-brief', input),
     workMeasurements: (profile: string, days: MeasurementDays) => ipcRenderer.invoke('hermes:adele:work-measurements', profile, days),
+    cardApprovalHistory: (selection: ApprovalCard, cursor: string) => ipcRenderer.invoke('hermes:adele:card-approval-history', selection, cursor),
     searchDocumentPassages: (input: PassageSearch) => ipcRenderer.invoke('hermes:adele:document-passages', input),
     reviewedAdeleDocument: (action: DocumentAction, selection: DocumentSelection, language: 'ko' | 'en') =>
       ipcRenderer.invoke('hermes:adele:reviewed-document', action, selection, language),
