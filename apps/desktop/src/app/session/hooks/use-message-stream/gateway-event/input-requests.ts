@@ -23,7 +23,7 @@ import {
   $vaultUnlockRequests,
   accessTarget,
   type ApprovalRequest,
-  clearApprovalRequest,
+  clearApprovalCard,
   clearSecretRequest,
   clearSudoRequest,
   clearVaultCodeRequest,
@@ -88,7 +88,7 @@ function handlePromptSettledEvent(ctx: GatewayEventContext): boolean {
     .find(request => request.serverRequestId === promptId)
 
   if (approval) {
-    clearApprovalRequest(sessionId, approval.requestId)
+    clearApprovalCard(approval)
   }
 
   return true
@@ -235,7 +235,7 @@ export function handleInputRequestEvent(ctx: GatewayEventContext): boolean {
     .find(request => request.serverRequestId === id)
 
   if (approval) {
-    clearApprovalRequest(sessionId, approval.requestId)
+    clearApprovalCard(approval)
 
     // The Run/Reject bar vanishing is the only thing the user would otherwise
     // see; the tool row then shows a model-facing "BLOCKED" result. Say what

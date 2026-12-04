@@ -12,9 +12,9 @@ import { $hapticsMuted } from './haptics'
 import { withinNativeNotifyBaseline } from './notify-baseline'
 import {
   answerApproval,
+  clearApprovalCard,
   clearApprovalRequest,
   replayPendingApproval,
-  sessionApprovalRequest,
   sessionApprovalRequests
 } from './prompts'
 import { isSessionGone, isSessionGoneForBackgroundPolling, markSessionGone } from './runtime-gone'
@@ -446,10 +446,12 @@ export function dispatchPluginNativeNotification(pluginId: string, input: Plugin
 // Run/Reject bar. Keyed by session id — a background approval has no local guard.
 export async function respondToApprovalAction(sessionId: null | string, actionId: string): Promise<void> {
   const [action, ...idParts] = actionId.split(':')
-  const requestId = idParts.length ? idParts.join(':') : sessionApprovalRequest(sessionId).get()?.requestId
-  const choice = action === 'approve' ? 'once' : action === 'reject' ? 'deny' : null
+  const requestId = idParts.join(':')
+  const frame = action === 'approve-frame' || action === 'reject-frame'
+  const choice = action === 'approve' || action === 'approve-frame' ? 'once'
+    : action === 'reject' || action === 'reject-frame' ? 'deny' : null
 
-  if (!choice) {
+  if (!choice || !requestId) {
     return
   }
 
@@ -466,11 +468,17 @@ export async function respondToApprovalAction(sessionId: null | string, actionId
   try {
     const parked = sessionApprovalRequests(sessionId)
       .get()
-      .find(request => request.requestId === requestId)
+      .find(request => (frame ? request.serverRequestId : request.requestId) === requestId)
+
+    // A frame id is meaningful only to the responder that received it. A queue id
+    // can also address the same pending decision after its UI was unmounted.
+    if (frame && !parked) { return }
 
     await answerApproval(gateway, parked ?? { sessionId, requestId }, choice)
 
-    if (requestId || sessionApprovalRequest(sessionId).get()?.requestId === undefined) {
+    if (parked) {
+      clearApprovalCard(parked)
+    } else {
       clearApprovalRequest(sessionId, requestId)
     }
 

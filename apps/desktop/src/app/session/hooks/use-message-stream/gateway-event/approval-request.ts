@@ -74,11 +74,11 @@ export const approval: Handler = ctx => {
     dispatchNativeNotification({
       actions: [
         {
-          id: str(p.request_id) ? `approve:${str(p.request_id)}` : 'approve',
+          id: parked.requestId ? `approve:${parked.requestId}` : `approve-frame:${request.id}`,
           text: translateNow(notice.approveKey)
         },
         {
-          id: str(p.request_id) ? `reject:${str(p.request_id)}` : 'reject',
+          id: parked.requestId ? `reject:${parked.requestId}` : `reject-frame:${request.id}`,
           text: translateNow(notice.rejectKey)
         }
       ],

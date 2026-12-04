@@ -42,12 +42,14 @@ import { notifyError } from '@/store/notifications'
 import {
   accessTarget,
   answerApproval,
+  approvalCardKey,
   type ApprovalRequest,
-  clearApprovalRequest,
+  clearApprovalCard,
   isCommandApproval,
   networkTarget,
   networkTargetName,
   replayPendingApproval,
+  sameApprovalCard,
   sessionApprovalRequests,
   sessionApprovalStackSize
 } from '@/store/prompts'
@@ -195,14 +197,14 @@ async function sendApproval(request: ApprovalRequest, choice: ApprovalChoice, re
   if (
     !sessionApprovalRequests(request.sessionId)
       .get()
-      .some(item => item.requestId === request.requestId)
+      .some(item => sameApprovalCard(item, request))
   ) {
     return
   }
 
   const status = await answerApproval(gateway, request, choice, false, reason)
   if (status !== 'already_resolved') { triggerHaptic(choice === 'deny' ? 'cancel' : 'submit') }
-  clearApprovalRequest(request.sessionId, request.requestId)
+  clearApprovalCard(request)
   void replayPendingApproval(gateway, request.sessionId).catch(() => undefined)
 }
 
@@ -219,7 +221,7 @@ export function ApprovalQueue({
 
   return (
     <CardStack
-      getKey={request => request.requestId ?? 'legacy'}
+      getKey={approvalCardKey}
       items={requests}
       onSwipe={(request, _side, action) => {
         void action
@@ -349,7 +351,7 @@ function useApprovalResponder(request: ApprovalRequest, stack: CardStackAction) 
     async (choice: ApprovalChoice, reason?: string) => {
       const pending = sessionApprovalRequests(request.sessionId).get()
 
-      if (submittingRef.current || !pending.some(item => item.requestId === request.requestId)) {
+      if (submittingRef.current || !pending.some(item => sameApprovalCard(item, request))) {
         return
       }
 

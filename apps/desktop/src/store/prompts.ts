@@ -250,6 +250,15 @@ export interface VaultUnlockRequest extends KeyedPrompt {
 }
 
 const EMPTY_APPROVALS: ApprovalRequest[] = []
+export function approvalCardKey(request: ApprovalRequest): string {
+  if (request.requestId) { return `queue:${request.requestId}` }
+  return request.serverRequestId ? `frame:${request.serverRequestId}` : 'legacy'
+}
+
+export function sameApprovalCard(left: ApprovalRequest, right: ApprovalRequest): boolean {
+  return left === right || (Boolean(left.requestId || left.serverRequestId) && approvalCardKey(left) === approvalCardKey(right))
+}
+
 const $approvalQueues = atom<Record<string, ApprovalRequest[]>>({})
 
 // A folder or site card marks its session as waiting for as long as it is parked. Whatever
@@ -284,7 +293,7 @@ const approval = {
     const key = keyFor(request.sessionId)
     const queues = $approvalQueues.get()
     const queue = queues[key] ?? EMPTY_APPROVALS
-    const index = queue.findIndex(item => item.requestId === request.requestId)
+    const index = queue.findIndex(item => approvalCardKey(item) === approvalCardKey(request))
     const next = [...queue]
 
     if (index < 0) {
@@ -376,6 +385,10 @@ export const $approvalRequest = computed(
 export const setApprovalRequest = approval.set
 export const clearApprovalRequest = approval.clear
 
+export function clearApprovalCard(request: ApprovalRequest): void {
+  approval.clear(request.sessionId, undefined, item => sameApprovalCard(item, request))
+}
+
 export async function receiveApprovalRequest(gateway: ApprovalGateway | null, request: ApprovalRequest): Promise<void> {
   // Nothing is parked for it, so nothing is acknowledged either.
   if (approvalNamesNothing(request)) {
@@ -384,7 +397,7 @@ export async function receiveApprovalRequest(gateway: ApprovalGateway | null, re
 
   // A prompt restored from `approval.pending` must not clobber the live server
   // request that already carries the same queue entry (it knows how to answer).
-  const current = $approvalQueues.get()[keyFor(request.sessionId)]?.find(item => item.requestId === request.requestId)
+  const current = $approvalQueues.get()[keyFor(request.sessionId)]?.find(item => sameApprovalCard(item, request))
 
   if (
     current?.requestId &&
