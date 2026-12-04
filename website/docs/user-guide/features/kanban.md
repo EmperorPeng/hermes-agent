@@ -303,6 +303,20 @@ title, status, modification time and selected metadata revision. Increase `--lim
 [service health issue list API](https://learn.microsoft.com/en-us/graph/api/serviceannouncement-list-issues?view=graph-rest-1.0)
 and [organization identity permissions](https://learn.microsoft.com/en-us/graph/api/organization-list?view=graph-rest-1.0).
 
+Pipe the same delegated user's token to `hermes kanban attach-service-health TASK_ID
+ORGANIZATION_ID USER_ID ISSUE_ID --revision REV --tenant TENANT` to pin a selected
+notice to a customer case. Use the account, organization, issue ID and revision from
+the listing. A board tenant named with its Entra GUID is matched directly. For a
+local alias, configure its exact GUID in `kanban.service_health_organizations`.
+The empty-string alias can be explicitly bound for unscoped cards. The command checks
+the actual directory and rereads the single notice before attaching the observed version.
+
+Use `--claim KEY` to connect the notice to an investigation claim. `support-brief`
+includes the issue's classification, service, origin, status, resolution flag and modification
+time as tenant-environment evidence. An advisory's presence alone does not establish the
+cause of a customer's symptoms. Repeating the selection returns the same evidence key.
+A later selected version creates a new observation alongside the original.
+
 Run `hermes kanban find-learn-docs "PUBLIC SEARCH TERMS"` from the operator session.
 With the Hermes `mcp` extra installed, the command discovers the documentation search
 tool on Microsoft's public Learn MCP server. Only the search terms are supplied to

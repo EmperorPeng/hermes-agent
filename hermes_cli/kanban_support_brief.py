@@ -43,6 +43,7 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
             "key": row["key"], "source_type": row["source_type"], "reference": row["reference"],
             "summary": row["summary"], "documented_precedence": DOCUMENTED_PRECEDENCE.get(row["source_type"]),
             **({"learn_article": row["learn_article"]} if "learn_article" in row else {}),
+            **({"service_health_issue": row["service_health_issue"]} if "service_health_issue" in row else {}),
         })
     return {
         "task_id": task_id, "title": case["title"], "card_status": case["status"],
