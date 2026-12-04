@@ -495,6 +495,13 @@ from the operator terminal. Then ask Adele for a plan, or use
 must fit inside the shared window. The plan shows when availability was observed and when it
 expires. Clearing the calendar or refreshing without `--for-planning` withdraws this access.
 
+For ready cards of the same priority, the dispatcher favors personal commitments that have
+reached their latest start, followed by those needing to start within 24 hours. The latest
+start is the due time less the recorded estimate, or the due time when the estimate is unknown.
+Other cards keep their queue order. The same ordering is used within the agent review lane.
+Run `work-detail TASK_ID` to see the last personal dispatch decision, its run ID, the deadline
+and estimate used, the assigned profile and the available lane slots when the claim was made.
+
 ## Customer support history
 
 To inspect Microsoft 365 service health, pipe a delegated work or school Graph token to

@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+import json
 from statistics import median
 
 from hermes_cli import kanban_db as kb
@@ -44,7 +45,15 @@ def card_measurements(conn, task_id, owner, tenant):
         if type(start) is int and type(end) is int and start < end:
             investigation.append((start, end))
     closed = row["status"] in ("done", "archived")
+    decision = conn.execute(
+        "SELECT e.run_id,e.created_at,json_extract(e.payload,'$.dispatch_selection') FROM task_events e "
+        "JOIN task_runs r ON r.id=e.run_id AND r.task_id=e.task_id WHERE e.task_id=? AND e.kind='claimed' "
+        "AND CASE WHEN json_valid(e.payload) THEN json_type(e.payload,'$.dispatch_selection')='object' END "
+        "ORDER BY e.id DESC LIMIT 1", (task_id,)
+    ).fetchone()
     return {"planning_estimate_minutes": row["estimate_minutes"],
+            **({"latest_dispatch_selection": {**json.loads(decision[2]), "run_id": decision[0], "claimed_at": decision[1]}}
+               if decision else {}),
             "creation_to_completion_seconds": _lead_time(row["created_at"], row["completed_at"]) if closed else None,
             "observed_closed_claims": len(intervals),
             "observed_claimed_seconds": covered_seconds(intervals) if intervals else None,

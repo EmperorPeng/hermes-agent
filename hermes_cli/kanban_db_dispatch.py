@@ -1894,6 +1894,7 @@ def _dispatch_lane_task(
     spawn_fn,
     per_profile_cap: Optional[int],
     per_profile_running: dict[str, int],
+    remaining_slots: Optional[int] = None,
 ) -> bool:
     """Guard, claim, resolve the workspace and spawn one ready/review row.
     Returns True when a spawn slot was consumed (real or ``dry_run``); every
@@ -1954,7 +1955,16 @@ def _dispatch_lane_task(
         _count_spawn(assignee)
         return True
     claim = _kb.claim_review_task if lane == "review" else _kb.claim_task  # reassigned since the gates: CAS loses (#147534)
-    claimed = claim(conn, task_id, ttl_seconds=ttl_seconds, expect_assignee=assignee)
+    options = {}
+    if "commitment_id" in row.keys() and row["commitment_id"]:
+        options["dispatch_selection"] = {
+            "lane": lane, "ranked_at": row["ranked_at"], "priority": row["priority"],
+            "deadline_band": ("latest_start_reached", "start_within_24h", "normal")[row["timing_band"]],
+            "due_at": row["due_at"], "estimate_minutes": row["estimate_minutes"],
+            "latest_start_at": row["latest_start"], "assignee": assignee,
+            "remaining_lane_slots": remaining_slots, "per_profile_cap": per_profile_cap,
+        }
+    claimed = claim(conn, task_id, ttl_seconds=ttl_seconds, expect_assignee=assignee, **options)
     if claimed is None:
         return False
     from agent.estop import FleetExecutionBlocked, require_fleet_execution_version
@@ -2106,9 +2116,14 @@ def _tick_spawn_budget(
 def _lane_rows(conn: sqlite3.Connection, status: str) -> list[sqlite3.Row]:
     """Unclaimed rows of one lane in dispatch order."""
     return conn.execute(
-        "SELECT id, assignee FROM tasks "
-        "WHERE status = ? AND (status != 'review' OR operator_review=0) AND claim_lock IS NULL "
-        "ORDER BY priority DESC, created_at ASC", (status,)
+        "WITH candidates AS (SELECT t.id,t.assignee,t.priority,t.created_at,t.rowid AS queue_order,c.task_id AS commitment_id,"
+        "c.due_at,c.estimate_minutes,c.due_at-60*COALESCE(c.estimate_minutes,0) AS latest_start,? AS ranked_at "
+        "FROM tasks t LEFT JOIN task_commitments c ON c.task_id=t.id "
+        "WHERE t.status=? AND (t.status!='review' OR t.operator_review=0) AND t.claim_lock IS NULL), "
+        "ranked AS (SELECT *, CASE WHEN latest_start<=ranked_at THEN 0 "
+        "WHEN latest_start<=ranked_at+86400 THEN 1 ELSE 2 END AS timing_band FROM candidates) "
+        "SELECT * FROM ranked ORDER BY priority DESC, timing_band, "
+        "CASE WHEN timing_band<2 THEN latest_start END, created_at, queue_order", (int(time.time()), status)
     ).fetchall()
 
 
@@ -2254,7 +2269,8 @@ def _dispatch_once_locked(
             row_assignee = _kbda.fill_default_assignee(conn, row["id"], default_assignee, result, dry_run=dry_run)
             if not row_assignee:
                 continue
-        if _dispatch_lane_task(conn, row, row_assignee, result, lane="ready", **lane_kwargs):
+        remaining = ready_budget - spawned if ready_budget is not None else None
+        if _dispatch_lane_task(conn, row, row_assignee, result, lane="ready", remaining_slots=remaining, **lane_kwargs):
             spawned += 1
 
     # A review agent (sdlc-review) approves (→ done) or requests changes
@@ -2267,7 +2283,8 @@ def _dispatch_once_locked(
         if not row["assignee"]:
             result.skipped_unassigned.append(row["id"])
             continue
-        if _dispatch_lane_task(conn, row, row["assignee"], result, lane="review", **lane_kwargs):
+        remaining = spawn_budget - spawned if spawn_budget is not None else None
+        if _dispatch_lane_task(conn, row, row["assignee"], result, lane="review", remaining_slots=remaining, **lane_kwargs):
             spawned += 1
     return result
 
