@@ -50,6 +50,8 @@ def authoring_evidence(conn, directory, spec, manifest):
             raise ValueError("Additional authoring inputs must be intact and separate from pinned plan inputs")
         additional.append(version)
     candidates = {(v["sha256"], v["size"]): v for v in [*pinned, *additional]}
+    citations = {(v["sha256"], v["size"]): v for v in manifest["sources"]
+                 if (v.get("origin") or {}).get("provider") == "kanban-project-passage"}
     evidence = []
     counts = Counter()
     records = receipt.get("inputs")
@@ -61,6 +63,8 @@ def authoring_evidence(conn, directory, spec, manifest):
             raise ValueError("Invalid authoring input in the receipt")
         role = item["role"]
         version = candidates.get((item["sha256"], item["size"]))
+        if role == "project-citation":
+            version = citations.get((item["sha256"], item["size"]))
         if role == "template":
             version = template
             if version and (version["sha256"], version["size"]) != (item["sha256"], item["size"]):
@@ -70,10 +74,10 @@ def authoring_evidence(conn, directory, spec, manifest):
         counts[role] += 1
         evidence.append({"role": role, "attachment_id": version["attachment_id"], "sha256": item["sha256"]})
     if receipt["tool"] == "docx_create.py":
-        valid = counts["spec"] == 1 and set(counts) <= {"spec", "image"}
+        valid = counts["spec"] == 1 and set(counts) <= {"spec", "image", "project-citation"}
     else:
         valid = (counts["template"] == counts["values"] == 1 and counts["controls"] <= 1
-                 and set(counts) <= {"template", "values", "controls"})
+                 and set(counts) <= {"template", "values", "controls", "project-citation"})
     if not valid or not set(inputs) <= {e["attachment_id"] for e in evidence}:
         raise ValueError("The supplied inputs must match the generator's receipt")
     return {"receipt": receipt_file, "tool": receipt["tool"], "tool_sha256": receipt["tool_sha256"],

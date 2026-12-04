@@ -47,7 +47,7 @@ from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.text import WD_BREAK
 from docx.shared import Mm, Pt, RGBColor
-from docx_common import authoring_input, save_authored_document
+from docx_common import authoring_input, project_citation, save_authored_document
 
 
 def apply_page(doc, page: dict) -> None:
@@ -98,6 +98,10 @@ def add_block(doc, block: dict, inputs=None) -> None:
     btype = block["type"]
     if btype == "heading":
         doc.add_heading(block.get("text", ""), level=block.get("level", 1))
+    elif btype == "project-citation":
+        quote, attribution = project_citation(block["path"], block["sha256"], inputs)
+        doc.add_paragraph(quote, style=block.get("style"))
+        doc.add_paragraph(attribution)
     elif btype == "paragraph":
         para = doc.add_paragraph(style=block.get("style"))
         add_runs(para, block)
