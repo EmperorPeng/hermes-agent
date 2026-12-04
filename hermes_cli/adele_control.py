@@ -16,6 +16,7 @@ from uuid import uuid4
 
 _PROTOCOL = "adele-control-v1"
 _VERBS = {
+    "document-passages": "adele-document-passages",
     "work-document-brief": "adele-work-document-brief",
     "work-document-prepare": "adele-work-document-prepare",
     "document-inspect": "adele-document-inspect",
@@ -181,14 +182,14 @@ def _json_object(items):
 
 def _read_signed_request(fleet_id: str) -> dict[str, Any]:
     if sys.stdin.isatty():
-        raise ValueError("Supply the signed Adele request as a JSON object on stdin")
+        raise ValueError("Supply the Adele request as a JSON object on stdin")
     raw = sys.stdin.buffer.read(_MAX_REQUEST + 1)
     if len(raw) > _MAX_REQUEST:
-        raise ValueError("signed Adele request exceeds its size limit")
+        raise ValueError("Adele request exceeds its size limit")
     params = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_json_object)
     if (not isinstance(params, dict) or params.get("fleet_id") != fleet_id
             or not _identifier(params.get("request_id"))):
-        raise ValueError("signed Adele request must identify the selected fleet and request")
+        raise ValueError("Adele request must identify the selected fleet and request")
     return params
 
 
@@ -208,7 +209,7 @@ def _query_private_gateway(home: Path, verb: str, params: dict) -> dict | None:
     import time
 
     # PR-backed card completion can take longer than a status read or latch update.
-    timeout = 30.0 if verb in (_VERBS["approve-task"], _VERBS["document-inspect"], _VERBS["document-publish"],
+    timeout = 30.0 if verb in (_VERBS["document-passages"], _VERBS["approve-task"], _VERBS["document-inspect"], _VERBS["document-publish"],
                                _VERBS["work-document-brief"], _VERBS["work-document-prepare"]) else 2.0
     payload = {"protocol": CONTROL_PROTOCOL_VERSION, "id": 1, "verb": verb, "params": params}
     with connect_private(home, timeout) as peer:
@@ -237,6 +238,10 @@ def _local_request(args, params) -> dict:
             return _response(args, params, "rejected", code=code)
     if result.get("fleet_id") != args.fleet_id:
         return _response(args, params, "unconfirmed", code="fleet_unverified")
+    if args.action == "document-passages":
+        if _valid_passages_reply(params, result):
+            return _response(args, params, "available", result=result)
+        return _response(args, params, "unconfirmed", code="document_unconfirmed")
     if args.action in ("document-inspect", "document-publish"):
         from hermes_cli.kanban_desktop_document import confirmed
         publish = args.action == "document-publish"
@@ -433,6 +438,13 @@ def _matches_receipt(action, params, result) -> bool:
             and result.get("outcome") == params["outcome"])
 
 
+def _valid_passages_reply(params, result):
+    from hermes_cli.kanban_operator_review import review_digest
+    return (result.get("state") == "available" and result.get("request_id") == params["request_id"]
+            and result.get("response_to") == review_digest(params) and result.get("profile") == params["profile"]
+            and valid_board(result.get("board")) and isinstance(result.get("cards"), list) and len(result["cards"]) <= 5)
+
+
 def _valid_wsl_response(args, params, value, returncode: int) -> bool:
     if not isinstance(value, dict):
         return False
@@ -447,6 +459,8 @@ def _valid_wsl_response(args, params, value, returncode: int) -> bool:
         result = value.get("result")
         if not isinstance(result, dict) or result.get("fleet_id") != args.fleet_id:
             return False
+        if args.action == "document-passages":
+            return outcome == "available" and _valid_passages_reply(params, result)
         if args.action in ("document-inspect", "document-publish"):
             from hermes_cli.kanban_desktop_document import confirmed
             publish = args.action == "document-publish"
@@ -490,7 +504,7 @@ def _forward_to_wsl(args, params) -> dict:
         environment = {key: value for key, value in os.environ.items() if key.upper() != "WSLENV"}
         completed = subprocess.run(
             command, input=body, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=45 if args.action in ("approve-task", "document-inspect", "document-publish", "work-document-brief", "work-document-prepare") else 20,
+            timeout=45 if args.action in ("document-passages", "approve-task", "document-inspect", "document-publish", "work-document-brief", "work-document-prepare") else 20,
             env=environment, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         reply = (json.loads(completed.stdout, object_pairs_hook=_json_object)
@@ -630,6 +644,10 @@ def _execute(args) -> dict:
     else:
         try:
             params = _read_signed_request(args.fleet_id)
+            if args.action == "document-passages":
+                from hermes_cli.kanban_desktop_passages import valid
+                if not valid(params):
+                    return _response(args, params, "invalid_request", code="invalid_target")
             if args.action == "task-stop-check" and not valid_stop_inspection(params):
                 return _response(args, params, "invalid_request", code="invalid_task_target")
             if args.action == "task-cancel" and not valid_cancel_target(params):

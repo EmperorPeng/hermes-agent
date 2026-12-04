@@ -326,6 +326,19 @@ def register_control_verbs(server, home: Path) -> None:
         except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError, sqlite3.Error):
             return {"state": "unavailable", "code": "work_brief_unavailable", **params}
 
+    def project_passages(params, _peer):
+        from hermes_cli.kanban_desktop_passages import read, valid
+        if not valid(params):
+            raise ValueError("Invalid project search")
+        root = fleet_root()
+        policy = _trusted_policy(root)
+        if params["fleet_id"] != policy["fleet_id"]:
+            return {"state": "unavailable", "code": "target_unverified"}
+        try:
+            return read(root, home, policy, params)
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError, sqlite3.Error):
+            return {"state": "unavailable", "fleet_id": policy["fleet_id"], "request_id": params["request_id"]}
+
     def document_control(params, *, publish):
         from hermes_cli import kanban_desktop_document as document
         if not document.valid_request(params):
@@ -479,6 +492,7 @@ def register_control_verbs(server, home: Path) -> None:
         return result
 
     server.private_handlers.update({
+        "adele-document-passages": project_passages,
         "adele-work-document-brief": work_brief,
         WORK_DOCUMENT_VERB: lambda params, _peer: signed_control(WORK_DOCUMENT_VERB, params),
         "adele-document-inspect": lambda params, _peer: document_control(params, publish=False),
