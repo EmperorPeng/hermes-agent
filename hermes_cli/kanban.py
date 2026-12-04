@@ -217,7 +217,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "apply-work-source", "record-project-entry", "project-history", "link-work-project-entry",
     "review-personal-mail", "personal-mail-drafts",
-    "find-learn-docs", "attach-learn-evidence", "review-learn-evidence",
+    "find-learn-docs", "attach-learn-evidence", "review-learn-evidence", "refresh-work-research", "attach-work-research",
     "service-health-issues", "attach-service-health", "check-service-health",
     "inspect-outlook-work", "track-outlook-work", "review-outlook-work", "review-teams-work",
     "find-meeting-times", "meeting-candidates",
@@ -1253,6 +1253,20 @@ def _cmd_work_plan(args):
     return 0
 
 
+def _cmd_work_research(args):
+    from hermes_cli.kanban_work_research import attach, run_once
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Manage official work research from an operator session")
+    tenant = _document_query_tenant(args)
+    if args.kanban_action == "refresh-work-research":
+        result = run_once(scope=(kb.get_current_board(), tenant))
+    else:
+        with kbc.connect_closing() as conn:
+            result = attach(conn, args.task_id, args.plan_id, args.topic_id, args.revision, tenant)
+    _print_json(result, ascii=True)
+    return 0
+
+
 def _cmd_find_learn_docs(args):
     import asyncio
     from hermes_cli.kanban_learn import search
@@ -2191,6 +2205,8 @@ _HANDLERS = {
     "apply-work-source": _cmd_check_work_sources,
     "support-log": _cmd_support_log,
     "find-learn-docs": _cmd_find_learn_docs,
+    "refresh-work-research": _cmd_work_research,
+    "attach-work-research": _cmd_work_research,
     "service-health-issues": _cmd_service_health_issues,
     "attach-service-health": _cmd_attach_service_health,
     "check-service-health": _cmd_check_service_health,

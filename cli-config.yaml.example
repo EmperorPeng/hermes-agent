@@ -417,6 +417,10 @@ model:
 # Disable this only when every review is performed manually from the dashboard.
 kanban:
   review_dispatch: true
+  # Optional advance research for personal work due within the selected window.
+  # Only public_query is sent to Microsoft Learn. Matching uses the local task title.
+  # learn_research_topics:
+  #   - {profile: default, board: default, tenant: null, label: "Teams meetings", title_terms: ["Teams", "회의"], public_query: "Microsoft Teams meeting policies", days: 7}
   # Existing JUnit reports from a test runner controlled by the operator.
   # test_evidence_directories:
   #   - {profile: default, board: default, tenant: null, environment: qa, directory: /srv/qa/reports}

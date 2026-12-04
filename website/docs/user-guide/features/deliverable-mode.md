@@ -506,6 +506,23 @@ Add `--review-event ID` to inspect an earlier handoff. To restore a missing copy
 
 ### Prepare a document from personal work
 
+For recurring topics, configure `kanban.learn_research_topics` for the relevant profile,
+board and tenant. Each topic has local `title_terms`, a `label`, an explicitly public
+`public_query` and a `days` lookahead window. The Gateway checks every five minutes for
+an open, personally owned, sourced commitment whose title contains all the terms and whose
+deadline is inside the window. It sends the configured query to Microsoft Learn and reads
+up to two official articles. The task title, tenant and source material stay on the board.
+Learn search requires the Hermes MCP extra.
+
+The work briefing shows the research state, canonical article links, short excerpts and
+observed revisions under `official_research`. Successful results are shared across matching
+work in scope for a day. A service failure is retried after an hour. A paused Gateway defers
+research. To process the next eligible topic locally, use
+`hermes kanban refresh-work-research --tenant TENANT`. After preparing the work's document plan,
+`hermes kanban attach-work-research WORK_ID PLAN_ID --tenant TENANT --topic-id TOPIC_ID --revision REVISION`
+attaches the selected findings as a source for plan approval. Removing the topic from config
+stops new requests and removes it from subsequent work briefings.
+
 `hermes kanban work-brief --tenant TENANT` includes a `document_suggestion` on eligible
 commitments whose titles explicitly call for drafting a report, proposal or meeting minutes
 in Korean or English. Pick the commitment and its proposal ID, then run
