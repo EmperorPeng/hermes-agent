@@ -165,9 +165,12 @@ def source_impact(review, directory, remote_readers, derived):
         if entry["role"] not in ("source", "template"):
             continue
         version = entry["expected"]
+        original = next((item for item in review.get("work_source_status", [])
+                         if item["attachment_id"] == version["attachment_id"]), None)
         originals.append({"role": entry["role"], "attachment_id": version["attachment_id"],
                           "filename": version["filename"], "expected_sha256": version["sha256"],
-                          "uri": (version.get("origin") or {}).get("uri"), **_original_state(root, version, remote_readers)})
+                          "uri": (version.get("origin") or {}).get("uri"),
+                          **(original or _original_state(root, version, remote_readers))})
     statuses = {item["status"] for item in originals}
     result = "match"
     if statuses & {"changed", "missing"}:

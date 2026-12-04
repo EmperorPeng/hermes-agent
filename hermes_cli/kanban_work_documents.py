@@ -64,6 +64,41 @@ def _draft(snapshot):
     return json.dumps({"blocks": blocks, "work_source": snapshot}, ensure_ascii=False, indent=2).encode("utf-8")
 
 
+def review_sources(conn, plan_id, sources, tenant):
+    """Compare personal work revisions visible to the current profile on this board."""
+    results = []
+    for source in sources:
+        origin = source.get("origin") or {}
+        if origin.get("provider") != "kanban-commitment":
+            continue
+        result = {"attachment_id": source["attachment_id"], "status": "unavailable"}
+        results.append(result)
+        row = conn.execute(
+            "SELECT payload FROM task_events WHERE task_id=? AND kind='work_document_draft_prepared' "
+            "AND json_extract(payload,'$.attachment_id')=? ORDER BY id DESC LIMIT 1", (plan_id, source["attachment_id"])
+        ).fetchone()
+        if not row:
+            continue
+        receipt = json.loads(row[0])
+        task_id = receipt["task_id"]
+        expected = receipt["proposal_id"]
+        if (receipt["sha256"] != source["sha256"] or receipt["plan_task_id"] != plan_id
+                or origin.get("uri") != _source_uri(task_id, expected)):
+            continue
+        try:
+            work = detail(conn, task_id, tenant)
+        except ValueError:
+            continue
+        current = review_digest(_snapshot(work, receipt["document_kind"]))
+        result.update(status="match" if current == expected else "changed", task_id=task_id,
+                      work_status=work["status"], captured_revision=expected, current_revision=current)
+    return results
+
+
+def _source_uri(task_id, proposal_id):
+    return f"kanban:commitments/{quote(task_id, safe='')}/{proposal_id}"
+
+
 def prepare(conn, task_id, proposal_id, tenant=None):
     with ExitStack() as cleanup, kb.write_txn(conn):
         work = detail(conn, task_id, tenant)
@@ -91,7 +126,7 @@ def prepare(conn, task_id, proposal_id, tenant=None):
                               body=f"Prepare a {kind} plan for personal work {task_id}. Review the attached draft "
                                    "outline and its evidence. Verify missing facts and submit the plan for signed "
                                    "review with the draft attachment as a source before starting production.")
-        origin = {"provider": "kanban-commitment", "uri": f"kanban:commitments/{quote(task_id, safe='')}/{proposal_id}"}
+        origin = {"provider": "kanban-commitment", "uri": _source_uri(task_id, proposal_id)}
         source = store_source_snapshot(conn, plan, f"{kind}-draft.json", _draft(snapshot), "application/json",
                                        origin, work["owner"], cleanup=cleanup)
         receipt = {"task_id": task_id, "plan_task_id": plan, "proposal_id": proposal_id,
