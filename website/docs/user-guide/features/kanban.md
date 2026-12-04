@@ -168,7 +168,28 @@ They also coexist inside one run. A kanban task executes in an isolated managed 
 
 ## Track personal commitments
 
-Choose a message with `find-outlook-mail` or a calendar occurrence with
+For an interactive review, open a local terminal with an already signed-in,
+delegated Microsoft Graph token provider. With Azure CLI, use:
+
+```powershell
+az account get-access-token --resource-type ms-graph --query accessToken -o tsv | hermes kanban review-outlook-work mail
+```
+
+Use `meeting` to choose a calendar occurrence, `--tenant TENANT` to check a
+board tenant, and `hermes kanban --board BOARD review-outlook-work` to select
+a board. The provider writes the token directly to stdin. The review reads
+operator answers from the controlling terminal. In chat, `/kanban
+review-outlook-work mail` displays the local command.
+
+Confirm the displayed board, organization and mailbox before searching. Pick a
+result by number and select one or more passages. Give each promise a stable
+key and an ownership decision. For your own work, enter the title and category
+or link an existing card. Review the choices together and type `yes` to apply
+them. Hermes rereads the selected Outlook item and checks its change key
+before recording the choices in one local transaction. An account lacking the
+required delegated permissions must use an authorized token provider.
+
+For a scripted review, choose a message with `find-outlook-mail` or a calendar occurrence with
 `find-outlook-meetings`. To read that selection locally, pipe the same user's delegated
 Graph token into `hermes kanban inspect-outlook-work mail MAILBOX_ID ITEM_ID
 --change-key CHANGE_KEY [--tenant TENANT]`. Use `meeting` for a calendar occurrence.

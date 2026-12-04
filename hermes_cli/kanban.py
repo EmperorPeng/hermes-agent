@@ -218,7 +218,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "apply-work-source",
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence",
     "service-health-issues", "attach-service-health", "check-service-health",
-    "inspect-outlook-work", "track-outlook-work",
+    "inspect-outlook-work", "track-outlook-work", "review-outlook-work",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
 })
 
@@ -1007,6 +1007,15 @@ def _cmd_track_todo(args):
         result = track_selection(conn, args.user_id, args.list_id, selected, tenant=args.tenant,
                                  disposition=args.disposition, category=args.category, link=args.task_id)
     _print_json(result, ascii=True)
+    return 0
+
+
+def _cmd_review_outlook_work(args):
+    from hermes_cli.kanban_outlook_work import review_in_terminal
+
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Personal Outlook intake requires an operator session")
+    review_in_terminal(_graph_file_session, kbc.connect_closing, args.kind, args.tenant)
     return 0
 
 
@@ -2000,6 +2009,7 @@ _HANDLERS = {
     "find-drive-sources": _cmd_find_drive_sources,
     "import-drive-source": _cmd_import_drive_source,
     "find-outlook-mail": _cmd_find_outlook_mail,
+    "review-outlook-work": _cmd_review_outlook_work,
     "inspect-outlook-work": _cmd_inspect_outlook_work,
     "track-outlook-work": _cmd_track_outlook_work,
     "todo-lists": _cmd_todo_lists,
@@ -2075,6 +2085,7 @@ Common subcommands:
   `runs <id>`           Attempt history
   `log <id>`            Worker log
 
+Use `/kanban review-outlook-work mail` or `meeting` for local Outlook review instructions.
 Run `/kanban <subcommand> -h` for arguments. \
 Read-only commands are safe while an agent is running.\
 """
@@ -2137,6 +2148,12 @@ def run_slash(rest: str) -> str:
 
     if getattr(args, "kanban_action", None) in {"completion-review", "approve-completion"}:
         return "Open the operator review in a local terminal with hermes kanban."
+
+    if getattr(args, "kanban_action", None) in {"review-outlook-work", "inspect-outlook-work", "track-outlook-work"}:
+        return ("Outlook 약속은 로컬 터미널에서 검토하세요. 로그인된 Azure CLI에서 다음 명령을 사용하세요.\n"
+                "az account get-access-token --resource-type ms-graph --query accessToken -o tsv "
+                f"| hermes kanban review-outlook-work {args.kind}\n"
+                "조직별 보드는 로컬 명령에 --tenant TENANT를, 보드 선택은 kanban 뒤에 --board BOARD를 추가하세요.")
 
     with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
         try:

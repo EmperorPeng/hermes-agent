@@ -57,9 +57,11 @@ def _timestamp(value):
 
 
 class OutlookSources:
-    def __init__(self, graph):
+    def __init__(self, graph, *, show_account=False):
         self.graph = graph
-        self.mailbox_id = graph._json(GRAPH + "/me?$select=id").get("id")
+        fields = "id,userPrincipalName,displayName" if show_account else "id"
+        self.account = graph._json(GRAPH + "/me?$select=" + fields)
+        self.mailbox_id = self.account.get("id")
         _segment(self.mailbox_id)
 
     def _rows(self, path, params, prefer=_PREFER):
