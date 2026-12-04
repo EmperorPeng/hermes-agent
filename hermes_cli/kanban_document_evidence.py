@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import posixpath
 import re
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
 
 from hermes_cli import kanban_db as kb
@@ -53,7 +53,9 @@ def _case(raw, classname, name):
         raise ValueError("The selected JUnit report is incomplete or invalid") from exc
     if root.tag not in ("testsuite", "testsuites"):
         raise ValueError("Select a JUnit testsuite or testsuites report")
-    suites = root.iter("testsuite")
+    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+    for suite in suites:
+        suites.extend(suite.findall("testsuite"))
     matches = [case for suite in suites for case in suite.findall("testcase")
                if case.get("classname", "") == classname and case.get("name") == name]
     if len(matches) != 1:
@@ -69,13 +71,22 @@ def _case(raw, classname, name):
              "error": {"error"}}[result]
     if status and status not in {"run", *valid}:
         raise ValueError("The JUnit status is unsupported or disagrees with the recorded test outcome")
+    reported = case.get("result", "").lower()
+    if reported and reported not in valid and not (reported == "completed" and result != "skipped"):
+        raise ValueError("The test runner's result disagrees with its JUnit outcome markers")
+    if case.get("executed", "true").lower() != "true" and result != "skipped":
+        raise ValueError("An unexecuted test cannot establish an observed outcome")
     return case, result
 
 
 def _capture(root, path, case):
     from PIL import Image
 
-    data = read_version_bytes(_relative_file(root, path))
+    file = _relative_file(root, path)
+    uri = file.as_uri()
+    if kb.redact_review_value(str(file)) != str(file) or kb.redact_review_value(uri) != uri:
+        raise ValueError("The capture location contains protected information")
+    data = read_version_bytes(file)
     digest = hashlib.sha256(data).hexdigest()
     claims = [p.get("value") for p in case.findall("properties/property") if p.get("name") == "adele_capture_sha256"]
     if claims != [digest]:
@@ -84,7 +95,7 @@ def _capture(root, path, case):
         if image.width * image.height > 32_000_000 or getattr(image, "is_animated", False):
             raise ValueError("Choose a single PNG frame of at most 32 megapixels")
         image.verify()
-    return data, digest
+    return data, digest, uri
 
 
 def import_evidence(conn, task_id, environment, report_path, classname, name, capture_path, author, *, pinned_tenant=None):
@@ -109,9 +120,10 @@ def import_evidence(conn, task_id, environment, report_path, classname, name, ca
         origin = {"provider": "junit-case", "uri": uri, **summary}
         image_receipt = None
         if capture_path:
-            data, digest = _capture(root, capture_path, case)
+            data, digest, capture_uri = _capture(root, capture_path, case)
             image_receipt = store_source_snapshot(conn, task_id, "test-capture.png", data, "image/png",
-                                                  {**origin, "provider": "junit-capture", "uri": uri + "-png"},
+                                                  {**origin, "provider": "junit-capture", "uri": uri + "-png",
+                                                   "capture_uri": capture_uri},
                                                   author, cleanup=cleanup)
             origin["capture_sha256"] = digest
             origin["capture_attachment_id"] = image_receipt["attachment_id"]
@@ -120,6 +132,43 @@ def import_evidence(conn, task_id, environment, report_path, classname, name, ca
         receipt = store_source_snapshot(conn, task_id, "test-outcome.json", encoded, "application/json", origin,
                                         author, cleanup=cleanup)
         return {"outcome": receipt, "capture": image_receipt}
+
+
+def source_reader(task):
+    """Compare only files under the currently configured directory for the plan's scope."""
+    observed = {}
+
+    def file_status(root, uri, expected):
+        if not uri:
+            return "location_unknown"
+        prefix = root.as_uri().rstrip("/") + "/"
+        if not uri.startswith(prefix):
+            return "outside_directory"
+        path = _relative_file(root, unquote(uri[len(prefix):], errors="strict"))
+        if path.as_uri() != uri:
+            return "outside_directory"
+        if uri not in observed:
+            try:
+                observed[uri] = hashlib.sha256(read_version_bytes(path)).hexdigest()
+            except FileNotFoundError:
+                return "missing"
+        return "match" if observed[uri] == expected else "changed"
+
+    def compare(version):
+        origin = version["origin"]
+        try:
+            root = _directory(task, origin["environment"])
+            report = file_status(root, origin["report_uri"], origin["report_sha256"])
+            checks = {"report": report}
+            if origin["provider"] == "junit-capture":
+                checks["capture"] = file_status(root, origin.get("capture_uri"), version["sha256"])
+        except (KeyError, OSError, RuntimeError, ValueError):
+            return {"status": "unavailable"}
+        status = next((v for v in ("missing", "changed", "outside_directory", "location_unknown")
+                       if v in checks.values()), "match")
+        return {"status": status, **checks}
+
+    return compare
 
 
 def evidence_manifest(sources):

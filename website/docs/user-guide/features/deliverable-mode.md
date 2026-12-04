@@ -508,6 +508,10 @@ Add the returned outcome and optional capture attachment IDs to the plan's
 `document-status`. Put each exact caption in a paragraph and embed the selected PNG there
 or in the paragraph immediately before or after it. Production review checks these against
 the submitted DOCX. The recorded caption distinguishes passed, failed, error and skipped.
+To check whether the runner files still match the signed inputs, use
+`hermes kanban document-status TASK_ID --check-test-sources`. It checks the report and PNG
+separately using the current environment configuration. Earlier captures with no recorded
+file location report `location_unknown`.
 
 ## Connecting more services with MCP
 
