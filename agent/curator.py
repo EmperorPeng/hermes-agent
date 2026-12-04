@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set
 
 from hermes_constants import get_hermes_home
+from agent.adele_model_policy import ModelRouteDenied, local_model_scope, local_models_required
 from agent.skill_utils import get_disabled_skill_names
 from tools import skill_usage
 from utils import atomic_json_write
@@ -1003,8 +1004,9 @@ def run_curator_review(
         _notify(on_summary, f"curator: {final_summary}")
         _notify_post_curator_run(report_path, dry_run)
 
+    review_pass = local_model_scope()(_llm_pass) if trigger == "scheduled" else _llm_pass
     if synchronous:
-        _llm_pass()
+        review_pass()
     else:
         # The curator tick runs inside profile_scoped_chore() on a multiplexed gateway, which
         # installs the home override and secret scope as contextvars. A bare thread starts with
@@ -1015,7 +1017,7 @@ def run_curator_review(
         # the thread, the same way the gateway already carries scope into executor work
         # (_run_in_executor_with_context, MCP discovery #95518).
         ctx = copy_context()
-        threading.Thread(target=ctx.run, args=(_llm_pass,), daemon=True, name="curator-review").start()
+        threading.Thread(target=ctx.run, args=(review_pass,), daemon=True, name="curator-review").start()
     return {"started_at": start.isoformat(), "auto_transitions": counts, "summary_so_far": auto_summary}
 
 
@@ -1043,6 +1045,7 @@ class _ReviewRuntimeBinding(NamedTuple):
     explicit_api_key: Optional[str]
     explicit_base_url: Optional[str]
     request_overrides: dict[str, Any]
+    api_mode: Optional[str] = None
 
 
 def _merge_request_overrides(runtime_overrides: Any, slot_extra_body: Any) -> dict[str, Any]:
@@ -1061,7 +1064,8 @@ def _resolve_review_runtime(cfg: dict[str, Any]) -> _ReviewRuntimeBinding:
     Non-empty slot ``api_key``/``base_url`` are returned as explicit overrides so ``resolve_runtime_provider`` doesn't reuse the main chat credential chain."""
     def _slot(provider: str, model: str, slot: dict[str, Any]) -> _ReviewRuntimeBinding:
         api_key, base_url = ((str(v).strip() or None) if v is not None else None for v in (slot.get("api_key"), slot.get("base_url")))
-        return _ReviewRuntimeBinding(provider, model, api_key, base_url, _merge_request_overrides({}, slot.get("extra_body")))
+        return _ReviewRuntimeBinding(provider, model, api_key, base_url, _merge_request_overrides({}, slot.get("extra_body")),
+                                     slot.get("api_mode"))
 
     task = _subdict(cfg, "auxiliary", "curator")
     task_provider = (task.get("provider") or "").strip() or None
@@ -1073,6 +1077,8 @@ def _resolve_review_runtime(cfg: dict[str, Any]) -> _ReviewRuntimeBinding:
         logger.info("curator: using deprecated curator.auxiliary.{provider,model} config — please migrate to auxiliary.curator.{provider,model}")
         return _slot(str(legacy["provider"]), str(legacy["model"]), legacy)
     main = _subdict(cfg, "model")
+    if local_models_required():
+        return _slot(main.get("provider") or "auto", main.get("default") or main.get("model") or "", main)
     return _ReviewRuntimeBinding(main.get("provider") or "auto", main.get("default") or main.get("model") or "", None, None, {})
 
 
@@ -1106,11 +1112,29 @@ def _run_llm_review(prompt: str) -> dict[str, Any]:
     ``model``/``provider`` (what ran), ``tool_calls`` ([{name, arguments}], truncated) and ``error``. Never raises."""
     result_meta: dict[str, Any] = _llm_meta("")
     try:
+        from agent.conversation_compression_checkpoint import checkpoint_required_from_config
+        from hermes_cli.config import load_config_readonly
+        requires_checkpoint = checkpoint_required_from_config()
+        if local_models_required():
+            if requires_checkpoint:
+                return _llm_meta("deferred (required memory checkpoint provider needs an attended review)")
+            # Resolve a local endpoint before constructing the child. The interactive resolver
+            # walks credential pools and can fall back to the main provider on selection errors.
+            from agent.auxiliary_client import resolve_local_auxiliary_route
+            binding = _resolve_review_runtime(load_config_readonly())
+            provider, model_name, base_url, api_key, mode = resolve_local_auxiliary_route(
+                binding.provider, binding.model, binding.explicit_base_url, binding.explicit_api_key,
+                binding.api_mode, {})
+            rp = {"base_url": base_url, "api_key": api_key, "api_mode": mode}
+            request_overrides = binding.request_overrides
+        else:
+            rp, model_name, provider, request_overrides = _resolve_review_provider()
         from run_agent import AIAgent
+    except ModelRouteDenied:
+        return _llm_meta("deferred (automatic consolidation requires a local chat-completions model)")
     except Exception as e:
-        result_meta["error"] = result_meta["summary"] = f"AIAgent import failed: {e}"
+        result_meta["error"] = result_meta["summary"] = f"Curator review setup failed: {e}"
         return result_meta
-    rp, model_name, provider, request_overrides = _resolve_review_provider()
     result_meta["model"], result_meta["provider"] = model_name, provider or ""
     review_agent = None
     try:
@@ -1118,8 +1142,6 @@ def _run_llm_review(prompt: str) -> dict[str, Any]:
         acp_command = rp.get("command")
         if isinstance(acp_command, str) and acp_command:
             agent_kwargs.update(acp_command=acp_command, acp_args=list(rp.get("args") or []))
-        from agent.conversation_compression_checkpoint import checkpoint_required_from_config
-        from hermes_cli.config import load_config_readonly
         from hermes_constants import resolve_reasoning_config
 
         review_agent = AIAgent(
@@ -1139,7 +1161,7 @@ def _run_llm_review(prompt: str) -> dict[str, Any]:
             quiet_mode=True, platform="curator", skip_context_files=True,
             # A curation run can compact (50-100 calls): under compression.checkpoint_required it needs the
             # provider it checkpoints with, scoped as a fork.
-            skip_memory=not checkpoint_required_from_config(), memory_agent_context="subagent",
+            skip_memory=not requires_checkpoint, memory_agent_context="subagent",
         )
         # Disable recursive nudges — the curator must never spawn its own review.
         review_agent._memory_nudge_interval = 0

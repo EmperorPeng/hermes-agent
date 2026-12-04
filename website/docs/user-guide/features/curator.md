@@ -88,6 +88,15 @@ auxiliary:
 
 Leaving `provider: auto` (the default) routes the review pass through whatever your main chat model is, matching the behavior of every other auxiliary task.
 
+In Adèle, the idle scheduler runs usage-based pruning locally. For scheduled consolidation,
+configure a local Chat Completions model in `auxiliary.curator`, or inherit a local main
+model. For example, set `provider: custom`, `base_url: http://127.0.0.1:8080/v1` and
+`model` to the model name served at that address. When the route cannot be verified,
+the curator records the deferral in its status and report. A required memory checkpoint
+also defers scheduled consolidation to an attended review. An operator who starts
+`hermes curator run --consolidate`, including with `--background`, uses the interactive
+model-selection policy.
+
 :::note Legacy config
 Earlier releases used a one-off `curator.auxiliary.{provider,model}` block. That path still works but emits a deprecation log line — please migrate to `auxiliary.curator` above so the curator shares the same plumbing (`hermes model`, dashboard Models tab, `base_url`, `api_key`, `timeout`, `extra_body`) as every other aux task.
 :::
