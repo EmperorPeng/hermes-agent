@@ -18,6 +18,7 @@
 
 | 자동 호출 계기 | 모델 호출 경로 | 아델에서의 처리 |
 |---|---|---|
+| Gateway의 턴 시작 전 대화 자동 압축(B01·B04) | `_hmwa_run_session_hygiene` → 분리된 압축 작업 → `call_llm(task="compression")` | 대화와 도구 결과는 루프백 `auxiliary.compression` 또는 상속한 로컬 모델로 요약한다. 외부 컨텍스트 엔진·필수 기억 체크포인트·Codex 서버 측 압축 요청은 보류한다. 로컬 요약을 얻지 못하면 저장된 대화를 유지하고 해당 턴에 보낼 메시지 수만 제한한다. 기존 워터마크가 확보된 로컬 작업은 대기 시간 이후에도 성공한 요약을 반영할 수 있다. 직접 요청한 `/compress`와 공급자 자체의 자동 압축은 별도 경로다. |
 | 일반 `/goal` 턴 종료 후 계속·완료 판단(B01·B04) | CLI·TUI·Gateway의 턴 종료 → `GoalManager.evaluate_after_turn` → `judge_goal` → 로컬 `auxiliary.goal_judge` | 목표·계약·직전 응답·해당 세션 프로세스의 명령 및 최근 출력이 자동 판정 입력에 포함된다. 판정 호출 범위에서 루프백 정책을 사용한다. 외부 경로 거절 시 목표를 일시 정지하고 후속 턴을 큐에 넣지 않는다. 일반 대화 턴과 사용자가 요청한 `/goal draft`는 각자의 모델 설정을 사용한다. |
 | Kanban 목표 카드의 자동 완료 판정(B01·B04) | 워커의 `run_kanban_goal_loop`, `kanban_complete`·`kanban_request_review` 도구와 대응 CLI → `judge_goal` → `call_llm(task="goal_judge")` | 카드 본문과 결과 요약을 판정할 때 로컬 정책을 적용한다. 인계 전 클라이언트 조회도 같은 정책으로 로컬 제공자와 HTTP 주소를 대조한다. 원격 경로 설정이나 주소 불일치는 판정 보류로 전달하고 워커 반복을 중지하며, 인계 호출에는 보류 사유를 반환한다. 허용된 로컬 서버 자체의 장애에 대한 기존 인계 처리는 별도다. |
 | Supermemory 일반 세션·기억 미러링(B01·B04/Q069·Q086) | 공급자 `initialize → _refresh_profile`, `prefetch` 검색, `sync_turn` 대화 인덱싱, `on_memory_write` 미러링 및 세션 전환·종료 시 실패한 문서 재전송 | 호스트가 고정 카탈로그 설치본을 확인한 뒤 자동 콜백과 SDK를 분리한다. 일반 세션은 프로필·검색·저장 요청이나 재시도 큐를 생성하지 않는다. 직접 사용은 ID 지정 문서 읽기·기억 삭제만 지원한다. 목적지·네임스페이스·ID·읽기 위치를 제시한 1회 승인 후 실제 HTTP 클라이언트를 같은 주소에 묶는다. 별도 관리자 설정·상태 조회는 공급자의 접속 점검을 사용한다. [고정 공급자 소스](https://github.com/supermemoryai/hermes-supermemory/blob/2b5eb2e9d23eb998925b2b2e2639fa2c0052d90a/__init__.py) |
