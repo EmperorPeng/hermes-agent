@@ -317,6 +317,13 @@ time as tenant-environment evidence. An advisory's presence alone does not estab
 cause of a customer's symptoms. Repeating the selection returns the same evidence key.
 A later selected version creates a new observation alongside the original.
 
+Pipe a delegated token to `hermes kanban check-service-health TASK_ID [--tenant TENANT]`
+to compare pinned notices with the verified organization. The command reads each issue
+once and compares it to every recorded revision. `provider_resolution` comes from the
+current Microsoft notice's `isResolved` flag. Authentication failures, access denial,
+missing or inaccessible issues and mismatched organizations leave the current resolution
+unconfirmed. The card and its pinned observations remain unchanged.
+
 Run `hermes kanban find-learn-docs "PUBLIC SEARCH TERMS"` from the operator session.
 With the Hermes `mcp` extra installed, the command discovers the documentation search
 tool on Microsoft's public Learn MCP server. Only the search terms are supplied to

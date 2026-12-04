@@ -36,6 +36,19 @@ def case_organization(tenant):
         return directory_id(aliases[tenant or ""])
 
 
+class ServiceHealthAccessError(ValueError):
+    def __init__(self, status):
+        message = f"Microsoft 365 service health read failed (HTTP {status})"
+        if status in (401, 403):
+            message += ". Check the delegated work or school account, tenant access, User.Read and ServiceHealth.Read.All."
+        super().__init__(message)
+        self.status = status
+
+
+class DifferentOrganization(ValueError):
+    pass
+
+
 class ServiceHealth:
     def __init__(self, graph, organization):
         self.graph = graph
@@ -46,16 +59,13 @@ class ServiceHealth:
         if (directory.get("@odata.nextLink") or not isinstance(organizations, list)
                 or len(organizations) != 1 or not isinstance(organizations[0], dict)
                 or directory_id(organizations[0].get("id")) != self.organization):
-            raise ValueError("The delegated account is not operating in the selected organization")
+            raise DifferentOrganization("The delegated account is not operating in the selected organization")
 
     def _read(self, url):
         try:
             return self.graph._json(url)
         except GraphRequestError as exc:
-            if exc.status in (401, 403):
-                raise ValueError(f"Microsoft 365 access denied (HTTP {exc.status}). Check the delegated work or school "
-                                 "account, tenant access, User.Read and ServiceHealth.Read.All permissions.") from None
-            raise ValueError(f"Microsoft 365 service health read failed (HTTP {exc.status})") from None
+            raise ServiceHealthAccessError(exc.status) from None
 
     def _summary(self, row):
         _segment(row.get("id"))
@@ -71,17 +81,20 @@ class ServiceHealth:
         return {"organization_id": self.organization, "user_id": self.user_id, "more": more,
                 "issues": [self._summary(row) for row in rows]}
 
-    def selection(self, user_id, issue_id, revision):
-        if directory_id(user_id) != self.user_id:
-            raise ValueError("Select the issue with the same delegated user who listed it")
+    def current_issue(self, issue_id):
         url = _ISSUES + "/" + _segment(issue_id)
         row = self._read(url + _SELECT)
         if row.get("id") != issue_id:
             raise ValueError("Microsoft 365 returned a different service issue")
-        summary = self._summary(row)
+        return {"organization_id": self.organization, "url": url, **self._summary(row)}
+
+    def selection(self, user_id, issue_id, revision):
+        if directory_id(user_id) != self.user_id:
+            raise ValueError("Select the issue with the same delegated user who listed it")
+        summary = self.current_issue(issue_id)
         if summary["revision"] != revision:
             raise ValueError("The service issue changed. Select its current listed revision.")
-        return {"organization_id": self.organization, "url": url, **summary}
+        return summary
 
 
 def record_issue(conn, task_id, tenant, issue, claim):
