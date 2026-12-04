@@ -9,10 +9,7 @@ import { $activeConnectionId } from '@/store/connections'
 import { $activeGatewayProfile } from '@/store/profile'
 import type { AdeleTaskStatus } from '../../../electron/adele-fleet-status'
 import { AdeleRunHistory } from './adele-run-history'
-import { AdeleCardApprovalHistory } from './adele-card-approval-history'
-import { AdeleReviewedDocument } from './adele-reviewed-document'
-import { AdeleCardProjectRecords } from './adele-card-project-records'
-import { AdeleCardMeetingCandidates } from './adele-card-meeting-candidates'
+import { AdeleCardWorkPanels } from './adele-card-work-panels'
 import { AdelePresencePanel } from './adele-presence-panel'
 import { AdeleWorkDocumentBrief } from './adele-work-document-brief'
 import { AdeleWorkMeasurements } from './adele-work-measurements'
@@ -197,25 +194,9 @@ function AdeleTaskStatusPanel({ operatorControls = false, chat, localProfile }: 
           onClick={() => void query(true)}>{copy.compare}</Button>}
       </div>
       <span role="status">{detail}</span>
-      {result?.state === 'available' && localProfile && result.approvalHistoryProfile === localProfile &&
-        result.targetScope && window.hermesDesktop?.cardApprovalHistory &&
-        <AdeleCardApprovalHistory key={JSON.stringify([result.targetScope, localProfile, result.board, result.taskId])}
-          selection={{ fleet: result.fleet, profile: localProfile, board: result.board, task: result.taskId, scope: result.targetScope }}
-          busy={checking || runBusy} onBusy={setRunBusy} />}
-      {result?.state === 'available' && localProfile && result.recordsProfile === localProfile && result.targetScope && window.hermesDesktop?.cardProjectRecords &&
-        <AdeleCardProjectRecords key={JSON.stringify([result.targetScope, localProfile, result.board, result.taskId])}
-          selection={{ fleet: result.fleet, board: result.board, task: result.taskId, profile: localProfile, scope: result.targetScope }}
-          busy={checking || runBusy} onBusy={setRunBusy} />}
-      {result?.state === 'available' && localProfile && result.documentProfile === localProfile &&
-        result.approvalEvent && result.targetScope && window.hermesDesktop?.reviewedAdeleDocument &&
-        <AdeleReviewedDocument key={JSON.stringify([result.targetScope, result.taskId, result.approvalEvent])}
-          selection={{ fleet: result.fleet, board: result.board, taskId: result.taskId, profile: localProfile,
-            approval: result.approvalEvent, scope: result.targetScope }} busy={checking || runBusy} onBusy={setRunBusy} />}
-      {result?.state === 'available' && localProfile && result.meetingProfile === localProfile &&
-        result.targetScope && window.hermesDesktop?.cardMeetingCandidates &&
-        <AdeleCardMeetingCandidates key={JSON.stringify([result.targetScope, localProfile, result.board, result.taskId])}
-          selection={{ fleet: result.fleet, board: result.board, task: result.taskId, profile: localProfile, scope: result.targetScope }}
-          busy={checking || runBusy} onBusy={setRunBusy} />}
+      {result?.state === 'available' && localProfile && result.targetScope &&
+        <AdeleCardWorkPanels key={JSON.stringify([result.targetScope, localProfile, result.board, result.taskId, result.approvalEvent, result.workState])}
+          card={result} profile={localProfile} scope={result.targetScope} busy={checking || runBusy} onBusy={setRunBusy} />}
       {progress && <details>
         <summary>{copy.progress}{progress.state === 'available' ? ` · ${copy.attempts} ${progress.count}` : ''}</summary>
         {progress.state !== 'available' ? <p>{progress.state === 'unsupported' ? copy.unsupportedRun : copy.unknownRun}</p> :
