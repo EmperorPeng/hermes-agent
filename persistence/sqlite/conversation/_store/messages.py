@@ -771,20 +771,31 @@ def _tail_rows_after_watermark(holder: StoreHolder, conn, sql: str, params) -> t
     return [int(r["id"]) for r in rows], sum(_tool_calls_len(r["tool_calls"]) for r in rows)
 
 
+def _insert_message_copy(holder: StoreHolder, conn, source, *, active: int, compacted: int,
+                         session_id: Optional[str] = None) -> int:
+    """Filter a legacy row before the INSERT or its FTS triggers can see the new generation."""
+    from agent.redaction.transcript import redact_transcript_fields
+
+    fields = {key: source[key] for key in _message_column_names(holder, conn) if key not in ("id", "display_order")}
+    # Decode and re-encode the reserved JSON representation. Copying its original bytes after
+    # comparing decoded values could retain a credential hidden in a shadowed duplicate key.
+    fields["content"] = _decode_content(fields["content"])
+    fields = redact_transcript_fields(fields)
+    fields["content"] = _encode_content(fields["content"])
+    fields.update(active=active, compacted=compacted)
+    if session_id is not None:
+        fields["session_id"] = session_id
+    # Keep the source display identity so the UI groups an archive twin in its original slot.
+    columns = ", ".join(fields)
+    return conn.execute(f"INSERT INTO messages ({columns}) VALUES ({_placeholders(fields)})",
+                        tuple(fields.values())).lastrowid
+
+
 def _clone_message_rows(holder: StoreHolder, conn, tail_ids: list[int], *, session_id: Optional[str] = None) -> None:
-    """Pure-SQL clone of *tail_ids* as fresh live rows (new id/display order, active=1, compacted=0;
-    message payload columns stay byte-exact and FTS triggers index the clones), into *session_id* when given."""
-    retarget = session_id is not None
-    # A clone is a newly positioned display generation. Copy its indexed
-    # identity, but let the insert trigger assign order from rows that are
-    # still display-visible (the source may just have become rewind-only).
-    skip = ("id", "active", "compacted", "display_order") + (("session_id",) if retarget else ())
-    col_list = ", ".join(c for c in _message_column_names(holder, conn) if c not in skip)
-    conn.execute(
-        f"INSERT INTO messages ({col_list}, {'session_id, ' if retarget else ''}active, compacted) "
-        f"SELECT {col_list}, {'?, ' if retarget else ''}1, 0 FROM messages "
-        f"WHERE id IN ({_placeholders(tail_ids)}) ORDER BY id",
-        [session_id, *tail_ids] if retarget else tail_ids)
+    """Copy the specified live tail in id order; each insert receives a new id and display order."""
+    rows = conn.execute(f"SELECT * FROM messages WHERE id IN ({_placeholders(tail_ids)}) ORDER BY id", tail_ids)
+    for row in rows:
+        _insert_message_copy(holder, conn, row, active=1, compacted=0, session_id=session_id)
 
 
 def _archive_named_rows(

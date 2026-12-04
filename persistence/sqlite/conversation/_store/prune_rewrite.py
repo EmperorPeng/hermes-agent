@@ -7,7 +7,7 @@ from session_rules.turns import _DB_PERSISTED_MARKER as _DB_PERSISTED_MARKER_KEY
 from persistence.sqlite.conversation._store.sql_common import _id_chunks, _placeholders
 from persistence.sqlite._holder import StoreHolder
 from persistence.sqlite.conversation._store.coverage import _matching_active_ids
-from persistence.sqlite.conversation._store.messages import _check_transcript_write_guards, _decode_content, _display_dedupe_key, _display_identity, _ensure_display_order, _execute_transcript_write, _message_column_names, _message_row_params, _row_identity
+from persistence.sqlite.conversation._store.messages import _check_transcript_write_guards, _decode_content, _display_dedupe_key, _display_identity, _ensure_display_order, _execute_transcript_write, _insert_message_copy, _message_row_params, _row_identity
 from persistence.sqlite.conversation._store.messages_sql import _INSERT_MESSAGE_SQL, _parse_tool_calls
 from persistence.sqlite.conversation._store.rules import DB_ROW_SNAPSHOT
 from persistence.sqlite.conversation._store.sessions import _merge_model_config_json
@@ -230,11 +230,9 @@ def rewrite_pruned_rows(holder: StoreHolder, session_id: str, changes: list[tupl
                     row["display_identity"],
                     int(row["display_order"]) if row["display_order"] is not None else int(row["id"]),
                     replacement))
-        twin_columns = ", ".join(c for c in _message_column_names(holder, conn)
-                                 if c not in ("id", "active", "compacted", "display_order"))
         for row_id, columns, values, identity, order, replacement in updates:
-            twin_id = conn.execute(f"INSERT INTO messages ({twin_columns}, active, compacted) "
-                         f"SELECT {twin_columns}, 0, 1 FROM messages WHERE id = ?", (row_id,)).lastrowid
+            source = conn.execute("SELECT * FROM messages WHERE id = ?", (row_id,)).fetchone()
+            twin_id = _insert_message_copy(holder, conn, source, active=0, compacted=1)
             # The content UPDATE fires the identity trigger, which nulls the slot of the live row and of
             # every visible row sharing its old identity: the twin and any earlier generation's copies.
             peers = conn.execute(

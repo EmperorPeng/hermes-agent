@@ -38,6 +38,11 @@ def transcript_value(value: Any, *, keep_phone_numbers: bool = True, _depth: int
     """Return a storage copy, preserving clean JSON argument strings byte for byte."""
     if _depth >= 64:
         return _MASK
+    if isinstance(value, bytes):
+        try:
+            value = value.decode("utf-8")
+        except UnicodeDecodeError:
+            return _MASK
     if isinstance(value, dict):
         result = {}
         for key, item in value.items():
@@ -63,5 +68,5 @@ def transcript_value(value: Any, *, keep_phone_numbers: bool = True, _depth: int
             pass  # Free-form transcript text can also begin with a bracket.
         else:
             safe = transcript_value(parsed, keep_phone_numbers=keep_phone_numbers, _depth=_depth + 1)
-            return value if safe == parsed else json.dumps(safe, ensure_ascii=False)
+            return value if safe == parsed else json.dumps(safe, ensure_ascii=True)
     return redact_for_egress(value, urls=True, keep_phone_numbers=keep_phone_numbers)
