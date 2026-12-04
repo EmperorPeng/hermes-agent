@@ -44,7 +44,7 @@ import {
 import type { Session } from 'electron'
 
 import { type ActiveRuntimeState, classifyActiveRuntime } from './active-runtime-state'
-import { readAdeleFleetStatus, readAdeleStopReceipt } from './adele-fleet-status'
+import { readAdeleFleetStatus, readAdeleStopReceipt, readAdeleTaskStatus } from './adele-fleet-status'
 import { HERMES_API_EXPECTED_404 } from './api-expected-404'
 import {
   type BackendFetchOptions,
@@ -13943,6 +13943,11 @@ function adeleOperatorWindow(event: IpcMainInvokeEvent): BrowserWindow {
 ipcMain.handle('hermes:adele:fleet-status', event => {
   adeleOperatorWindow(event)
   return readAdeleFleetStatus(app.getPath('userData'))
+})
+
+ipcMain.handle('hermes:adele:task-status', (event, board, taskId) => {
+  adeleOperatorWindow(event)
+  return readAdeleTaskStatus(app.getPath('userData'), board, taskId)
 })
 
 ipcMain.handle('hermes:adele:stop-receipt', async event => {

@@ -71,6 +71,8 @@ hermes adele-control status --fleet-id adele-local --gateway-home /home/operator
 
 ### Kanban 카드 상태 조회
 
+Windows 기본 창의 **설정 → Gateway → 진단 → 아델 작업 카드 상태**에서 보드 식별자와 작업 ID를 각각 입력하고 **카드 조회**를 누른다. 조회는 입력한 플릿 대상의 해당 보드에서 한 번 수행한다. 응답의 플릿·조회 ID·보드·작업 ID가 일치하면 카드 상태와 공통 작업 상태, 서명 완료 승인 대상 여부, 완료 승인 영수증과 조회 시각을 표시한다. 수신된 영수증이 있으면 승인 이벤트 번호가 함께 표시된다. 구버전에서 영수증 필드를 제공하지 않는 경우, 제공했지만 승인 기록이 없는 경우, 카드가 없는 경우, 보드 자체를 확인할 수 없는 경우를 구분한다. 입력 대상을 바꾸면 이전 결과를 지운다.
+
 Windows에서 `hermes adele-control task-status --board default --task-id t_12345678 --request-id read-42`에 위 예시의 플릿·Gateway·WSL 대상 옵션을 붙여 호출한다. 보드와 카드 ID는 필수다. Gateway는 선택한 플릿 안의 기존 보드 DB를 읽기 전용으로 연다.
 
 `outcome=available`이면 `result.board`와 `result.task_id`가 요청과 일치한다. `result.task`에는 카드의 원래 `status`, 공통 `work_state`, 운영자 완료 승인 대상 여부인 `operator_review`, 마지막 카드 이벤트 번호 `last_event_id`가 들어간다. 운영자 승인 대상 카드가 검토 단계에 들어가면 `work_state`는 `awaiting_approval`이다. 읽을 수 있는 보드에 카드가 없으면 `task`는 `null`이다. 보드를 열 수 없거나 응답을 대조할 수 없으면 `outcome=unconfirmed`이다.

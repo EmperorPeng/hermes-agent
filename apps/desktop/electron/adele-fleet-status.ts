@@ -27,6 +27,22 @@ interface Target {
   gateway_home: string
 }
 
+interface TaskIdentity {
+  fleet: string
+  board: string
+  taskId: string
+  checkedAt: number
+}
+
+const cardStates = ['planned', 'in_progress', 'waiting', 'awaiting_approval', 'completed', 'archived', 'unknown'] as const
+type CardState = typeof cardStates[number]
+export type AdeleTaskStatus =
+  | { state: 'unconfigured'; configPath: string }
+  | { state: 'unconfirmed'; code: 'invalid_target' | 'gateway_unconfirmed' | 'invalid_task_target' | 'task_status_unavailable' }
+  | ({ state: 'not_found' } & TaskIdentity)
+  | ({ state: 'available'; status: string; workState: CardState; operatorReview: boolean;
+       approval: 'recorded' | 'not_recorded' | 'unsupported'; approvalEvent?: number } & TaskIdentity)
+
 const run = promisify(execFile)
 function targetName(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 256 &&
@@ -78,7 +94,7 @@ async function selectedTarget(userData: string): Promise<Target | Extract<AdeleF
   }
 }
 
-async function readControl(target: Target, action: 'status' | 'stop-receipt', args: string[]) {
+async function readControl(target: Target, action: 'status' | 'stop-receipt' | 'task-status', args: string[]) {
   const requestId = randomUUID()
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'WSLENV'))
   const wsl = path.join(process.env.SystemRoot || 'C:\\Windows', process.arch === 'ia32' ? 'Sysnative' : 'System32', 'wsl.exe')
@@ -103,6 +119,43 @@ async function readControl(target: Target, action: 'status' | 'stop-receipt', ar
     throw new Error('Unconfirmed result')
   }
   return envelope
+}
+
+export async function readAdeleTaskStatus(userData: string, board: unknown, taskId: unknown): Promise<AdeleTaskStatus> {
+  if (typeof board !== 'string' || board.length > 64 || !/^[a-z0-9]/.test(board) || /[^a-z0-9_-]/.test(board) ||
+      typeof taskId !== 'string' || !taskId.trim() || [...taskId].length > 256 ||
+      /[\p{C}\p{Z}]/u.test(taskId.replaceAll(' ', ''))) {
+    return { state: 'unconfirmed', code: 'invalid_task_target' }
+  }
+  const target = await selectedTarget(userData)
+  if ('state' in target) { return target }
+  try {
+    const { outcome, code, result } = await readControl(target, 'task-status', [`--board=${board}`, `--task-id=${taskId}`])
+    if (outcome !== 'available') {
+      return { state: 'unconfirmed', code: code === 'task_status_unavailable' ? code : 'gateway_unconfirmed' }
+    }
+    if (result.board !== board || result.task_id !== taskId) { throw new Error('Task identity mismatch') }
+    const identity = { fleet: target.fleet_id, board, taskId, checkedAt: Date.now() }
+    const task = result.task
+    if (task === null) { return { state: 'not_found', ...identity } }
+    if (!targetName(task?.status) || !cardStates.includes(task.work_state) || typeof task.operator_review !== 'boolean' ||
+        !(task.last_event_id === null || (Number.isSafeInteger(task.last_event_id) && task.last_event_id > 0))) {
+      throw new Error('Unconfirmed task state')
+    }
+    const base = { ...identity, status: task.status, workState: task.work_state, operatorReview: task.operator_review }
+    if (!Object.hasOwn(task, 'completion_receipt')) { return { state: 'available', ...base, approval: 'unsupported' } }
+    const receipt = task.completion_receipt
+    if (receipt === null) { return { state: 'available', ...base, approval: 'not_recorded' } }
+    if (!task.operator_review || !['done', 'archived'].includes(task.status) || !targetName(receipt?.request_id) ||
+        !Number.isSafeInteger(receipt.review_event_id) || !Number.isSafeInteger(receipt.event_id) ||
+        receipt.review_event_id < 1 || receipt.event_id <= receipt.review_event_id || receipt.event_id > task.last_event_id ||
+        ![receipt.review_digest, receipt.decision_sha256].every(v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v))) {
+      throw new Error('Unconfirmed task receipt')
+    }
+    return { state: 'available', ...base, approval: 'recorded', approvalEvent: receipt.event_id }
+  } catch {
+    return { state: 'unconfirmed', code: 'task_status_unavailable' }
+  }
 }
 
 export async function readAdeleFleetStatus(userData: string): Promise<AdeleFleetStatus> {
