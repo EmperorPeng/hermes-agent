@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import hashlib
 from html.parser import HTMLParser
 import json
+from math import ceil
 import re
 from urllib.parse import quote, urlencode
 
@@ -117,8 +118,9 @@ class OutlookSources:
             yield row, tuple(bounds)
 
     def busy_periods(self, start, end):
-        for _, bounds in self._calendar_intervals(start, end):
-            yield bounds
+        for row, bounds in self._calendar_intervals(start, end, ",responseStatus"):
+            if (row.get("responseStatus") or {}).get("response") != "declined":
+                yield bounds
 
     def attention_periods(self, start, end):
         for row, (begin, finish) in self._calendar_intervals(start, end, ",isOnlineMeeting,responseStatus"):
@@ -130,9 +132,9 @@ class OutlookSources:
                 mode = "meeting" if row.get("isOnlineMeeting") is True else "busy"
             else:
                 continue
-            left, right = int(max(start, begin).timestamp()), int(min(end, finish).timestamp())
+            left, right = max(start, begin), min(end, finish)
             if left < right:
-                yield (left, right, mode)
+                yield (int(left.timestamp()), ceil(right.timestamp()), mode)
 
     def find_mail(self, query, limit):
         if not query.strip():
