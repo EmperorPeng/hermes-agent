@@ -84,7 +84,7 @@ class GraphFiles:
         self._token = token
         self._opener = build_opener(_NoRedirect())
 
-    def _request(self, url, limit, *, graph=True, content=False, prefer=None, media_type=None):
+    def _request(self, url, limit, *, graph=True, content=False, prefer=None, media_type=None, meeting_query=None):
         parts = urlsplit(url)
         if graph:
             if not url.startswith(GRAPH + "/") or parts.netloc != "graph.microsoft.com" or parts.fragment:
@@ -101,8 +101,14 @@ class GraphFiles:
                     or not host.endswith((".sharepoint.com", ".1drv.com", ".onedrive.com"))):
                 raise ValueError("Graph returned an unsupported file download location")
             headers = {}
+        body = None
+        if meeting_query is not None:
+            if not graph or url != GRAPH + "/me/findMeetingTimes":
+                raise ValueError("Meeting availability can only be queried for the delegated organizer")
+            body = json.dumps(meeting_query).encode("utf-8")
+            headers["Content-Type"] = "application/json"
         try:
-            with self._opener.open(Request(url, headers=headers), timeout=30) as response:
+            with self._opener.open(Request(url, headers=headers, data=body), timeout=30) as response:
                 if response.status != 200:
                     raise ValueError(f"Unexpected file service response (HTTP {response.status})")
                 if media_type and response.headers.get_content_type() != media_type:
@@ -123,6 +129,14 @@ class GraphFiles:
         result = json.loads(self._request(url, _JSON_LIMIT, prefer=prefer))
         if not isinstance(result, dict):
             raise ValueError("Invalid Microsoft Graph response")
+        return result
+
+    def find_meeting_times(self, query):
+        data = self._request(GRAPH + "/me/findMeetingTimes", _JSON_LIMIT, meeting_query=query,
+                             prefer='outlook.timezone="UTC"', media_type="application/json")
+        result = json.loads(data)
+        if not isinstance(result, dict) or not isinstance(result.get("meetingTimeSuggestions"), list):
+            raise ValueError("Invalid meeting availability response")
         return result
 
     def require_user(self):

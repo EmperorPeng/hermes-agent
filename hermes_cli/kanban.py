@@ -219,6 +219,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence",
     "service-health-issues", "attach-service-health", "check-service-health",
     "inspect-outlook-work", "track-outlook-work", "review-outlook-work", "review-teams-work",
+    "find-meeting-times", "meeting-candidates",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
 })
 
@@ -963,6 +964,20 @@ def _cmd_import_drive_source(args: argparse.Namespace) -> int:
     with kbc.connect_closing() as conn:
         receipt = graph.capture(conn, args.task_id, args.drive_id, args.item_id, args.etag, _profile_author())
     _print_json(receipt, ascii=True)
+    return 0
+
+
+def _cmd_meeting_times(args):
+    from hermes_cli.kanban_meeting_times import card_candidates, review_meeting_times
+    pinned = os.environ.get("HERMES_TENANT")
+    if os.environ.get("HERMES_KANBAN_TASK") or (pinned and args.tenant != pinned):
+        raise ValueError("Use an operator session in the selected tenant")
+    if args.kanban_action == "find-meeting-times":
+        review_meeting_times(_graph_file_session, kbc.connect_closing, args.tenant, args.share_with_task)
+    else:
+        with kbc.connect_closing() as conn:
+            conn.execute("BEGIN")
+            _print_json(card_candidates(conn, args.task_id, args.tenant), ascii=True)
     return 0
 
 
@@ -2118,6 +2133,8 @@ _HANDLERS = {
     "track-todo": _cmd_track_todo,
     "find-outlook-meetings": _cmd_find_outlook_meetings,
     "review-teams-work": _cmd_review_teams_work,
+    "find-meeting-times": _cmd_meeting_times,
+    "meeting-candidates": _cmd_meeting_times,
     "find-teams-transcripts": _cmd_find_teams_transcripts,
     "import-teams-transcript": _cmd_import_teams_transcript,
     "import-outlook-source": _cmd_import_outlook_source,
@@ -2187,6 +2204,7 @@ Common subcommands:
 
 Use `/kanban review-outlook-work mail` or `meeting` for local Outlook review instructions.
 Use `/kanban review-teams-work -h` for personal commitments from a meeting transcript.
+Use `/kanban find-meeting-times --tenant TENANT` to coordinate required participants' calendars.
 Run `/kanban <subcommand> -h` for arguments. \
 Read-only commands are safe while an agent is running.\
 """
@@ -2252,6 +2270,13 @@ def run_slash(rest: str) -> str:
 
     if getattr(args, "kanban_action", None) == "record-project-entry":
         return "Pipe the entry JSON into hermes kanban record-project-entry CUSTOMER PROJECT --tenant TENANT in a local terminal."
+
+    if getattr(args, "kanban_action", None) == "find-meeting-times":
+        return ("로컬 터미널에서 근무시간과 참여자를 선택하세요. 로그인된 Azure CLI 예시:\n"
+                "az account get-access-token --resource-type ms-graph --query accessToken -o tsv "
+                "| hermes kanban find-meeting-times --tenant TENANT\n"
+                "업무 카드에서 다시 보려면 --share-with-task TASK_ID를 추가하고 기록을 확인한 뒤 "
+                "/kanban meeting-candidates TASK_ID --tenant TENANT를 사용하세요.")
 
     if getattr(args, "kanban_action", None) == "review-teams-work":
         return ("Teams 회의 약속은 로컬 터미널에서 검토하세요. 로그인된 Azure CLI 예시:\n"

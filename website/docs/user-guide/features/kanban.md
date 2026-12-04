@@ -168,7 +168,30 @@ They also coexist inside one run. A kanban task executes in an isolated managed 
 
 ## Track personal commitments
 
-For an interactive review, open a local terminal with an already signed-in,
+To coordinate a Microsoft 365 meeting, start with `/kanban find-meeting-times --tenant TENANT`
+in chat or use this command in the local operator terminal:
+
+```powershell
+az account get-access-token --resource-type ms-graph --query accessToken -o tsv | hermes kanban find-meeting-times --tenant TENANT
+```
+
+Use the signed-in organizer's work or school account and a delegated token with
+`Calendars.Read.Shared` plus access to the signed-in account and organization
+identities. Select the Entra organization GUID or its `outlook_work_organizations`
+alias. Enter the required participants, duration and one or more working windows
+with UTC offsets. Confirm the addresses and windows before submitting the
+availability search. Hermes accepts suggestions inside those windows only when
+the organizer and every requested address are explicitly free. A missing or
+unknown calendar can leave the search with no confirmed candidates.
+The query uses attendees' primary calendars and work hours. [Microsoft Graph meeting-time suggestions](https://learn.microsoft.com/en-us/graph/api/user-findmeetingtimes?view=graph-rest-1.0)
+
+To consult options later, add `--share-with-task TASK_ID` and confirm after
+reviewing the results. Then use `/kanban meeting-candidates TASK_ID --tenant TENANT`
+in chat. The card keeps the check time, candidate intervals, duration and attendee
+count. This is a snapshot; availability may change. The organizer books the
+chosen time separately.
+
+For an interactive Outlook commitment review, open a local terminal with an already signed-in,
 delegated Microsoft Graph token provider. With Azure CLI, use:
 
 ```powershell
