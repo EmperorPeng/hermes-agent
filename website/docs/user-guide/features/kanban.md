@@ -208,6 +208,19 @@ returns the existing card and identifies a later source revision. Use `update-wo
 set a local deadline or priority. If a task moves lists, select the new source and use
 `--task-id` to attach it to the same card. All To Do access uses Graph reads.
 
+Pipe the original account's delegated token to `hermes kanban check-work-sources TASK_ID
+[--tenant TENANT]` to compare the card's recorded To Do and Planner sources with Microsoft.
+Each result includes its stored revision. A successful comparison also shows the observed
+revision and reports `unchanged`, `changed`, or `unversioned` for a source without a baseline.
+Changed and unversioned items include the current task metadata for review beside the card evidence.
+`unassigned` means Planner returned the same task and plan with a readable assignment map
+that excludes the signed-in user. HTTP 401 and 403 report authentication and access failures.
+HTTP 404 reports `not_found_or_inaccessible`; disappearance, a move and loss of visibility
+can require investigation. HTTP 410 reports that the recorded address is gone.
+Failure to read the signed-in identity is identified separately. Sources recorded for another
+account report `different_account`. This check leaves the card, its closure state and its
+recorded evidence intact.
+
 `hermes kanban track-work` accepts a JSON object on standard input. Use a stable action key
 for each distinct promise or request within the same source item. For example:
 

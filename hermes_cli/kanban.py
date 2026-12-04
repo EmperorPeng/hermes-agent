@@ -1217,6 +1217,17 @@ def _cmd_work_detail(args):
     return 0
 
 
+def _cmd_check_work_sources(args):
+    from hermes_cli.kanban_work_sources import compare_sources, tracked_sources
+
+    with kbc.connect_closing() as conn:
+        conn.execute("BEGIN")
+        sources = tracked_sources(conn, args.task_id, args.tenant)
+    results = compare_sources(_graph_file_session(), sources) if sources else []
+    _print_json({"task_id": args.task_id, "tenant": args.tenant, "sources": results}, ascii=True)
+    return 0
+
+
 def _cmd_update_work(args):
     from hermes_cli.kanban_commitments import update
     _worker_run_id_for(args.task_id)
@@ -1838,6 +1849,7 @@ _HANDLERS = {
     "work-attention-calendar": _cmd_work_attention,
     "work-plan": _cmd_work_plan,
     "work-detail": _cmd_work_detail,
+    "check-work-sources": _cmd_check_work_sources,
     "support-log": _cmd_support_log,
     "support-status": _cmd_support_status,
     "support-brief": _cmd_support_brief,

@@ -356,6 +356,8 @@ _SPECS = [
     _cmd("track-todo", [_arg("user_id"), _arg("list_id"), _arg("item_id"), *_TRACK_EXTERNAL],
          help="Track one selected To Do revision on the local board (delegated Graph token on stdin)"),
     _cmd("work-detail", [_TASK_ID, _TENANT], help="Show a tracked commitment and its source evidence"),
+    _cmd("check-work-sources", [_TASK_ID, _TENANT],
+         help="Compare recorded To Do and Planner source revisions using a delegated Graph token on stdin"),
     _cmd("work-attention", [_TENANT, _arg("--watch", action="store_true", help="Stream locally until interrupted"),
          _arg("--hours", type=int, default=24), _arg("--gap-minutes", type=int, default=15),
          _arg("--interval", type=int, default=30, help="Seconds between board change checks")],
