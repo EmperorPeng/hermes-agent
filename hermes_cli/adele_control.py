@@ -9,12 +9,14 @@ import re
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
+import time
 from typing import Any
 
 _PROTOCOL = "adele-control-v1"
 _VERBS = {
     "status": "adele-stop-status",
     "task-status": "adele-task-status",
+    "task-review": "adele-task-review",
     "stop": "adele-emergency-stop",
     "review": "adele-recovery-review",
     "rearm": "adele-rearm",
@@ -22,7 +24,7 @@ _VERBS = {
     "reconcile-tool": "adele-tool-dispatch-reconcile",
     "observe-tool-exit": "adele-tool-exit-observe",
 }
-_READ_ACTIONS = {"status", "task-status"}
+_READ_ACTIONS = {"status", "task-status", "task-review"}
 _MAX_REQUEST = 16 * 1024
 _MAX_REPLY = 512 * 1024
 _EXIT_STATUS = {"available": 0, "accepted": 0, "rejected": 1, "unconfirmed": 1, "invalid_request": 2}
@@ -116,7 +118,10 @@ def _local_request(args, params) -> dict:
             return _response(args, params, "unconfirmed", code="status_request_unverified")
         if _available_status(args.action, params, result):
             return _response(args, params, "available", result=result)
-        code = "task_status_unavailable" if args.action == "task-status" else "stop_state_unavailable"
+        code = {"task-status": "task_status_unavailable", "task-review": "task_review_unavailable"}.get(
+            args.action, "stop_state_unavailable")
+        if args.action == "task-review" and result.get("code") == "review_key_unavailable":
+            code = "review_key_unavailable"
         return _response(args, params, "unconfirmed", code=code)
     if result.get("request_id") == params["request_id"]:
         if result.get("status") == "accepted":
@@ -158,7 +163,11 @@ def _available_status(action, params, result) -> bool:
         return False
     if action == "status":
         return "stop" in result and (result["stop"] is None or _valid_stop_state(result["stop"]))
-    if result.get("board") != params["board"] or result.get("task_id") != params["task_id"] or "task" not in result:
+    if result.get("board") != params["board"] or result.get("task_id") != params["task_id"]:
+        return False
+    if action == "task-review":
+        return result.get("key_id") == params["key_id"] and _valid_proposal(result.get("proposal"), params)
+    if "task" not in result:
         return False
     task = result["task"]
     if task is None:
@@ -173,6 +182,26 @@ def _available_status(action, params, result) -> bool:
         return False
     return (task.get("work_state") == card_work_state(task["status"], task["operator_review"])
             and _valid_completion_receipt(task))
+
+
+def _valid_proposal(draft, query) -> bool:
+    from hermes_cli.kanban_operator_review import review_digest
+
+    if not isinstance(draft, dict) or not isinstance(review := draft.get("review"), dict):
+        return False
+    card, sign = review.get("card"), draft.get("sign")
+    if (not isinstance(card, dict) or card.get("id") != query["task_id"] or card.get("status") != "review"
+            or card.get("operator_review") != 1 or not isinstance(sign, dict) or sign.get("protocol") != "adele-stop-v1"
+            or sign.get("verb") != "adele-kanban-completion-approve"):
+        return False
+    decision = sign.get("params")
+    identity = {"fleet_id", "board", "task_id", "key_id"}
+    if (not isinstance(decision, dict) or set(decision) != identity | {"request_id", "review_digest", "valid_until"}
+            or any(decision[k] != query[k] for k in identity) or not valid_status_request_id(decision["request_id"])):
+        return False
+    expires = decision["valid_until"]
+    return (isinstance(expires, str) and re.fullmatch(r"[0-9]{1,12}", expires) is not None
+            and int(time.time()) < int(expires) and decision["review_digest"] == review_digest(review))
 
 
 def _valid_completion_receipt(task) -> bool:
@@ -252,8 +281,10 @@ def _forward_to_wsl(args, params) -> dict:
         ]
         if args.action in _READ_ACTIONS and "request_id" in params:
             command.append(f"--request-id={params['request_id']}")
-        if args.action == "task-status":
+        if args.action in ("task-status", "task-review"):
             command.extend([f"--board={params['board']}", f"--task-id={params['task_id']}"])
+        if args.action == "task-review":
+            command.append(f"--key-id={params['key_id']}")
         body = b"" if args.action in _READ_ACTIONS else json.dumps(
             params, ensure_ascii=False, separators=(",", ":"),
         ).encode("utf-8", errors="backslashreplace")
@@ -281,7 +312,13 @@ def _execute(args) -> dict:
         if args.action not in _READ_ACTIONS or not valid_status_request_id(args.request_id):
             return _response(args, params, "invalid_request", code="invalid_status_request_id")
         params["request_id"] = args.request_id
-    if args.action == "task-status":
+    if args.action == "task-review":
+        if not _identifier(args.key_id) or not args.key_id.isprintable():
+            return _response(args, params, "invalid_request", code="invalid_review_key")
+        params["key_id"] = args.key_id
+    elif args.key_id is not None:
+        return _response(args, params, "invalid_request", code="invalid_review_key")
+    if args.action in ("task-status", "task-review"):
         if not valid_task_target(args.board, args.task_id):
             return _response(args, params, "invalid_request", code="invalid_task_target")
         params.update(board=args.board, task_id=args.task_id)
@@ -316,8 +353,9 @@ def _add_arguments(parser) -> None:
     parser.add_argument("action", choices=_VERBS, help="Signed mutations read a JSON object from stdin")
     parser.add_argument("--fleet-id", required=True, help="Fleet identity configured by the operator")
     parser.add_argument("--request-id", help="Optional correlation ID for a status query")
-    parser.add_argument("--board", help="Explicit Kanban board slug for task-status")
-    parser.add_argument("--task-id", help="Kanban card ID for task-status")
+    parser.add_argument("--board", help="Explicit Kanban board slug for a card query")
+    parser.add_argument("--task-id", help="Kanban card ID for a card query")
+    parser.add_argument("--key-id", help="Configured operator key ID for task-review")
     parser.add_argument("--gateway-home", required=True, help="Absolute Linux home served by the target Gateway")
     parser.add_argument("--wsl-distro", help="Explicit WSL distribution for a Windows invocation")
     parser.add_argument("--wsl-user", help="Non-root Linux account for the WSL invocation")

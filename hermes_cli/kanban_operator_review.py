@@ -31,10 +31,8 @@ def _completion_receipt(conn, fleet_id, task_id):
             "decision_sha256": review_digest(decision)}
 
 
-def read_task_status(fleet_root: Path, fleet_id: str, board: str, task_id: str) -> dict | None:
-    """Read card state and its event cursor from one snapshot of the selected fleet board."""
+def fleet_board_path(fleet_root: Path, board: str) -> Path:
     from hermes_cli import kanban_db as kb
-    from session_rules.work_state import card_work_state
 
     if kb._require_slug(board) != board:
         raise ValueError("Expected a canonical Kanban board slug")
@@ -43,6 +41,14 @@ def read_task_status(fleet_root: Path, fleet_id: str, board: str, task_id: str) 
     path = kb.kanban_db_path(board).resolve(strict=True)
     if not home.is_relative_to(fleet_root) or path != expected or not path.is_file():
         raise ValueError("Unable to identify the requested fleet board")
+    return path
+
+
+def read_task_status(fleet_root: Path, fleet_id: str, board: str, task_id: str) -> dict | None:
+    """Read card state and its event cursor from one snapshot of the selected fleet board."""
+    from session_rules.work_state import card_work_state
+
+    path = fleet_board_path(fleet_root, board)
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as conn:
         conn.execute("BEGIN")
         columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
@@ -99,16 +105,29 @@ def review_digest(review):
     return hashlib.sha256(data).hexdigest()
 
 
-def proposal(review, fleet_id, key_id):
+def proposal(review, fleet_id, key_id, *, board=None):
     from gateway.adele_stop_control import KANBAN_APPROVE_VERB
     params = {"request_id": uuid.uuid4().hex, "fleet_id": fleet_id, "key_id": key_id,
               "task_id": review["card"]["id"], "review_digest": review_digest(review),
               "valid_until": str(int(time.time()) + 900)}
+    if board is not None:
+        params["board"] = board
     return {"review": review, "sign": {"protocol": "adele-stop-v1", "verb": KANBAN_APPROVE_VERB, "params": params}}
+
+
+def read_completion_proposal(root, fleet_id, board, task_id, key_id):
+    path = fleet_board_path(root, board)
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")
+        review = snapshot(conn, task_id)
+    return proposal(review, fleet_id, key_id, board=board)
 
 
 def require_current(review, params):
     now = int(time.time())
+    if "board" in params and str(fleet_board_path(get_default_hermes_root().resolve(), params["board"])) != review["board"]:
+        raise OperatorReviewRequired("The decision names a different board.")
     if (params["task_id"] != review["card"]["id"] or params["review_digest"] != review_digest(review)
             or not now < int(params["valid_until"]) <= now + 900):
         raise OperatorReviewRequired("The review changed or the signature expired. Open a new completion review.")

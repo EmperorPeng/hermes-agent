@@ -28,6 +28,7 @@ from persistence.authority.adele_stop import (
 
 STATUS_VERB = "adele-stop-status"
 TASK_STATUS_VERB = "adele-task-status"
+TASK_REVIEW_VERB = "adele-task-review"
 STOP_VERB = "adele-emergency-stop"
 REARM_VERB = "adele-rearm"
 REVIEW_VERB = "adele-recovery-review"
@@ -102,6 +103,8 @@ def _authorize(root: Path, verb: str, params: dict) -> tuple[str, dict, dict]:
 
     envelope_fields = {"fleet_id", "key_id", "signature"}
     fields = _FIELDS[verb]
+    if verb == KANBAN_APPROVE_VERB and "board" in params:
+        fields = fields | {"board"}
     if verb == TOOL_RECONCILE_VERB and "exit_observation_id" in params:
         fields = fields | {"exit_observation_id"}
     if set(params) != fields | envelope_fields:
@@ -196,11 +199,13 @@ def register_control_verbs(server, home: Path) -> None:
                 "gateway_work": asdict(gateway_work_observation(state, observations, required_homes)),
                 "observations_digest": gateway_observation_digest(observations) if observations else None}
 
-    def task_status(params, _peer):
+    def task_query(params, *, review=False):
         from hermes_cli.adele_control import valid_status_request_id, valid_task_target
-        from hermes_cli.kanban_operator_review import read_task_status
+        from hermes_cli.kanban_operator_review import read_completion_proposal, read_task_status
 
         required = {"fleet_id", "board", "task_id"}
+        if review:
+            required.add("key_id")
         if (set(params) - {"request_id"} != required or not valid_task_target(params["board"], params["task_id"])
                 or ("request_id" in params and not valid_status_request_id(params["request_id"]))):
             raise ValueError("Invalid Adele task status query")
@@ -210,6 +215,13 @@ def register_control_verbs(server, home: Path) -> None:
             return {"state": "unavailable", "code": "target_unverified"}
         identity = dict(params)
         try:
+            if review:
+                key_id = params["key_id"]
+                key = policy["keys"].get(key_id) if isinstance(key_id, str) else None
+                if not isinstance(key, dict) or key.get(KANBAN_APPROVE_VERB) is not True:
+                    return {"state": "unavailable", "code": "review_key_unavailable", **identity}
+                draft = read_completion_proposal(root, policy["fleet_id"], params["board"], params["task_id"], key_id)
+                return {"state": "available", "proposal": draft, **identity}
             task = read_task_status(root, policy["fleet_id"], params["board"], params["task_id"])
         except (ValueError, OSError, RuntimeError, sqlite3.Error):
             return {"state": "unavailable", "code": "task_status_unavailable", **identity}
@@ -279,7 +291,8 @@ def register_control_verbs(server, home: Path) -> None:
 
     server.private_handlers.update({
         STATUS_VERB: status,
-        TASK_STATUS_VERB: task_status,
+        TASK_STATUS_VERB: lambda params, _peer: task_query(params),
+        TASK_REVIEW_VERB: lambda params, _peer: task_query(params, review=True),
         STOP_VERB: lambda params, _peer: mutate(STOP_VERB, params),
         REVIEW_VERB: lambda params, _peer: mutate(REVIEW_VERB, params),
         REARM_VERB: lambda params, _peer: mutate(REARM_VERB, params),
