@@ -120,6 +120,8 @@ def track(conn, data, *, board=None):
             card = kb.get_task(conn, existing["task_id"])
             if not card or (card.tenant or "") != tenant:
                 raise ValueError("The original source is linked to a card outside the selected scope")
+            if category != "routine" and not card.operator_review:
+                raise ValueError("Update the existing task's category before treating it as customer or important project work")
             if link and existing["task_id"] != link:
                 raise ValueError("This source action already belongs to another task")
             return {"result": "existing", "task_id": existing["task_id"], "recorded_revision": existing["revision"],
@@ -173,11 +175,12 @@ def detail(conn, task_id, tenant=None):
     item = commitment_snapshot(conn, task_id)
     if not task or not item or item["owner"] != _owner() or (task.tenant or "") != (tenant or ""):
         raise ValueError("Personal task not found in the selected profile and tenant")
-    return {**item, "title": task.title, "status": task.status, "importance": task.priority, "tenant": task.tenant}
+    return {**item, "title": task.title, "status": task.status, "importance": task.priority,
+            "operator_review": task.operator_review, "tenant": task.tenant}
 
 
 def update(conn, task_id, changes, tenant=None):
-    fields = {"importance", "urgency", "due_at", "estimate_minutes", "awaiting_reply_from"}
+    fields = {"importance", "urgency", "due_at", "estimate_minutes", "awaiting_reply_from", "category"}
     if not isinstance(changes, dict) or not changes or changes.keys() - fields:
         raise ValueError("Specify planning fields to update: " + ", ".join(sorted(fields)))
     with kb.write_txn(conn):
@@ -186,9 +189,14 @@ def update(conn, task_id, changes, tenant=None):
             raise ValueError("Only open commitments can be updated")
         values = _planning(changes)
         values["importance"] = _integer(changes.get("importance", 0), "importance", 0, 3)
+        values["category"] = changes.get("category", item["category"])
+        if values["category"] not in CATEGORIES:
+            raise ValueError("Choose a supported commitment category")
         edited = {key: values[key] for key in changes if item[key] != values[key]}
         if "importance" in edited:
             conn.execute("UPDATE tasks SET priority=? WHERE id=?", (edited["importance"], task_id))
+        if "category" in edited and values["category"] != "routine":
+            conn.execute("UPDATE tasks SET operator_review=1 WHERE id=?", (task_id,))
         columns = [key for key in edited if key != "importance"]
         if columns:
             conn.execute("UPDATE task_commitments SET " + ",".join(key + "=?" for key in columns) + " WHERE task_id=?",
@@ -198,13 +206,53 @@ def update(conn, task_id, changes, tenant=None):
         return detail(conn, task_id, tenant)
 
 
+def correct_source(conn, task_id, change, tenant=None):
+    if not isinstance(change, dict) or "expected_revision" not in change:
+        raise ValueError("Provide the recorded expected_revision (null for an unversioned source)")
+    if change.keys() - {"source", "expected_revision", "task_id", "evidence", "reason"}:
+        raise ValueError("Unrecognized source correction field")
+    reason = kb.redact_review_value(_text(change.get("reason"), "correction reason", 2000))
+    destination = _identity(change.get("task_id", task_id), "destination task")
+    with kb.write_txn(conn):
+        old_task = detail(conn, task_id, tenant)
+        new_task = old_task if destination == task_id else detail(conn, destination, tenant)
+        identity, revision = _source(conn, change.get("source"), tenant or "", None)
+        key = (_owner(), tenant or "", *identity)
+        current = conn.execute("SELECT task_id, revision, evidence FROM task_commitment_sources WHERE " + _SOURCE_KEY,
+                               key).fetchone()
+        if not current:
+            raise ValueError("Source action not found in the selected profile and tenant")
+        if "revision" not in change["source"] and change["source"].get("provider") != "outlook-attachment":
+            revision = change["expected_revision"]
+        if revision is not None:
+            revision = _identity(revision, "revision")
+        evidence = kb.redact_review_value(_text(change.get("evidence", current["evidence"]), "evidence", 2000))
+        if tuple(current) == (destination, revision, evidence):
+            return {"result": "unchanged", "task_id": destination, "revision": revision}
+        if current["task_id"] != task_id or current["revision"] != change["expected_revision"]:
+            raise ValueError("Source association or revision changed. Read work-detail before correcting it.")
+        if any(task["status"] in ("done", "archived") for task in (old_task, new_task)):
+            raise ValueError("Only open commitments can have their source associations corrected")
+        if old_task["operator_review"] and not new_task["operator_review"]:
+            raise ValueError("Choose a destination that also requires signed closure")
+        conn.execute("UPDATE task_commitment_sources SET task_id=?, revision=?, evidence=? WHERE " + _SOURCE_KEY,
+                     (destination, revision, evidence, *key))
+        audit = {"owner": _owner(), "reason": reason, "provider": identity[0], "container_id": identity[1],
+                 "item_id": identity[2], "action_key": identity[3], "previous_task": task_id, "task_id": destination,
+                 "previous_revision": current["revision"], "revision": revision}
+        for affected in dict.fromkeys((task_id, destination)):
+            kb._append_event(conn, affected, "commitment_source_corrected", audit)
+        return {"result": "corrected", "task_id": destination, "revision": revision}
+
+
 def briefing(conn, *, tenant=None, horizon_hours=24, now=None):
     horizon = _integer(horizon_hours, "horizon_hours", 1, 24 * 366) * 3600
     now = int(time.time()) if now is None else now
     owner = _owner()
     rows = conn.execute(
         "SELECT t.id, t.title, t.status, t.assignee, t.priority AS importance, t.operator_review, c.category, c.urgency, "
-        "c.due_at, c.estimate_minutes, c.awaiting_reply_from FROM tasks t JOIN task_commitments c ON c.task_id=t.id "
+        "c.due_at, c.estimate_minutes, c.awaiting_reply_from, EXISTS(SELECT 1 FROM task_commitment_sources s "
+        "WHERE s.task_id=t.id) AS has_source FROM tasks t JOIN task_commitments c ON c.task_id=t.id "
         "WHERE c.owner=? AND COALESCE(t.tenant,'')=? AND t.status NOT IN ('done','archived') ORDER BY t.id",
         (owner, tenant or ""),
     )
@@ -214,6 +262,8 @@ def briefing(conn, *, tenant=None, horizon_hours=24, now=None):
         due = item["due_at"]
         estimate = item["estimate_minutes"]
         flags = []
+        if not item["has_source"]:
+            flags.append("needs_source")
         if due is not None:
             if due < now:
                 flags.append("overdue")

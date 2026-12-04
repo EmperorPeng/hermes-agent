@@ -324,6 +324,7 @@ _SPECS = [
     _cmd("track-work", help="Register an identified personal commitment from JSON on stdin"),
     _cmd("work-detail", [_TASK_ID, _TENANT], help="Show a tracked commitment and its source evidence"),
     _cmd("update-work", [_TASK_ID, _TENANT], help="Update planning or reply tracking from JSON on stdin"),
+    _cmd("correct-work-source", [_TASK_ID, _TENANT], help="Correct a source revision, evidence or task link from JSON on stdin"),
     _cmd("work-brief", [_TENANT, _arg("--hours", type=int, default=24, help="Upcoming deadline window in hours")],
          help="List personal work, deadline risks, outstanding replies, clarification and approvals"),
     _cmd("work-plan", [_arg("start", help="Working interval start including UTC offset"),

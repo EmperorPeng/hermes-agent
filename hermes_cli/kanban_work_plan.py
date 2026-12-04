@@ -47,6 +47,9 @@ def propose(start, end, periods, brief):
     planned, deferred = [], []
     for item in brief["items"]:
         row = {"task_id": item["id"], "title": item["title"], "due_at": item["due_at"], "flags": item["flags"]}
+        if "needs_source" in item["flags"]:
+            deferred.append({**row, "reason": "needs_source"})
+            continue
         if "delegated" in item["flags"]:
             deferred.append({**row, "reason": "delegated", "assignee": item["assignee"]})
             continue

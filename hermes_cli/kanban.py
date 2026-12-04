@@ -211,7 +211,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "import-document-source",
-    "import-drive-source", "import-outlook-source", "track-work", "update-work",
+    "import-drive-source", "import-outlook-source", "track-work", "update-work", "correct-work-source",
     "gc",
 })
 
@@ -986,6 +986,8 @@ def _work_input():
 
 def _cmd_track_work(args):
     from hermes_cli.kanban_commitments import track
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Personal work intake requires an orchestrator or an operator session")
     data = _work_input()
     with kbc.connect_closing() as conn:
         _print_json(track(conn, data), ascii=True)
@@ -1033,6 +1035,16 @@ def _cmd_update_work(args):
     changes = _work_input()
     with kbc.connect_closing() as conn:
         _print_json(update(conn, args.task_id, changes, args.tenant), ascii=True)
+    return 0
+
+
+def _cmd_correct_work_source(args):
+    from hermes_cli.kanban_commitments import correct_source
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Source reassignment requires an operator session")
+    change = _work_input()
+    with kbc.connect_closing() as conn:
+        _print_json(correct_source(conn, args.task_id, change, args.tenant), ascii=True)
     return 0
 
 
@@ -1572,6 +1584,7 @@ _HANDLERS = {
     "work-plan": _cmd_work_plan,
     "work-detail": _cmd_work_detail,
     "update-work": _cmd_update_work,
+    "correct-work-source": _cmd_correct_work_source,
     "save-document": _cmd_save_document,
     "schedule": _cmd_schedule, "unblock": _cmd_unblock,
     "request-review": _cmd_request_review, "request-changes": _cmd_request_changes,

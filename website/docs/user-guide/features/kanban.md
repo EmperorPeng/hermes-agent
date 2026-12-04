@@ -200,6 +200,14 @@ for the source evidence. Pipe a partial JSON object to `update-work TASK_ID` to 
 fields or record `awaiting_reply_from`. Send `{"awaiting_reply_from":null}` when the reply arrives.
 Use the corresponding `--tenant` when reading or updating a tenant-scoped commitment.
 
+If a routine item becomes customer work, update its `category` to `customer` or
+`important-project` to turn on signed closure. To correct a source, read its source key and
+revision with `work-detail`, then pipe a JSON object to `correct-work-source OLD_TASK_ID`.
+Include `source`, `expected_revision` (null for unversioned sources), and `reason`. Supply
+the destination `task_id` to move the link, a new source `revision` to acknowledge changed
+material, or `evidence` to correct the recorded rationale. Both open cards retain the correction
+in their history. A card left without a source appears in the briefing for reconciliation.
+
 With the Kanban toolset enabled in a chat profile, the orchestrator can call `kanban_track_work`
 and `kanban_work_brief`. For a request in the current gateway message, use
 `{"provider":"current-message","action_key":"send-schedule"}` as the source. Hermes takes
