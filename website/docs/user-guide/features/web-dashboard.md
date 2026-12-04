@@ -1495,6 +1495,9 @@ The sidebar widget shows `Logged in as <user_id…> via nous` with a logout icon
 ### Audit log
 
 Every login start, success, failure, and session-verify failure is written as a JSON line to `$HERMES_HOME/logs/dashboard-auth.log`. Sensitive fields (`access_token`, `refresh_token`, `code`, `code_verifier`, `state`, `Authorization` header) are redacted before logging.
+The gateway checks each served profile's current and rotated dashboard-auth logs hourly.
+It removes recognized audit events older than 180 days by their event timestamps.
+Size-based log rotation can retire a backup earlier on high-volume dashboards.
 
 ### Custom providers
 
