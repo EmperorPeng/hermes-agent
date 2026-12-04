@@ -7281,6 +7281,12 @@ def _require_local_auxiliary_client(client, base_url):
         raise ModelRouteDenied("Adèle could not bind the automatic request to the configured local HTTP origin")
 
 
+def resolve_local_auxiliary_task_route(task: str, main_runtime: dict[str, Any]):
+    """Resolve a detached automatic worker's task route without constructing a provider client."""
+    with local_model_scope():
+        return resolve_local_auxiliary_route(*_resolve_task_provider_model(task), main_runtime)
+
+
 def _prepare_aux_request(
     task: Optional[str], *, provider: Optional[str], model: Optional[str], base_url: Optional[str],
     api_key: Optional[str], main_runtime: dict[str, Any], messages: list,

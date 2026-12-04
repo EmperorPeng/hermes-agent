@@ -239,6 +239,10 @@ async def run_codex_hygiene_compaction(
         # native = app-server compacts itself; off = operator disabled. Local fallback can't shrink the thread.
         return f"skipped:mode={mode}"
 
+    from agent.adele_model_policy import codex_app_server_refusal
+    if codex_app_server_refusal():
+        return "skipped:local-model-required"
+
     agent = _cached_agent_for_hygiene(gateway, session_key)
     if agent is None or agent is _AGENT_PENDING_SENTINEL:
         # No live agent → no live thread; a detached mirror-only rewrite is the no-op this exists to remove.
