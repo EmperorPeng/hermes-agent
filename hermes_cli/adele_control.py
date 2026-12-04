@@ -604,8 +604,48 @@ def _stop_status(args, correlation) -> dict:
                      result=reply.get("result") or {"stop_request_id": query["stop_request_id"]})
 
 
+def _prepare_codex_reconciliation(args, params) -> dict:
+    from hermes_cli.adele_codex_evidence import terminal_status
+
+    query = {"fleet_id": args.fleet_id, "request_id": params.get("request_id") or uuid4().hex}
+    reader = argparse.Namespace(**{**vars(args), "action": "status"})
+    reply = _forward_to_wsl(reader, query) if os.name == "nt" else _local_request(reader, query)
+    if reply["outcome"] != "available":
+        return _response(args, query, reply["outcome"], code=reply.get("code"))
+    hold = reply["result"].get("codex_usage")
+    if not isinstance(hold, dict) or hold.get("state") != "pending" or hold.get("hold_id") != args.hold_id:
+        return _response(args, query, "unconfirmed", code="pending_hold_unconfirmed")
+    if not hold.get("turn_id"):
+        return _response(args, query, "unconfirmed", code="provider_turn_unidentified")
+    try:
+        if sys.stdin.isatty():
+            raise ValueError("Supply one terminal event on stdin")
+        limit = 1024 * 1024
+        raw = sys.stdin.buffer.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("Terminal event exceeds its size limit")
+        event = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_json_object)
+    except (ValueError, OSError, RecursionError):
+        return _response(args, query, "invalid_request", code="invalid_terminal_event")
+    state = terminal_status(hold, event)
+    if state is None:
+        return _response(args, query, "unconfirmed", code="terminal_event_mismatch")
+    unsigned = {**query, "key_id": params["key_id"], "hold_id": args.hold_id,
+                "evidence_ref": "sha256:" + hashlib.sha256(raw).hexdigest()}
+    return _response(args, query, "prepared", result={
+        "operation": hold["operation"], "terminal_status": state, "turn_id": hold["turn_id"],
+        "sign": {"protocol": "adele-stop-v1", "verb": _VERBS["reconcile-codex"], "params": unsigned},
+    })
+
+
 def _execute(args) -> dict:
     params = {}
+    prepare_codex = args.action == "reconcile-codex-prepare"
+    if prepare_codex:
+        if not isinstance(args.hold_id, str) or not re.fullmatch(r"[0-9a-f]{32}", args.hold_id):
+            return _response(args, params, "invalid_request", code="invalid_hold_id")
+    elif getattr(args, "hold_id", None) is not None:
+        return _response(args, params, "invalid_request", code="invalid_hold_id")
     if args.action != "work-measurements" and getattr(args, "history_days", None) is not None:
         return _response(args, params, "invalid_request", code="invalid_target")
     if args.action != "card-project-records" and getattr(args, "record_mode", None) is not None:
@@ -635,10 +675,11 @@ def _execute(args) -> dict:
     elif profile is not None:
         return _response(args, params, "invalid_request", code="invalid_target")
     if args.request_id is not None:
-        if args.action not in _READ_ACTIONS | {"approval-status", "stop-status"} | _RUN_PROPOSALS.keys() or not valid_status_request_id(args.request_id):
+        queries = _READ_ACTIONS | {"approval-status", "stop-status", "reconcile-codex-prepare"} | _RUN_PROPOSALS.keys()
+        if args.action not in queries or not valid_status_request_id(args.request_id):
             return _response(args, params, "invalid_request", code="invalid_status_request_id")
         params["request_id"] = args.request_id
-    if args.action in ("task-review", "stop-receipt") or args.action in _RUN_PROPOSALS:
+    if prepare_codex or args.action in ("task-review", "stop-receipt") or args.action in _RUN_PROPOSALS:
         if not _identifier(args.key_id) or not args.key_id.isprintable():
             return _response(args, params, "invalid_request", code="invalid_review_key")
         params["key_id"] = args.key_id
@@ -683,6 +724,8 @@ def _execute(args) -> dict:
             return _response(args, params, "invalid_request", code="missing_wsl_target")
     elif os.name != "posix" or any(selectors) or os.geteuid() == 0:
         return _response(args, params, "invalid_request", code="unsupported_local_target")
+    if prepare_codex:
+        return _prepare_codex_reconciliation(args, params)
     if args.action == "approval-status":
         return _approval_status(args, params)
     if args.action == "stop-status":
@@ -716,7 +759,7 @@ def command(args) -> int:
 
 
 def _add_arguments(parser) -> None:
-    parser.add_argument("action", choices=(*_VERBS, "approval-status", "stop-status", *_RUN_PROPOSALS),
+    parser.add_argument("action", choices=(*_VERBS, "approval-status", "stop-status", "reconcile-codex-prepare", *_RUN_PROPOSALS),
                         help="Supply signed requests for mutations, approval-status, stop-status and task-stop-check on stdin")
     parser.add_argument("--fleet-id", required=True, help="Fleet identity configured by the operator")
     parser.add_argument("--request-id", help="Optional correlation ID for a query or a locally prepared proposal")
@@ -732,6 +775,7 @@ def _add_arguments(parser) -> None:
     parser.add_argument("--key-id", help="Operator key for task-review, stop-receipt or a locally prepared proposal")
     parser.add_argument("--stop-request-id", help="Original emergency stop request ID for stop-receipt")
     parser.add_argument("--reason-sha256", help="Original stop reason SHA-256 for stop-receipt")
+    parser.add_argument("--hold-id", help="Pending reservation for reconcile-codex-prepare (terminal event JSON on stdin)")
     parser.add_argument("--gateway-home", required=True, help="Absolute Linux home served by the target Gateway")
     parser.add_argument("--wsl-distro", help="Explicit WSL distribution for a Windows invocation")
     parser.add_argument("--wsl-user", help="Non-root Linux account for the WSL invocation")
