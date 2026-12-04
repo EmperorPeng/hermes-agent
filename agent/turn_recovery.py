@@ -1894,6 +1894,7 @@ def route_classified_error(
         compression_attempts += 1
         if compression_attempts <= max_compression_attempts:
             original_len = len(messages)
+            before_compression = messages
             # Overhead-aware request size so recovery arms on the true request
             # (msgs + tools + system), not the tool-blind message count.
             messages, active_system_prompt = agent._compress_context(
@@ -1904,6 +1905,14 @@ def route_classified_error(
                 approx_tokens=estimate_request_tokens_rough(api_messages, tools=agent.tools or None),
                 task_id=effective_task_id, trigger="overflow", overflow_reason=classified.reason.value,
             )
+            from agent.conversation_compression import local_summary_deferred
+            if messages is before_compression and local_summary_deferred(agent):
+                from agent.conversation_loop import _compression_deferred_result
+                compression_attempts -= 1
+                agent._persist_session(messages, conversation_history)
+                return _verdict("return", _compression_deferred_result(
+                    agent, messages, api_call_count, reason="transient_block",
+                ))
             conversation_history = conversation_history_after_compression(agent, messages, conversation_history)
             if len(messages) < original_len or old_ctx > _LONG_CONTEXT_TIER_CAP:
                 agent._buffer_diagnostic_status(

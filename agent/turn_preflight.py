@@ -18,6 +18,7 @@ from agent.context_engine import automatic_compaction_status_message
 from agent.conversation_compression import (
     PRE_API_COMPRESSION_STATUS_TEMPLATE, _reset_read_dedup_caches, compression_blocked_transiently,
     compression_skipped_due_to_lock, context_compression_timed_out, conversation_history_after_compression,
+    local_summary_deferred, request_exceeds_model_window,
 )
 from agent.conversation_compression_feasibility import ensure_compression_feasibility_checked
 from agent.turn_context import _review_fork_first_request_pending
@@ -191,14 +192,15 @@ def run_preflight_compression(
                 v._turn_exit_reason = "compaction_handoff_not_actionable"
                 return _done("break")
             return _done("continue")
-    elif provider_overflow_preflight and _compression_cooldown:
+    elif provider_overflow_preflight and _compression_cooldown and not local_summary_deferred(agent):
         # Provider proved the request cannot fit and the compressor is unavailable:
         # don't resend; let the next user turn retry after cooldown.
         agent._persist_session(v.messages, v.conversation_history)
         return _done("return", _compression_deferred_result(
             agent, v.messages, v.api_call_count, reason="transient_block"
         ))
-    elif provider_overflow_preflight and v.compression_attempts >= max_compression_attempts:
+    elif (provider_overflow_preflight and v.compression_attempts >= max_compression_attempts
+          and not local_summary_deferred(agent)):
         # All recovery passes consumed and still over threshold: fail closed —
         # llama.cpp may silently truncate an oversized retry.
         return _done("return", _exhausted_result())
@@ -220,6 +222,16 @@ def run_preflight_compression(
             if callable(_warn_fn):
                 _warn_fn(request_pressure_tokens, _ctx_len)
 
+    if agent.compression_enabled and local_summary_deferred(agent) and (
+        provider_overflow_preflight or request_exceeds_model_window(agent, request_pressure_tokens) is not False
+    ):
+        # A route refusal says nothing about compressibility. Only a payload verified to fit
+        # may continue after the local summary was deferred.
+        v.api_call_count = _refund_api_call(agent, v.api_call_count)
+        agent._persist_session(v.messages, v.conversation_history)
+        return _done("return", _compression_deferred_result(
+            agent, v.messages, v.api_call_count, reason="transient_block",
+        ))
     if provider_overflow_preflight:
         # Any other gate blocking the forced preflight (e.g. uncompressible one-
         # message request) must fail closed: the request is proven not to fit.
@@ -317,7 +329,8 @@ def compress_after_tool_results(
         messages, active_system_prompt = agent._compress_context(
             messages, system_message, approx_tokens=_real_tokens, task_id=effective_task_id, trigger="post_tool",
         )
-        if messages is _post_tool_input and compression_skipped_due_to_lock(agent):
+        if messages is _post_tool_input and (compression_skipped_due_to_lock(agent)
+                                             or compression_blocked_transiently(agent)):
             # Lock-skip no-op is a temporary defer, not evidence about compressibility:
             # refund so a lock-loser loop doesn't burn the budget toward exhausted.
             # #69870 lock-skip / #97488 transient-block: this pass no-oped for a TEMPORARY reason (another

@@ -1189,6 +1189,12 @@ def _compression_deferred_result(agent, messages: list[dict], api_call_count: in
             "Context compression is temporarily paused after a recent failed attempt. Please retry "
             "in a moment — compression will resume automatically (or run /compress to force a retry now)."
         )
+        if block == "local_summary_required":
+            _final = (
+                "Automatic compression needs a local summary before this conversation can continue. "
+                "Your transcript is preserved. Configure a loopback auxiliary.compression model "
+                "or use /compress to request compression explicitly."
+            )
     else:
         holder = getattr(agent, "_compression_skipped_due_to_lock", None)
         logger.info(

@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 from agent.context_engine import automatic_compaction_status_message
 from agent.conversation_compression import (
     IDLE_COMPACTION_STATUS_TEMPLATE, PREFLIGHT_COMPRESSION_STATUS_TEMPLATE,
-    compression_skipped_due_to_lock, conversation_history_after_compression,
+    compression_skipped_due_to_lock, conversation_history_after_compression, local_summary_deferred,
 )
 
 logger = logging.getLogger("agent.turn_context")
@@ -438,6 +438,12 @@ def _run_preflight_passes(
             _preflight_input, system_message, approx_tokens=_preflight_tokens,
             task_id=effective_task_id, trigger="turn_start_threshold",
         )
+        if out.messages is _preflight_input and local_summary_deferred(agent):
+            # The pre-API gate decides whether the unchanged request fits. Do not count this
+            # as evidence that the transcript itself cannot be compressed.
+            out.blocked = True
+            out.compressed = _pass > 0
+            break
         if out.messages is _preflight_input and compression_skipped_due_to_lock(agent):
             # Lock-skip: another path holds the lock, so this is a DEFER, not proof of
             # incompressibility — don't arm the blocker; stop passes this turn.
@@ -490,6 +496,10 @@ def _engine_preflight_maintenance(
     """Engine-driven sub-threshold preflight maintenance: engines overriding
     ``should_compress_preflight()`` get exactly ONE ``compress()`` pass; a no-op never
     touches ``blocked``."""
+    from agent.context_compressor import ContextCompressor
+    if type(_compressor) is not ContextCompressor:
+        # This unsolicited maintenance hook receives every message before compress() admission.
+        return
     _engine_preflight = getattr(_compressor, "should_compress_preflight", None)
     if not callable(_engine_preflight):
         return
