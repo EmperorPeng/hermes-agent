@@ -37,8 +37,8 @@ export interface ServerRequest<M extends string = string, P extends ServerReques
    * (`open_requests`) reuses the id, so a stale card answering twice is a
    * no-op on the wire. Returns `false` when nothing was sent (no socket is
    * bound, or the send threw): the request stays unanswered, so the caller
-   * keeps its card up and a later `respond` on a reattached socket still
-   * answers. Like `ServerRequestHandler`, only an explicit `false` means no.
+   * keeps its card up. After reconnect the authoritative replay supplies a
+   * fresh responder for that id. Only an explicit `false` means no.
    */
   respond: (result: Record<string, unknown>) => boolean | void
   /** Answer with a JSON-RPC error (the backend treats it as unanswered). `false` as for `respond`. */
@@ -415,6 +415,7 @@ export class JsonRpcRequestChannel {
    * dropped socket.
    */
   deliverRequest(id: string, method: string, params: ServerRequestParams, replayed = false): boolean {
+    const transport = this.transport
     let settled = false
 
     // Settles only once a frame reached a transport. With none bound (or a send that throws) the
@@ -424,9 +425,7 @@ export class JsonRpcRequestChannel {
         return true
       }
 
-      const transport = this.transport
-
-      if (!transport) {
+      if (!transport || !this.owns(transport)) {
         return false
       }
 
@@ -486,6 +485,7 @@ export class JsonRpcRequestChannel {
   }
 
   private deliverOpenRequests(result: unknown): void {
+    const transport = this.transport
     const open = (result as { open_requests?: unknown } | null)?.open_requests
 
     if (!Array.isArray(open)) {
@@ -493,6 +493,8 @@ export class JsonRpcRequestChannel {
     }
 
     for (const entry of open as Array<{ id?: unknown; method?: unknown; params?: unknown }>) {
+      // A synchronous handler for an earlier card can close or replace this connection.
+      if (!transport || !this.owns(transport)) { return }
       if (typeof entry?.id === 'string' && typeof entry.method === 'string') {
         const params = entry.params && typeof entry.params === 'object' ? (entry.params as ServerRequestParams) : {}
         this.deliverRequest(entry.id, entry.method, params, true)

@@ -656,7 +656,10 @@ export class GatewayClient extends EventEmitter {
       // RPCs issued while CONNECTING await wsConnectPromise and then must
       // reach *this* generation; a stale generation's late frames are
       // already filtered by the `this.ws !== ws` guards below.
-      this.channel.attach({ send: text => ws.send(text) })
+      this.channel.attach({ send: text => {
+        if (ws.readyState !== WS_OPEN) { throw new Error(this.text('libText.gateway.closed')) }
+        ws.send(text)
+      } })
 
       const connectPromise = new Promise<void>((resolve, reject) => {
         ws.addEventListener(
