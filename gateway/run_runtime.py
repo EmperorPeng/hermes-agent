@@ -188,12 +188,19 @@ async def initialize_gateway_runtime(runner):
     from gateway.runtime_bootstrap import TicketStore
     from gateway.runtime_ownership import process_ownership
     from gateway.session_authorities import SessionAuthorities
+    from hermes_constants import get_default_hermes_root
+    from persistence.authority.adele_stop import begin_stop_authority
 
     homes = reserved_profile_homes(runner)
     for _name, home in homes:
         if not process_ownership.owns(home):
             raise RuntimeError(f'session authority requires reserved profile ownership: {home}')
     instance_id = uuid.uuid4().hex
+    fleet_root = get_default_hermes_root(home=homes[0][1]).resolve()
+    if any(home == fleet_root for _name, home in homes):
+        # The root reservation is the same one used by bootstrap and import.
+        # Rotate before rebuilding any session authority that can run an old claim.
+        await asyncio.to_thread(begin_stop_authority, fleet_root, runtime_instance=instance_id)
     descriptor = {
         'instance_id': instance_id, 'runtime_protocol': 1,
         'state': 'starting', 'capabilities': [],

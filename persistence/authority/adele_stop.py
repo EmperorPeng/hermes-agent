@@ -16,9 +16,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from hermes_cli.home_data_layout import ADELE_CONTROL_DIR
 from hermes_cli.sqlite_util import add_column_if_missing, open_db, transaction
 
-_DIRECTORY = "adele-control"
 _DATABASE = "stop.db"
 _OBSERVATION_TTL_SECONDS = 15
 _OBSERVATION_LIMIT = 128
@@ -50,7 +50,7 @@ class StopState:
 
 
 def _database(root: Path) -> Path | None:
-    directory = root / _DIRECTORY
+    directory = root / ADELE_CONTROL_DIR
     try:
         info = directory.lstat()
     except FileNotFoundError:
@@ -129,7 +129,78 @@ def _create_schema(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _ensure_authority_schema(conn: sqlite3.Connection) -> None:
+    add_column_if_missing(conn, "stop_state", "runtime_instance", "runtime_instance TEXT")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS stop_state_restores (
+            restore_id TEXT PRIMARY KEY,
+            opened_at TEXT NOT NULL
+        )
+    """)
+
+
+def _rotate_authority(
+    conn: sqlite3.Connection, state: StopState, *, runtime_instance: str | None, restoring: bool,
+) -> StopState:
+    next_state = StopState(
+        uuid4().hex, state.generation, state.state_revision + 1,
+        state.latched or restoring, datetime.now(UTC).isoformat() if restoring else state.engaged_at,
+    )
+    conn.execute(
+        """UPDATE stop_state SET authority_epoch=?, state_revision=?, latched=?, engaged_at=?,
+           runtime_instance=? WHERE singleton=1""",
+        (next_state.authority_epoch, next_state.state_revision, int(next_state.latched),
+         next_state.engaged_at, runtime_instance),
+    )
+    return next_state
+
+
+def begin_stop_authority(root: Path, *, runtime_instance: str) -> StopState | None:
+    """Start a new incarnation for the Gateway that holds the fleet root reservation."""
+    _validate_identifier(runtime_instance)
+    try:
+        path = _database(root)
+        if path is None:
+            return None
+        with transaction(_existing_database(path, read_only=False), immediate=True) as conn:
+            _ensure_authority_schema(conn)
+            state = _current(conn)
+            row = conn.execute("SELECT runtime_instance FROM stop_state WHERE singleton=1").fetchone()
+            if row["runtime_instance"] == runtime_instance:
+                return state
+            return _rotate_authority(conn, state, runtime_instance=runtime_instance, restoring=False)
+    except (OSError, sqlite3.Error) as exc:
+        raise StopStateUnavailable("Unable to start Adele fleet stop authority") from exc
+
+
+def begin_state_restore(root: Path) -> str | None:
+    """Latch the fleet before restored session state can replace live state."""
+    try:
+        path = _database(root)
+        if path is None:
+            return None
+        with transaction(_existing_database(path, read_only=False), immediate=True) as conn:
+            _ensure_authority_schema(conn)
+            _rotate_authority(conn, _current(conn), runtime_instance=None, restoring=True)
+            attempt = uuid4().hex
+            conn.execute("INSERT INTO stop_state_restores VALUES (?, ?)",
+                         (attempt, datetime.now(UTC).isoformat()))
+            return attempt
+    except (OSError, sqlite3.Error) as exc:
+        raise StopStateUnavailable("Unable to hold Adele fleet before state restore") from exc
+
+
+def finish_state_restore(root: Path, restore_id: str) -> None:
+    """Close the publishing window. A new review is still required to release the latch."""
+    try:
+        with transaction(_open_existing_writer(root), immediate=True) as conn:
+            conn.execute("DELETE FROM stop_state_restores WHERE restore_id=?", (restore_id,))
+    except (OSError, sqlite3.Error, StopControlConflict) as exc:
+        raise StopStateUnavailable("Unable to close Adele state restore record") from exc
+
+
 def _ensure_recovery_schema(conn: sqlite3.Connection) -> None:
+    _ensure_authority_schema(conn)
     # First-generation stop-only stores already have their receipt rows.
     add_column_if_missing(conn, "stop_requests", "command", "command TEXT NOT NULL DEFAULT 'stop'")
     add_column_if_missing(conn, "stop_requests", "latched", "latched INTEGER NOT NULL DEFAULT 1")
@@ -253,7 +324,7 @@ def _validate_identifier(value: str) -> None:
 
 
 def _stop_writer(root: Path) -> tuple[sqlite3.Connection, bool]:
-    directory = root / _DIRECTORY
+    directory = root / ADELE_CONTROL_DIR
     try:
         directory.mkdir(mode=0o700)
     except FileExistsError:
@@ -301,7 +372,8 @@ def record_emergency_stop(
                 True, datetime.now(UTC).isoformat(),
             )
             conn.execute(
-                """INSERT INTO stop_state VALUES (1, ?, ?, ?, 1, ?)
+                """INSERT INTO stop_state (singleton, authority_epoch, generation, state_revision, latched, engaged_at)
+                   VALUES (1, ?, ?, ?, 1, ?)
                    ON CONFLICT(singleton) DO UPDATE SET generation=excluded.generation,
                      state_revision=excluded.state_revision, latched=1, engaged_at=excluded.engaged_at""",
                 (state.authority_epoch, state.generation, state.state_revision, state.engaged_at),
@@ -319,13 +391,17 @@ def _open_existing_writer(root: Path) -> sqlite3.Connection:
     return _existing_database(path, read_only=False)
 
 
-def _require_current_stop(state: StopState, authority_epoch: str, generation: int) -> None:
+def _require_current_stop(
+    conn: sqlite3.Connection, state: StopState, authority_epoch: str, generation: int,
+) -> None:
     if state.authority_epoch != authority_epoch:
         raise StopControlConflict("Adele recovery refers to a stale authority")
     if state.generation != generation:
         raise StopControlConflict("Adele recovery refers to a stale stop generation")
     if not state.latched:
         raise StopControlConflict("Adele fleet stop is not active")
+    if conn.execute("SELECT 1 FROM stop_state_restores LIMIT 1").fetchone():
+        raise StopControlConflict("Adele recovery requires all state restore attempts to settle")
 
 
 def _require_reviewable_gateways(
@@ -378,7 +454,7 @@ def record_recovery_review(
             if prior is not None:
                 return _state_from_row(prior), True, prior["review_id"]
             state = _current(conn)
-            _require_current_stop(state, authority_epoch, generation)
+            _require_current_stop(conn, state, authority_epoch, generation)
             _require_reviewable_gateways(conn, state, required_homes, observations_digest)
             review_id = uuid4().hex
             conn.execute(
@@ -413,7 +489,7 @@ def record_rearm(
             if prior is not None:
                 return _state_from_row(prior), True
             previous = _current(conn)
-            _require_current_stop(previous, authority_epoch, generation)
+            _require_current_stop(conn, previous, authority_epoch, generation)
             reviewed = conn.execute(
                 """SELECT reviewer, observations_digest FROM stop_recovery_reviews WHERE review_id=? AND authority_epoch=?
                    AND generation=? AND state_revision=?""",

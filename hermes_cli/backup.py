@@ -31,7 +31,7 @@ from hermes_cli.backup_staging import prune_backup_staging, reclaim_backup_stagi
 from hermes_cli.config_backend import drop_other_access, require_file_tooling, supports_file_tooling
 from hermes_cli.home_data_layout import (
     BRIDGE_LOG_PARTS, HOST_MANAGED_ROOT_DIRS, PM_RUNTIME_ROOT_DIRS, PROVIDER_PLUGIN_SNAPSHOT_PARTS, SECRET_CACHE_FILES,
-    profile_root_entry)
+    is_adele_control_destination, profile_root_entry)
 from hermes_cli.sizefmt import format_bytes as _format_size
 
 from hermes_cli.backup_restore import (
@@ -840,6 +840,9 @@ def _import_external_member(
         errors.append(f"  {member}: path traversal blocked")
         return False
     try:
+        if is_adele_control_destination(target, get_hermes_home()):
+            errors.append(f"  {member}: Adele authority state is not restorable from an archive")
+            return False
         target.parent.mkdir(parents=True, exist_ok=True)
         _extract_member_atomically(zf, member, target, new_file_mode)
         # External provider configs commonly hold credentials.
@@ -919,6 +922,9 @@ def _import_members_exclusive(
             continue
 
         try:
+            if is_adele_control_destination(target, hermes_root):
+                skipped_runtime.append(rel)
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.suffix == ".db":
                 # Count before the write: afterwards the rows this import
@@ -1469,6 +1475,8 @@ def _restore_quick_snapshot_exclusive(snapshot_id: str, home: Path) -> bool:
     def _entry_paths(rel: str) -> Optional[tuple[Path, Path]]:
         # Security: reject absolute paths and traversals in manifest entries
         src, dst = snap_dir / rel, home / rel
+        if is_adele_control_destination(dst, home):
+            return None
         if not src.resolve().is_relative_to(snap_res):
             return None
         if not dst.resolve().is_relative_to(home_res):

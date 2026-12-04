@@ -201,8 +201,46 @@ def _safe_restore_db(src: Path, dst: Path) -> bool:
     """
     if _is_store_file(dst):
         admin = open_store_admin(dst, read_only=False)
-        return not isinstance(admin, AdminUnsupported) and admin.restore_from(
-            src, before_publish=_before_store_publish.get())
+        if isinstance(admin, AdminUnsupported):
+            return False
+        from hermes_constants import get_default_hermes_root
+        from hermes_cli.home_data_layout import ADELE_CONTROL_DIR
+        from persistence.authority.adele_stop import (
+            StopStateUnavailable, begin_state_restore, finish_state_restore,
+        )
+
+        fleet_root = get_default_hermes_root(home=dst.absolute().parent).resolve()
+        prior_publish = _before_store_publish.get()
+        try:
+            (fleet_root / ADELE_CONTROL_DIR).lstat()
+        except FileNotFoundError:
+            return admin.restore_from(src, before_publish=prior_publish)
+        except OSError:
+            logger.error("Adele control state could not be verified before restoring %s", dst, exc_info=True)
+            return False
+        restore_id = None
+
+        def before_publish():
+            nonlocal restore_id
+            if prior_publish is not None:
+                prior_publish()
+            # Validation and the maintenance reservation are in place here.
+            # The fleet is held before this store can publish restored pages.
+            restore_id = begin_state_restore(fleet_root)
+            if restore_id is None:
+                raise StopStateUnavailable("Adele stop store disappeared before state restore")
+
+        restored = False
+        try:
+            restored = admin.restore_from(src, before_publish=before_publish)
+        finally:
+            if restore_id is not None:
+                try:
+                    finish_state_restore(fleet_root, restore_id)
+                except StopStateUnavailable:
+                    logger.error("Adele state restoration remains unconfirmed for %s", dst, exc_info=True)
+                    restored = False
+        return restored
     from gateway.runtime_ownership import OwnershipConflict, exclusive_maintenance
     from hermes_cli.backup import verify_sqlite_integrity
 

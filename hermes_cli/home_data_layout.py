@@ -9,7 +9,17 @@ PM_RUNTIME_ROOT_DIRS = frozenset({"installs", "tools", "cache"})
 
 # Owned by the host, not the agent, and only at the Hermes root: Hermes Cloud's recovery state (which the agent
 # may not be able to read) and a volume's lost+found/. Backups and clone-all leave them out; imports skip them.
-HOST_MANAGED_ROOT_DIRS = frozenset({"portal-recovery", "lost+found"})
+ADELE_CONTROL_DIR = "adele-control"
+HOST_MANAGED_ROOT_DIRS = frozenset({"portal-recovery", "lost+found", ADELE_CONTROL_DIR})
+
+
+def is_adele_control_destination(target: Path, home: Path) -> bool:
+    """Recognize the authority tree, including destinations reached through a symlink."""
+    from hermes_constants import get_default_hermes_root
+
+    directory = get_default_hermes_root(home=home).resolve() / ADELE_CONTROL_DIR
+    return (target.absolute().is_relative_to(directory)
+            or target.resolve().is_relative_to(directory.resolve()))
 
 # Frozen copies of provider plugins that Hermes processes import from (``providers.plugin_reload``), as path parts
 # relative to the Hermes root: one directory per process, live or left by a crash, rebuilt from ``plugins/``.
@@ -58,7 +68,7 @@ CREDENTIAL_STORE_DIRS = (
 # config.yaml, webhook_subscriptions.json) are deliberately NOT here (#45947): read-denied, but the
 # user may ask to edit them.
 HERMES_PROTECTED_SUBPATHS = (
-    "state.db", "sessions", "browser-profile", "webapp", *CREDENTIAL_STORE_DIRS)
+    "state.db", "sessions", "browser-profile", "webapp", ADELE_CONTROL_DIR, *CREDENTIAL_STORE_DIRS)
 
 # The WhatsApp bridge log and its rotated generation, as path parts relative to a home: troubleshooting
 # output that records chat ids and the Signal library's console lines, never needed for a restore (#149860).
