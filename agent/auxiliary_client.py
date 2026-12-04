@@ -7241,7 +7241,7 @@ class _PreparedAuxRequest(NamedTuple):
     base_info: str
 
 
-def _local_auxiliary_route(provider, model, base_url, api_key, api_mode, main_runtime):
+def resolve_local_auxiliary_route(provider, model, base_url, api_key, api_mode, main_runtime):
     """Select a concrete local chat endpoint before any automatic credential or provider discovery."""
     if provider == "auto" and not base_url:
         if main_runtime:
@@ -7281,7 +7281,7 @@ def _prepare_aux_request(
     if api_mode:
         resolved_api_mode = api_mode
     if local_models_required():
-        resolved_provider, resolved_model, resolved_base_url, resolved_api_key, resolved_api_mode = _local_auxiliary_route(
+        resolved_provider, resolved_model, resolved_base_url, resolved_api_key, resolved_api_mode = resolve_local_auxiliary_route(
             resolved_provider, resolved_model, resolved_base_url, resolved_api_key, resolved_api_mode, main_runtime)
     effective_extra_body = _get_task_extra_body(task)
     effective_extra_body.update(extra_body or {})
