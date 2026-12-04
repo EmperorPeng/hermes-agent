@@ -122,7 +122,8 @@ elements your organization requires in the plan's `document.form_policy`. For ex
       "kind": "official",
       "required_elements": [
         {"part": "body", "type": "control", "value": "DocumentNumber"},
-        {"part": "body", "type": "text", "value": "Approval record"}
+        {"part": "body", "type": "text", "value": "Approval record"},
+        {"part": "footer", "type": "text", "value": "Internal use only"}
       ]
     }
   }
@@ -132,6 +133,9 @@ elements your organization requires in the plan's `document.form_policy`. For ex
 Use the Word content control's tag for an editable field. Use the complete paragraph text
 for a fixed label, including a paragraph inside a table cell. Text matching is case-sensitive,
 normalizes whitespace and spans formatting runs. The plan review checks the actual template.
+Set `part` to `body`, `header`, or `footer`. For a header or footer, the element must appear
+in at least one matching part referenced by a document section. A matching label elsewhere in
+the package does not satisfy the requirement.
 Production inherits the signed requirements and template version. The same elements must be
 present in the submitted DOCX both at handoff and at final sign-off. `document-status` shows
 the signed element list. Layout and field values still need review. Cards without a form

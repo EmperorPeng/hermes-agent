@@ -1,5 +1,12 @@
 """Signed document design requirements and their production review evidence."""
 
+import posixpath
+from urllib.parse import urlsplit
+
+_PACKAGE_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+_OFFICE_RELS = ("http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                "http://purl.oclc.org/ooxml/officeDocument/relationships")
+
 
 def document_form_policy(policy: dict, render_engine) -> dict:
     if isinstance(policy, dict) and policy.get("kind") == "purpose-designed":
@@ -21,8 +28,8 @@ def document_form_policy(policy: dict, render_engine) -> dict:
         if not isinstance(element, dict) or set(element) != {"part", "type", "value"}:
             raise ValueError("Each required form element needs part, type and value")
         part, kind, value = element["part"], element["type"], element["value"]
-        if part != "body" or kind not in ("text", "control"):
-            raise ValueError("Choose a body paragraph (text) or a Word content-control tag (control)")
+        if part not in ("body", "header", "footer") or kind not in ("text", "control"):
+            raise ValueError("Choose body, header or footer and a paragraph (text) or content-control tag (control)")
         if not isinstance(value, str) or not value.strip() or len(value) > 256:
             raise ValueError("A form element value must contain 1 to 256 characters")
         item = {"part": part, "type": kind, "value": " ".join(value.split()) if kind == "text" else value}
@@ -45,14 +52,57 @@ def document_design_review(review, page_count: int) -> dict:
     return {"pages": sorted(pages), "finding": finding.strip()}
 
 
-def check_form_elements(body, ns, elements):
-    """Match named content controls or exact paragraphs across ordinary Word run boundaries."""
-    controls = {tag.get(ns + "val") for tag in body.findall(f".//{ns}sdt/{ns}sdtPr/{ns}tag")}
-    paragraphs = {
-        " ".join("".join(node.text or "" for node in p.iter(ns + "t")).split())
-        for p in body.iter(ns + "p")
-    }
-    for item in elements:
-        candidates = controls if item["type"] == "control" else paragraphs
-        if item["value"] not in candidates:
-            raise ValueError(f"Required Word body {item['type']} is missing: {item['value']}")
+def _linked_form_parts(body, ns, roles, main, xml):
+    if "body" in roles:
+        yield "body", body
+    roles = roles - {"body"}
+    if not roles:
+        return
+    directory, filename = posixpath.split(main)
+    rels = xml(posixpath.join(directory, "_rels", filename + ".rels"), form_part=True)
+    by_id = {}
+    for rel in rels.findall(_PACKAGE_REL + "Relationship"):
+        rid = rel.get("Id")
+        if not rid or rid in by_id:
+            raise ValueError("Invalid Word part relationship ID")
+        by_id[rid] = rel
+    sections = body.findall(ns + "sectPr") + body.findall(f".//{ns}p/{ns}pPr/{ns}sectPr")
+    visited = set()
+    for section in sections:
+        for role in roles:
+            for ref in section.findall(ns + role + "Reference"):
+                rid = next((ref.get(f"{{{uri}}}id") for uri in _OFFICE_RELS if ref.get(f"{{{uri}}}id")), None)
+                rel = by_id.get(rid)
+                if (rel is None or rel.get("TargetMode", "Internal") != "Internal"
+                        or rel.get("Type") not in {f"{uri}/{role}" for uri in _OFFICE_RELS}):
+                    raise ValueError(f"Invalid Word {role} reference")
+                target = rel.get("Target", "")
+                url = urlsplit(target)
+                if not target or url.scheme or url.netloc or url.query or url.fragment or "\\" in target:
+                    raise ValueError(f"Invalid Word {role} target")
+                path = posixpath.normpath(posixpath.join(directory, target)).removeprefix("/")
+                if path in ("", ".", "..") or path.startswith("../"):
+                    raise ValueError(f"Word {role} target is outside the package")
+                if (role, path) in visited:
+                    continue
+                visited.add((role, path))
+                root = xml(path, form_part=True)
+                if root.tag != ns + ("hdr" if role == "header" else "ftr"):
+                    raise ValueError(f"Invalid Word {role} part")
+                yield role, root
+
+
+def check_form_elements(body, ns, elements, main, xml):
+    """Match named controls and complete paragraphs only in the selected Word parts."""
+    missing = {(item["part"], item["type"], item["value"]) for item in elements}
+    roles = {role for role, _, _ in missing}
+    for role, root in _linked_form_parts(body, ns, roles, main, xml):
+        for tag in root.findall(f".//{ns}sdt/{ns}sdtPr/{ns}tag"):
+            missing.discard((role, "control", tag.get(ns + "val")))
+        for p in root.iter(ns + "p"):
+            text = "".join((node.text or "") if node.tag == ns + "t" else " " for node in p.iter()
+                           if node.tag in (ns + "t", ns + "tab", ns + "br", ns + "cr"))
+            missing.discard((role, "text", " ".join(text.split())))
+    if missing:
+        role, kind, value = sorted(missing)[0]
+        raise ValueError(f"Required Word {role} {kind} is missing: {value}")
