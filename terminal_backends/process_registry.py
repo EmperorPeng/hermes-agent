@@ -771,27 +771,38 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
     def spawn_local(
         self, command: str, cwd: str | None = None, task_id: str = "", session_key: str = "",
         env_vars: dict | None = None, use_pty: bool = False, owner_task_id: str = "",
-        persist_on_release: bool = False, restore_login_path: bool = False) -> ProcessSession:
+        persist_on_release: bool = False, restore_login_path: bool = False,
+        exact_launch: bool = False) -> ProcessSession:
         """Spawn a background process locally (TERMINAL_ENV=local; other backends: spawn_via_env()).
         ``use_pty`` asks ptyprocess/pywinpty for a pseudo-terminal; on failure: pipe + ``pty_fallback``.
+        ``exact_launch`` keeps the already approved directory and PTY mode on launch failure.
         ``persist_on_release``: no agent kill sweeps (#41225); ``restore_login_path``: re-add reset PATH dirs (#56634)."""
         # Bash runs ``A && B &`` as a subshell holding our stdout pipe open while a server B lives;
         # the rewriter makes it ``A && { B & }`` (#68915). Lazy: terminal_tool imports this module.
         from terminal_backends.sudo import _rewrite_compound_background as _rewrite_bg
 
         safe_command = _append_dropped_path_entries(_rewrite_bg(command), self._spawn_env(env_vars).get("PATH", "") if restore_login_path else "")
-        session = self._new_session(command, task_id, owner_task_id, session_key, _resolve_safe_cwd(cwd or os.getcwd()),
+        if exact_launch and (not cwd or not os.path.isabs(cwd) or not os.path.isdir(cwd)):
+            raise RuntimeError("The approved working directory is unavailable")
+        spawn_cwd = cwd if exact_launch else _resolve_safe_cwd(cwd or os.getcwd())
+        session = self._new_session(command, task_id, owner_task_id, session_key, spawn_cwd,
                                     persist_on_release=persist_on_release)
         pty_scope_attempted = False
         # A worker's pipe or PTY dies with the worker (the child's next write is SIGPIPE): write to a log.
         log = worker_output_log(session.id)
+        if exact_launch and use_pty and log is not None:
+            raise RuntimeError("This worker cannot launch the command with the approved PTY")
         if use_pty and log is None:
             try:
                 return self._spawn_local_pty(session, safe_command, env_vars)
             except ImportError:
+                if exact_launch:
+                    raise
                 session.pty_fallback = "the PTY library (ptyprocess/pywinpty) is not installed"
                 logger.warning("ptyprocess not installed, falling back to pipe mode")
             except Exception as e:
+                if exact_launch:
+                    raise
                 session.pty_fallback = f"the PTY spawn failed ({e})"
                 logger.warning("PTY spawn failed (%s), falling back to pipe mode", e)
                 if session.systemd_unit:

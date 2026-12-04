@@ -1465,20 +1465,24 @@ def request_exact_tool_approval(display_target: str, description: str, identity:
 
 # --- Combined pre-exec guard (floors + dangerous command detection) ------------------------------------------------
 
+def command_execution_floor(command: str) -> dict | None:
+    """Evaluate the host command rules that apply independently of consent."""
+    return _floor_block(command, sudo_guard=True)
+
+
 def check_all_command_guards(command: str, env_type: str,
                              approval_callback=None,
-                             has_host_access: bool = False) -> dict:
+                             has_host_access: bool = False, *, exact_review=None) -> dict:
     """Run all pre-exec security checks and return a single approval decision. Plugins that
     want to veto or escalate a command do it from ``pre_tool_call``.
     ``has_host_access``: a Docker sandbox with bind-mounted host paths takes the normal flow."""
     if _should_skip_container_guards(env_type, has_host_access=has_host_access):
         return _user_deny_block(command) or _approved()
-
-    blocked = _floor_block(command, sudo_guard=True)
+    blocked = command_execution_floor(command)
     if blocked is not None:
         return blocked
 
-    from agent.terminal_approval_batch import consume_prepared_guard
+    from agent.terminal_approval_batch import consume_prepared_guard, preparing_terminal_approval
     prepared = consume_prepared_guard(command, env_type, has_host_access)
     if prepared is not None:
         return prepared
@@ -1511,6 +1515,11 @@ def check_all_command_guards(command: str, env_type: str,
     if pending is None:
         return _approved_with_provenance(findings, scopes)
     keys, description = pending
+    if preparing_terminal_approval():
+        # A prior command in the batch can still change cwd or shell state.
+        return {"approved": False, "defer_target_review": True}
+    if exact_review is not None:
+        return exact_review(description, keys)
     # One combined prompt; a session/always answer persists every key in it.
     return _human_decision(
         _COMMAND_GATE, command=command, description=description,

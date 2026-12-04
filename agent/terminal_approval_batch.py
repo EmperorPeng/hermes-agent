@@ -1,9 +1,8 @@
-"""Prepare desktop terminal consent without running shells ahead of their turn.
+"""Prepare desktop terminal calls without running shells ahead of their turn.
 
-Workers keep execution middleware on its original stack. Only command approval
-runs ahead; the existing sequential executor releases each worker and persists
-its result before releasing the next. No terminal environment/cwd is acquired
-while preparing, and the real execution still runs every command guard.
+Workers keep execution middleware on its original stack. The sequential executor
+releases each worker and persists its result before releasing the next. Human
+review waits until the released call resolves its actual execution target.
 """
 from __future__ import annotations
 
@@ -236,6 +235,8 @@ def consume_prepared_guard(command, env_type, has_host_access):
             or slot.guard_key != (command, env_type, has_host_access)):
         return None
     decision, slot.decision = slot.decision, None  # single-use, even for identical calls
+    if decision is not None and decision.get("defer_target_review"):
+        return None
     # Batching exists to publish the human asks together. An approval nobody answered (/yolo,
     # approvals.mode off, the allowlist, a clean command) is policy, and the policy in force NOW
     # governs: switching YOLO or "Approvals: off" off mid-batch must stop the later commands.

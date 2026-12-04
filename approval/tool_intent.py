@@ -23,6 +23,10 @@ class ToolIntentError(ValueError):
     """The caller has no current approval for the proposed dispatch."""
 
 
+class ToolOutcomeUnknown(ToolIntentError):
+    """The action may have started, with no reliable receipt."""
+
+
 def _schema(conn):
     conn.execute("""
         CREATE TABLE IF NOT EXISTS tool_approvals (
@@ -93,7 +97,7 @@ class _Intent:
 
 
 def _prepare(name: str, args: dict, rule_key: str, *, session_id: str, turn_id: str,
-             tool_call_id: str, task_id: str) -> _Intent:
+             tool_call_id: str, task_id: str, lane: str) -> _Intent:
     from agent.estop import open_fleet_execution_version
     from agent.redact import redact_approval_display
     from approval.context import _get_approval_timeout
@@ -110,7 +114,10 @@ def _prepare(name: str, args: dict, rule_key: str, *, session_id: str, turn_id: 
     fleet_version = open_fleet_execution_version()
     # Identity survives local worker changes and approval retries. A new meaning
     # under the same call identity is a conflict, including across fleet generations.
-    call_key = _hash(_encode([owner[0], session_id or owner[1], turn_id, tool_call_id]))
+    call_scope = [owner[0], session_id or owner[1], turn_id, tool_call_id]
+    if lane:
+        call_scope.append(lane)
+    call_key = _hash(_encode(call_scope))
     meaning = _hash(_encode([owner, task_id, rule_key, fleet_version, payload]))
     intent = _Intent(owner, call_key, secrets.token_hex(16), meaning, payload, fleet_version,
                      time.time() + ttl, time.monotonic() + ttl)
@@ -132,8 +139,9 @@ def _prepare(name: str, args: dict, rule_key: str, *, session_id: str, turn_id: 
 class ToolApprovalSlot:
     """Carries the permit from a policy hook to its own dispatch boundary."""
 
-    def __init__(self):
+    def __init__(self, *, lane: str = ""):
         self._intent: _Intent | None = None
+        self._lane = lane
 
     @property
     def reviewed(self) -> bool:
@@ -145,7 +153,7 @@ class ToolApprovalSlot:
         from approval.gate import request_exact_tool_approval
 
         intent = _prepare(name, args, rule_key, session_id=session_id, turn_id=turn_id,
-                          tool_call_id=tool_call_id, task_id=task_id)
+                          tool_call_id=tool_call_id, task_id=task_id, lane=self._lane)
         answer = request_exact_tool_approval(
             intent.payload, redact_approval_display(description, force=True), intent.challenge)
         if not answer.get("approved"):
@@ -156,28 +164,24 @@ class ToolApprovalSlot:
         self._intent = intent
         return None
 
-    def dispatch(self, name: str, args: dict, execute):
+    def dispatch_verified(self, name: str, args: dict, execute, *, before_execute=None):
+        """Claim once and run the reviewed action, preserving the caller's result type."""
         intent = self._intent
         if intent is None:
             return execute(args)
-        from tools.registry import tool_error
 
+        if _payload(name, args) != intent.payload:
+            raise ToolIntentError("Tool arguments or execution target changed after approval. Request a new review.")
+        intent.require_current()
+        intent.transition("approved", "dispatching")
         try:
-            if _payload(name, args) != intent.payload:
-                raise ToolIntentError("Tool arguments changed after approval. Ask the user to review the new call.")
             intent.require_current()
-            intent.transition("approved", "dispatching")
-            try:
+            if before_execute is not None:
+                before_execute()
                 intent.require_current()
-            except ToolIntentError:
-                intent.transition("dispatching", "refused")
-                raise
-        except ToolIntentError as exc:
-            return tool_error(str(exc))
-        except (TypeError, ValueError):
-            return tool_error("The arguments no longer match the reviewed tool call.")
-        except (OSError, sqlite3.Error):
-            return tool_error("The tool approval journal is unavailable.")
+        except Exception:
+            intent.transition("dispatching", "refused")
+            raise
 
         # A crash or exception leaves dispatching durable. Returned is only
         # a handler receipt, not proof that an external service applied the effect.
@@ -185,12 +189,28 @@ class ToolApprovalSlot:
             result = execute(json.loads(intent.payload)["arguments"])
         except Exception:
             logger.exception("Reviewed tool %s failed after dispatch started", name)
-            return tool_error("The tool's outcome is unknown. Check the target before retrying.")
+            raise ToolOutcomeUnknown("The tool's outcome is unknown. Check the target before retrying.") from None
         try:
             intent.transition("dispatching", "returned")
         except (ToolIntentError, OSError, sqlite3.Error):
-            return tool_error("The tool returned, but its receipt could not be recorded. Check the target before retrying.")
+            raise ToolOutcomeUnknown(
+                "The tool returned, but its receipt could not be recorded. Check the target before retrying."
+            ) from None
         return result
+
+    def dispatch(self, name: str, args: dict, execute):
+        if not self.reviewed:
+            return execute(args)
+        from tools.registry import tool_error
+
+        try:
+            return self.dispatch_verified(name, args, execute)
+        except ToolIntentError as exc:
+            return tool_error(str(exc))
+        except (TypeError, ValueError):
+            return tool_error("The arguments no longer match the reviewed tool call.")
+        except (OSError, sqlite3.Error):
+            return tool_error("The tool approval journal is unavailable.")
 
 
 _active_slot: ContextVar[ToolApprovalSlot | None] = ContextVar("active_tool_approval_slot", default=None)

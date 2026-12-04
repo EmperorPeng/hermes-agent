@@ -138,7 +138,10 @@ def _container_profile() -> str:
 
 from approval.gate import (
     check_all_command_guards as _check_all_guards_impl,
+    command_execution_floor,
 )
+from approval.terminal_intent import TerminalExecution
+from approval.tool_intent import ToolIntentError, ToolOutcomeUnknown
 
 
 def _docker_volume_uses_host_path(volume_spec: str) -> bool:
@@ -164,11 +167,12 @@ def _docker_has_host_access(config: dict[str, Any]) -> bool:
 
 
 def _check_all_guards(command: str, env_type: str,
-                      has_host_access: bool = False) -> dict:
+                      has_host_access: bool = False, *, exact_review=None) -> dict:
     """Delegate to the consolidated command guard with the CLI callback."""
     return _check_all_guards_impl(command, env_type,
                                   approval_callback=_get_approval_callback(),
-                                  has_host_access=has_host_access)
+                                  has_host_access=has_host_access,
+                                  **({"exact_review": exact_review} if exact_review is not None else {}))
 
 
 from terminal_backends.environment import EnvironmentConnectionError
@@ -1188,13 +1192,17 @@ class _ApprovalVerdict:
     approved_run: bool = False
 
 
-def _run_approval_guards(command: str, env_type: str, config: dict[str, Any], *, force: bool) -> _ApprovalVerdict:
+def _run_approval_guards(command: str, env_type: str, config: dict[str, Any], *, force: bool,
+                         exact_review=None) -> _ApprovalVerdict:
     """Run the command guards; ``force`` skips them entirely.
     Raises :class:`_Rejected` when the command may not run (denied, or pending
     gateway approval)."""
     if force:
         return _ApprovalVerdict(approved_run=True)
-    approval = _check_all_guards(command, env_type, has_host_access=_docker_has_host_access(config))
+    approval = _check_all_guards(
+        command, env_type, has_host_access=_docker_has_host_access(config),
+        **({"exact_review": exact_review} if exact_review is not None else {}),
+    )
     if not approval["approved"]:
         if approval.get("status") == "pending_approval":  # gateway ask mode
             raise _Rejected(_error_json(
@@ -1420,7 +1428,7 @@ def _run_foreground(
     command: str, env: Any, plan: _ExecPlan, *,
     task_id: Optional[str], session_id: Optional[str], session_key: str, cwd_key: str,
     workdir: Optional[str], approval_note: Optional[str], clear_interrupt: bool,
-    metered: bool = True,
+    metered: bool = True, execution: TerminalExecution | None = None,
 ) -> str:
     """Execute in the foreground with retry on transient errors, then finalize. ``metered``
     is False for Hermes' own control-plane commands (``_host_local``)."""
@@ -1433,7 +1441,7 @@ def _run_foreground(
     # can't SIGINT the just-approved run. Do NOT re-clear inside the loop —
     # a genuine interrupt during the backoff sleep must survive and abort
     # the next attempt (rc 130).
-    if clear_interrupt:
+    if clear_interrupt and not (execution and execution.reviewed):
         from tools.context import clear_current_thread_interrupt
         clear_current_thread_interrupt()
 
@@ -1449,14 +1457,21 @@ def _run_foreground(
             # internal env.execute() consumers stay unbounded.
             # Only the session's inherited cwd may fall back (the result tells the model); a
             # ``workdir`` the model named is refused, or a typo would run ``rm -f ./*`` a level up.
-            result = env.execute(
-                command, timeout=effective_timeout, cwd=command_cwd, bounded_capture=True,
-                allow_cwd_fallback=not workdir,
-                **_yield_kwargs(command, env_type=env_type, cwd=command_cwd, effective_task_id=eff,
-                                task_id=task_id, session_key=session_key),
-            )
+            def launch(target_cwd: str, reviewed: bool):
+                return env.execute(
+                    command, timeout=effective_timeout, cwd=target_cwd, bounded_capture=True,
+                    allow_cwd_fallback=not workdir and not reviewed,
+                    **_yield_kwargs(command, env_type=env_type, cwd=target_cwd, effective_task_id=eff,
+                                    task_id=task_id, session_key=session_key),
+                )
+
+            result = execution.launch(command_cwd, launch) if execution else launch(command_cwd, False)
             break
+        except ToolIntentError:
+            raise
         except Exception as e:
+            if execution and execution.reviewed:
+                raise
             # A backend exception (e.g. an SSH connect timeout) never reached an exit status, so it
             # is not a terminal outcome; Hermes' own deadline arrives as ``hermes_timed_out``.
             if "timeout" in str(e).lower():
@@ -1538,6 +1553,29 @@ def _pre_exec_block(
             raise _Rejected(blocked)
 
 
+def _bounded_pre_exec_block(command: str, *, env: Any, env_type: str, cwd: str,
+                            workdir: Optional[str], session_key: str, timeout: int) -> None:
+    """Bound process identity probes and keep them cancellable by the tool worker."""
+    from agent.deadline import run_bounded_sync
+    from tools.context import acting_for_tid
+
+    guard_timeout = max(timeout, _PRE_EXEC_GUARD_MIN_TIMEOUT_S)
+    token = acting_for_tid.set(threading.current_thread().ident)
+    try:
+        outcome = run_bounded_sync(
+            lambda: _pre_exec_block(command, env=env, env_type=env_type, cwd=cwd,
+                                    workdir=workdir, session_key=session_key),
+            guard_timeout, label="terminal.pre-exec-guard",
+        )
+    finally:
+        acting_for_tid.reset(token)
+    if outcome.timed_out:
+        raise _Rejected(_error_json(
+            f"Terminal pre-execution guard did not finish within {guard_timeout}s. The command did not run.",
+            status="error",
+        ))
+
+
 _PTY_DISABLED_REASON = (
     "PTY disabled for this command because it expects piped stdin/EOF "
     "(for example gh auth login --with-token). For local background "
@@ -1604,9 +1642,11 @@ def terminal_tool(
     ``_host_local`` forces the local backend for Hermes-owned control-plane
     children (kept in a separate env cache from the configured backend).
     """
+    from agent.estop import FleetExecutionBlocked, open_fleet_execution_version, require_fleet_execution_version
     from hermes_cli.observability.shared_metrics_loop import record_terminal_backend as _metered
     plan = None
     try:
+        fleet_version = None if _host_local else open_fleet_execution_version()
         plan = _plan_execution(
             command, task_id=task_id, timeout=timeout, background=background, _host_local=_host_local,
         )
@@ -1615,6 +1655,8 @@ def terminal_tool(
             # From here on this IS a background=true call for the stripped command: every guard
             # below (lifecycle, workdir, self-repo, dangerous-command approval) sees what runs.
             command, background = auto_bg, True
+        if not _host_local:
+            require_fleet_execution_version(fleet_version)
         env = _acquire_env(plan, task_id)
         # _lookup_active_env stamps whichever of the two keys holds the env.
         from terminal_backends.environment import shell_state_scope
@@ -1635,46 +1677,44 @@ def terminal_tool(
 
             cwd_key = (task_id or session_key) if is_delegated_child_context() else session_key
 
-            # The supervised-gateway identity probe ends in a kernel process query
-            # (psutil create_time) that has wedged for the better part of an hour on
-            # macOS; ``env.execute`` is already behind ``run_bounded_sync`` but this
-            # chain ran ahead of it, so the tool call never returned and the cron
-            # slot stayed occupied (#111922). Share the command's own deadline. A
-            # guard that never rendered a verdict fails CLOSED: these checks apply
-            # unconditionally (``force`` cannot bypass them), so the command is
-            # refused with a retryable error instead of running unguarded.
-            from agent.deadline import run_bounded_sync
-            from tools.context import acting_for_tid
-
-            # The guard chain runs on the deadline worker; keep it answerable to /stop
-            # aimed at this tool thread (a remote-backend script read polls is_interrupted()).
-            guard_timeout = max(plan.effective_timeout, _PRE_EXEC_GUARD_MIN_TIMEOUT_S)
-            _acting_token = acting_for_tid.set(threading.current_thread().ident)
-            try:
-                bounded_guard = run_bounded_sync(
-                    lambda: _pre_exec_block(
-                        command, env=env, env_type=env_type, cwd=cwd, workdir=workdir, session_key=cwd_key,
-                    ),
-                    guard_timeout,
-                    label="terminal.pre-exec-guard",
-                )
-            finally:
-                acting_for_tid.reset(_acting_token)
-            if bounded_guard.timed_out:
-                raise _Rejected(_error_json(
-                    f"Terminal pre-execution guard did not finish within {guard_timeout}s "
-                    "(process-identity probe wedged); the command was not run. Retry the call.",
-                    status="error",
-                ))
-            # Pre-exec security checks (floors + dangerous command detection);
-            # force=True means the user already confirmed.
-            verdict = _run_approval_guards(command, env_type, plan.config, force=force)
-
+            _bounded_pre_exec_block(
+                command, env=env, env_type=env_type, cwd=cwd, workdir=workdir,
+                session_key=cwd_key, timeout=plan.effective_timeout,
+            )
             pty_disabled = pty and _command_requires_pipe_stdin(command)
             if plan.promoted_from_foreground_timeout is not None:
                 # Promotion implies notify_on_complete; watch_patterns is a background-only flag the
                 # caller could not have meant for a foreground call, and the two are exclusive anyway.
                 background, notify_on_complete, watch_patterns = True, True, None
+            execution = None
+            exact_review = None
+            if not _host_local:
+                def verify_review_target(target_cwd: str) -> None:
+                    if refusal := command_execution_floor(command):
+                        raise ToolIntentError(refusal.get("message") or "The terminal command is now blocked.")
+                    _bounded_pre_exec_block(
+                        command, env=env, env_type=env_type, cwd=target_cwd, workdir=None,
+                        session_key="", timeout=plan.effective_timeout,
+                    )
+
+                execution = TerminalExecution(
+                    command, env, env_type, fleet_version=fleet_version, task_id=task_id,
+                    session_id=session_id, background=background, timeout=plan.effective_timeout,
+                    pty=background and pty and not pty_disabled,
+                    verify_review_target=verify_review_target,
+                )
+
+                def exact_review(description, keys):
+                    target_cwd = _resolve_command_cwd(
+                        workdir=workdir, default_cwd=cwd, session_key=cwd_key, env_type=env_type,
+                        mounted_host=getattr(env, "host_cwd", None) or plan.host_cwd, env=env,
+                    )
+                    return execution.review(target_cwd, description, keys)
+
+            verdict = _run_approval_guards(
+                command, env_type, plan.config, force=force,
+                **({"exact_review": exact_review} if exact_review is not None else {}),
+            )
             if background:
                 result = spawn_background_process(
                     command=command, env=env, env_type=env_type, effective_task_id=effective_task_id,
@@ -1687,6 +1727,7 @@ def terminal_tool(
                     heartbeat_seconds=heartbeat,
                     persist_on_release=persist_on_release,
                     auto_backgrounded=auto_bg is not None and plan.promoted_from_foreground_timeout is None,
+                    **({"execution": execution} if execution is not None else {}),
                 )
                 if plan.promoted_from_foreground_timeout is not None:
                     result = _with_promoted_note(result, plan.promoted_from_foreground_timeout)
@@ -1695,10 +1736,14 @@ def terminal_tool(
                 command, env, plan,
                 task_id=task_id, session_id=session_id, session_key=session_key, cwd_key=cwd_key,
                 workdir=workdir, approval_note=verdict.note, clear_interrupt=verdict.approved_run,
-                metered=not _host_local,
+                metered=not _host_local, execution=execution,
             ))
     except _Rejected as r:
         return r.result_json
+    except ToolOutcomeUnknown as exc:
+        return _error_json(str(exc), status="outcome_unknown")
+    except (FleetExecutionBlocked, ToolIntentError) as exc:
+        return _error_json(str(exc), status="blocked")
     except EnvironmentConnectionError as e:
         return _metered(None if _host_local else plan, _degraded_result(e, task_id), error_class="tool_error")
     except Exception as e:
