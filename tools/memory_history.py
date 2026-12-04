@@ -81,12 +81,19 @@ def _validate(value):
             raise OSError("Invalid memory revision history")
         for event in events:
             if (not isinstance(event, dict) or not {"source", "action", "at"} <= event.keys()
-                    or event.keys() - {"source", "action", "at", "receipt", "session", "call_hash", "proposal", "proposed_by"}
+                    or event.keys() - {"source", "action", "at", "receipt", "session", "call_hash", "proposal", "proposed_by", "formation"}
                     or event["source"] not in _SOURCES or event["action"] not in ("add", "edit")
                     or event.get("proposed_by") not in (None, "tool", "background_review")
                     or not isinstance(event["at"], str)
                     or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}\+00:00", event["at"])):
                 raise OSError("Invalid memory history event")
+            if "formation" in event:
+                item = event["formation"]
+                if (not isinstance(item, dict) or set(item) != {"conversations", "first_day", "last_day"}
+                        or type(item["conversations"]) is not int or item["conversations"] < 2
+                        or any(not isinstance(item[k], str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", item[k])
+                               for k in ("first_day", "last_day")) or item["first_day"] > item["last_day"]):
+                    raise OSError("Invalid memory formation evidence")
             for field, pattern in (*_REFERENCES, ("proposal", _ID)):
                 if field in event and (not isinstance(event[field], str) or not pattern.fullmatch(event[field])):
                     raise OSError("Invalid memory evidence reference")
@@ -113,7 +120,8 @@ def record_change(home, target, before, after, changes):
     previous = settle_live(home, target, before)
     lineage = {entry: previous.get(_fingerprint(target, entry), []) for entry in before}
     now = datetime.now(UTC).isoformat(timespec="microseconds")
-    source = _source.get() or {"source": "store"}
+    source = dict(_source.get() or {"source": "store"})
+    observations = source.pop("observations", {})
     for old, new in changes:
         if old == new:
             continue
@@ -122,6 +130,8 @@ def record_change(home, target, before, after, changes):
             continue
         action = "add" if old is None else "edit"
         event = {**source, "action": action, "at": now}
+        if evidence := observations.get(_fingerprint(target, new)):
+            event["formation"] = evidence
         # Multiple entries collapsed to identical text have no unique earlier lineage.
         lineage[new] = [event] if new in lineage else [*history, event]
     normalized = {}

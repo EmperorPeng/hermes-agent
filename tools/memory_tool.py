@@ -215,10 +215,24 @@ def _background_memory_gate(store, action, operations, target="memory", content=
     detail = ("; ".join(_batch_op_line(op) for op in operations) if operations is not None
               else _batch_op_line({"action": action, "content": content, "old_text": old_text}))
     try:
-        if target == "user" and action == "add" and operations is None:
-            checked = store.resolve_batch_entries(target, [payload])
+        if target == "user":
+            from approval.preference_formation import record_observation
+            from approval.staged_intent import StagedIntentError
+            from hermes_constants import get_hermes_home
+            _, base = store.review_target(target)
+            checked = store.resolve_batch_entries(target, operations or [payload], profile_evidence=True)
             if not checked.get("success"):
                 return json.dumps(checked, ensure_ascii=False)
+            formation = checked["formation"]
+            if formation["keys"]:
+                if store.review_target(target)[1] != base:
+                    return tool_error("The profile changed while gathering observations. Recheck the current preference.", success=False)
+                formation["base"] = base
+                try:
+                    record_observation(str(get_hermes_home().resolve()), base, formation)
+                except StagedIntentError as exc:
+                    return tool_error(str(exc), success=False)
+                payload["formation"] = formation
         if (unmatched := _pin_matched_entries(store, payload)) is not None:
             return unmatched
         from approval import write_approval as wa

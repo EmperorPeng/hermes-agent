@@ -672,14 +672,14 @@ class MemoryStore:
         echo ``current_entries`` — the store is unchanged and the model already has it."""
         return self._batch(target, operations, commit=True)
 
-    def resolve_batch_entries(self, target: str, operations: list[dict[str, Any]]) -> dict[str, Any]:
+    def resolve_batch_entries(self, target: str, operations: list[dict[str, Any]], *, profile_evidence=False) -> dict[str, Any]:
         """Dry-run ``apply_batch`` under the lock without persisting: the same content scan,
         op walk, empty-store and budget checks, so it fails exactly where the direct batch
         would; on success ``{"success": True, "matched_entries": [...]}`` — per op, the FULL
         entry its replace/remove selects now (None for add), in batch order."""
-        return self._batch(target, operations, commit=False)
+        return self._batch(target, operations, commit=False, profile_evidence=profile_evidence)
 
-    def _batch(self, target: str, operations: list[dict[str, Any]], *, commit: bool) -> dict[str, Any]:
+    def _batch(self, target: str, operations: list[dict[str, Any]], *, commit: bool, profile_evidence=False) -> dict[str, Any]:
         from tools.memory_tool import _memory_target_error
         if target_error := _memory_target_error(self, target, operations):
             return target_error
@@ -738,7 +738,30 @@ class MemoryStore:
                     f"removes or shortening patches of other stale entries to the same batch, then retry."),
                     "over_budget")
             if not commit:
-                return {"success": True, "matched_entries": matched}
+                checked = {"success": True, "matched_entries": matched}
+                if profile_evidence and target == "user":
+                    from tools.memory_age import known_dates
+                    from tools.memory_retention import _fingerprint
+                    path = self._path_for(target)
+                    dates = known_dates(path.parent.parent, target, entries)
+                    predecessors = {entry: entry for entry in entries}
+                    for old, new in changes:
+                        if old == new:
+                            continue
+                        prior = predecessors.pop(old, None)
+                        if new is not None:
+                            predecessors.setdefault(new, prior)
+                    added = set(working) - set(entries)
+                    checked["formation"] = {
+                        "keys": sorted(_fingerprint(target, text) for text in added),
+                        "previous_dates": {
+                            _fingerprint(target, text): dates.get(_fingerprint(target, predecessors[text]))
+                            for text in added if predecessors.get(text) is not None
+                        },
+                        "previous_keys": {_fingerprint(target, text): _fingerprint(target, predecessors[text])
+                                          for text in added if predecessors.get(text) is not None},
+                    }
+                return checked
             # op index -> full entry text its replace/remove selected (#117952), 1-based to
             # match the "Operation N" error numbering the model sees for failed ops.
             replaced, removed, patched = {}, {}, {}

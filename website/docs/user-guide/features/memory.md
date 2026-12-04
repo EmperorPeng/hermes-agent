@@ -378,6 +378,30 @@ enter the profile used by future sessions. If the suggestion reflects only the
 current task, use `/memory reject <id>`. To correct an existing preference
 directly, use `hermes memory manage --target user`.
 
+For new automatic suggestions, `/memory review <id>` shows how many distinct
+source conversations produced the same proposed entry, and when the first and
+latest reviews recorded it. Reprocessing one conversation counts once. A first
+observation is available for inspection and rejection. Promotion requires at
+least two conversations observed at different times plus your approval. An edit
+to the profile invalidates observations collected against its older contents.
+Rejecting the proposed text suppresses future automatic proposals for that
+exact entry in this profile. The local memory manager still accepts your own edits.
+
+Use `memory.preference_formation.min_conversations` to require more
+corroborating conversations and `min_days` to set a minimum observation span
+in UTC calendar days. Both a global policy and an individual entry override
+under `memory.preference_formation.per_entry.<policy-key>` support these
+settings. The review displays the policy key. For a patch to an established
+entry, `prior_age_fraction` can require a fraction of the entry's age before the
+first observation as additional evidence of persistence. It accepts values from
+0 to 1, defaults to 0, and holds changes with unknown prior age when enabled.
+The default minimum is two conversations and zero additional calendar days.
+
+Observations count matching proposed text and represent agreement between
+reviews. Each record is eligible for 365 days. The evidence store keeps
+fingerprints and recording times. After approval, `history NUMBER` in the local
+memory manager shows the count and date range used for that entry.
+
 The `memory.write_approval` setting controls additional approval prompts for
 foreground turns and the background review.
 

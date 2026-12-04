@@ -1265,6 +1265,9 @@ DEFAULT_CONFIG = {
         # true = foreground writes prompt inline; background writes are staged (/memory
         # pending|approve <id>|reject <id>). To disable memory: memory_enabled.
         "write_approval": False,
+        # Evidence needed before a person can promote an unattended user-profile suggestion.
+        # Additional time and importance thresholds are chosen by the profile owner.
+        "preference_formation": {"min_conversations": 2, "min_days": 0, "prior_age_fraction": 0, "per_entry": {}},
         "memory_char_limit": 2200,   # ~800 tokens at 2.75 chars/token
         "user_char_limit": 1375,     # ~500 tokens at 2.75 chars/token
         # Periodic built-in memory review; 0 when an external provider auto-extracts.
