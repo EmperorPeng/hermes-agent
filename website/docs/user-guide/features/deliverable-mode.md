@@ -159,6 +159,25 @@ An inaccessible item is reported as unavailable with the HTTP status where avail
 plan can use both `--check-drive-sources` and `--source-directory` in the same invocation.
 These checks leave the signed snapshots and project copies in place.
 
+**Outlook mail and calendar context.** Pipe a delegated Graph token on standard input for each
+command below. Use `User.Read` to identify the signed-in mailbox, with `Mail.Read` for message
+bodies or `Calendars.Read` for event descriptions. Use an offset or `Z` for both calendar bounds.
+
+```sh
+hermes kanban find-outlook-mail 'subject:quarterly'
+hermes kanban find-outlook-meetings 2026-12-01T00:00:00Z 2027-01-01T00:00:00Z --subject quarterly
+hermes kanban import-outlook-source PLAN_ID mail MAILBOX_ID ITEM_ID --change-key CHANGE_KEY
+hermes kanban document-status PLAN_ID --check-outlook-sources
+```
+
+The first two commands list candidate revisions. Copy the mailbox ID, item ID and change key
+from the selected result. Use `meeting` in place of `mail` to import a calendar occurrence.
+The import saves a JSON attachment with the selected item's text and context. For a meeting,
+this includes its organizer, scheduled times and cancellation state. For mail, it includes the
+sender and received time. Attachments and linked content are excluded. Use the returned attachment
+ID in the plan's source list. Later comparisons use the item's immutable ID and change key within
+the original mailbox. [Microsoft Graph Outlook IDs](https://learn.microsoft.com/en-us/graph/outlook-immutable-id)
+
 The operator inspects the plan with `hermes kanban completion-review PLAN_ID --fleet-id FLEET --key-id KEY`
 and submits the signed decision with `hermes kanban approve-completion PLAN_ID` on standard input.
 Then run `hermes kanban start-document PLAN_ID --assignee PROFILE` with a worker profile from your board.

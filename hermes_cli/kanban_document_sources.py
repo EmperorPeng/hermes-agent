@@ -127,12 +127,14 @@ def store_source_snapshot(conn, task_id, name, data, mime, origin, author):
         return receipt
 
 
-def _original_state(root, version, graph):
+def _original_state(root, version, remote_readers):
     origin = version.get("origin")
     if not origin:
         return {"status": "untracked"}
-    if origin.get("provider") == "microsoft-graph":
-        return graph.compare_source(version) if graph else {"status": "remote_not_checked"}
+    provider = origin.get("provider")
+    if provider:
+        compare = remote_readers.get(provider)
+        return compare(version) if compare else {"status": "remote_not_checked"}
     if root is None:
         return {"status": "local_not_checked"}
     prefix = root.as_uri()
@@ -155,7 +157,7 @@ def _original_state(root, version, graph):
             "observed_sha256": digest, "observed_size": len(data)}
 
 
-def source_impact(review, directory, graph, derived):
+def source_impact(review, directory, remote_readers, derived):
     """Compare live originals within the selected root and identify handoffs derived from this plan."""
     root = _project_root(directory) if directory else None
     originals = []
@@ -165,7 +167,7 @@ def source_impact(review, directory, graph, derived):
         version = entry["expected"]
         originals.append({"role": entry["role"], "attachment_id": version["attachment_id"],
                           "filename": version["filename"], "expected_sha256": version["sha256"],
-                          "uri": (version.get("origin") or {}).get("uri"), **_original_state(root, version, graph)})
+                          "uri": (version.get("origin") or {}).get("uri"), **_original_state(root, version, remote_readers)})
     statuses = {item["status"] for item in originals}
     result = "match"
     if statuses & {"changed", "missing"}:

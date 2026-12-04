@@ -57,12 +57,14 @@ class GraphFiles:
         self._token = token
         self._opener = build_opener(_NoRedirect())
 
-    def _request(self, url, limit, *, graph=True, content=False):
+    def _request(self, url, limit, *, graph=True, content=False, prefer=None):
         parts = urlsplit(url)
         if graph:
             if not url.startswith(GRAPH + "/") or parts.netloc != "graph.microsoft.com" or parts.fragment:
                 raise ValueError("Invalid Microsoft Graph continuation URL")
             headers = {"Authorization": "Bearer " + self._token}
+            if prefer:
+                headers["Prefer"] = prefer
         else:
             host = parts.hostname or ""
             if (parts.scheme != "https" or parts.username is not None or parts.password is not None
@@ -86,8 +88,8 @@ class GraphFiles:
             raise ValueError("Microsoft file service response exceeds the size limit")
         return data
 
-    def _json(self, url):
-        result = json.loads(self._request(url, _JSON_LIMIT))
+    def _json(self, url, *, prefer=None):
+        result = json.loads(self._request(url, _JSON_LIMIT, prefer=prefer))
         if not isinstance(result, dict):
             raise ValueError("Invalid Microsoft Graph response")
         return result

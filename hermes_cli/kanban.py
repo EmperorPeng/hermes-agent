@@ -211,7 +211,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "import-document-source",
-    "import-drive-source",
+    "import-drive-source", "import-outlook-source",
     "gc",
 })
 
@@ -947,6 +947,34 @@ def _cmd_import_drive_source(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_find_outlook_mail(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_outlook_sources import OutlookSources
+
+    outlook = OutlookSources(_graph_file_session())
+    _print_json(outlook.find_mail(args.query, args.limit), ascii=True)
+    return 0
+
+
+def _cmd_find_outlook_meetings(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_outlook_sources import OutlookSources
+
+    outlook = OutlookSources(_graph_file_session())
+    _print_json(outlook.find_meetings(args.start, args.end, args.subject, args.limit), ascii=True)
+    return 0
+
+
+def _cmd_import_outlook_source(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_outlook_sources import OutlookSources
+
+    _worker_run_id_for(args.task_id)
+    outlook = OutlookSources(_graph_file_session())
+    with kbc.connect_closing() as conn:
+        receipt = outlook.capture(conn, args.task_id, args.kind, args.mailbox_id, args.item_id,
+                                  args.change_key, _profile_author())
+    _print_json(receipt, ascii=True)
+    return 0
+
+
 def _cmd_start_document(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_document_review import start_document
 
@@ -974,17 +1002,23 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
     uri = kb.kanban_db_path().resolve().as_uri() + "?mode=ro"
     directory = getattr(args, "source_directory", None)
     check_remote = getattr(args, "check_drive_sources", False)
+    check_outlook = getattr(args, "check_outlook_sources", False)
     with closing(sqlite3.connect(uri, uri=True)) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
         status = document_status(conn, args.task_id, args.review_event)
-        if directory or check_remote:
+        if directory or check_remote or check_outlook:
             derived = derived_production_cards(conn, status)
-    if directory or check_remote:
-        graph = _graph_file_session() if check_remote else None
-        if graph:
+    if directory or check_remote or check_outlook:
+        readers = {}
+        graph = _graph_file_session() if check_remote or check_outlook else None
+        if check_remote:
             graph.require_user()
-        status["source_impact"] = source_impact(status, directory, graph, derived)
+            readers["microsoft-graph"] = graph.compare_source
+        if check_outlook:
+            from hermes_cli.kanban_outlook_sources import OutlookSources
+            readers["outlook"] = OutlookSources(graph).compare_source
+        status["source_impact"] = source_impact(status, directory, readers, derived)
     _print_json(status, ascii=True)
     return 0 if status["files_match"] and status.get("source_impact", {}).get("status", "match") == "match" else 1
 
@@ -1469,6 +1503,9 @@ _HANDLERS = {
     "import-document-source": _cmd_import_document_source,
     "find-drive-sources": _cmd_find_drive_sources,
     "import-drive-source": _cmd_import_drive_source,
+    "find-outlook-mail": _cmd_find_outlook_mail,
+    "find-outlook-meetings": _cmd_find_outlook_meetings,
+    "import-outlook-source": _cmd_import_outlook_source,
     "save-document": _cmd_save_document,
     "schedule": _cmd_schedule, "unblock": _cmd_unblock,
     "request-review": _cmd_request_review, "request-changes": _cmd_request_changes,
