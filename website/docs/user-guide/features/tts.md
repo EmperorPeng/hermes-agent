@@ -494,7 +494,13 @@ See `agent/tts_provider.py` for the full ABC including docstrings.
 
 ## Voice Message Transcription (STT)
 
-Voice messages sent on Telegram, Discord, WhatsApp, Slack, or Signal are automatically transcribed and injected as text into the conversation. The agent sees the transcript as normal text.
+For incoming voice messages on Telegram, Discord, WhatsApp, Slack or Signal, Adèle runs
+automatic transcription with installed `faster-whisper` and locally cached weights for
+`stt.local.model`. When local transcription is unavailable, the agent receives the saved
+audio path and the sender's caption. The original clip is not retried with an online STT
+provider. The same policy applies to voice notes received while a previous turn is running.
+
+An explicitly started voice-mode recording uses the configured STT provider:
 
 | Provider | Quality | Cost | API Key |
 |----------|---------|------|---------| 

@@ -25,6 +25,7 @@
 | 플러그인의 세션 시작·열기·종료·최종 처리·초기화 훅 | `PluginDispatchMixin.invoke_hook` → 플러그인 콜백 → `ctx.llm` → 동기·비동기 보조 모델 호출 | 호스트가 훅 실행 범위에 로컬 정책을 바인딩한다. 중첩 호출과 호스트가 컨텍스트를 복사한 작업 스레드에도 적용한다. |
 | 발신자 확인 전 Gateway 플러그인 처리(B01·B04) | 메시지 수신 → `_hm_pre_gateway_dispatch_hook` → `ainvoke_hook("pre_gateway_dispatch")` → 플러그인 콜백 | 메시지를 받았다는 이유로 훅이 원격 모델을 사용할 수 없도록 동기·비동기 디스패치 모두에서 호스트 관리 모델을 로컬로 제한한다. 세션 생명주기 훅도 비동기 디스패치에서 같은 정책을 사용한다. |
 | 그룹 음성의 호출어 사전 판별 | Telegram·WhatsApp·Photon·BlueBubbles → `spoken_mention_clips` → `transcribe_one_clip` → `transcribe_audio` | 사용자 호출 여부가 확인되기 전에는 설치된 faster-whisper와 캐시된 모델로만 판별한다. 사전 판별에 실패하면 해당 메시지를 접수하지 않는다. |
+| Gateway 수신 음성의 자동 전사(B01·B04) | 즉시 처리 또는 진행 중인 턴의 대기열 → `GatewayInboundTranscriptionMixin._transcribe_one_clip` → `transcribe_audio` | 전사 대상 첨부는 일대일 대화와 그룹 모두에서 설치된 faster-whisper와 캐시된 모델로 전사한다. 로컬 전사에 실패하면 첨부 경로를 남기며, 인식된 단어가 없으면 재전송이나 텍스트 입력을 안내한다. |
 | 유휴 시간에 시작하는 스킬 정리(Q.067·068) | `maybe_run_curator` → `run_curator_review(trigger="scheduled")` → `_consolidation_pass` → `_run_llm_review` → 자식 `AIAgent` | 후보 선별과 사용 이력에 따른 상태 변경은 로컬 규칙으로 수행한다. 자동 통합은 자식 생성 전 로컬 모델 주소를 확정한다. 로컬 경로를 확인할 수 없거나 별도 기억 공급자의 체크포인트가 필수이면 통합을 보류하고 사유를 기록한다. |
 | 등록된 플러그인의 주기적 유휴 작업(Q.067·068) | `run_plugin_idle_tasks` → `_execute` → 등록 콜백 → `ctx.llm.complete/acomplete` | 호스트 작업 스레드에서 콜백이 실행되는 동안 로컬 정책을 유지한다. 콜백 밖까지 전달된 경로 거절은 작업별 `deferred` 상태로 기록하고 설정 주기를 따른다. |
 | 예약 중요 메일 분류(B01·B04) | `important-mail-monitor` → 별도 프로세스 `cron.scripts.classify_items` → `call_llm(task="monitor")` | 주기적으로 모은 메일 발신자·제목·본문을 분류하는 프로세스 안에서 로컬 모델 경로를 요구한다. 빈 목록은 모델을 부르지 않는다. 분류할 항목이 있는데 로컬 경로를 확인하지 못하면 오류 종료로 점검 보류를 알린다. |
@@ -42,7 +43,7 @@
 
 호스트가 관리하는 보조 LLM 호출은 명시된 로컬 Chat Completions 서버와 모델을 사용하고, 루프백에 연결된 HTTP 클라이언트를 확인한다. 기본 모델을 상속할 때도 같은 조건을 적용한다. 오류가 발생하면 다른 모델 공급자 탐색이나 계정 교체 없이 호출자에게 반환한다. 외부 MCP 서버 자체의 추론과 루프백 서버의 외부 재전송은 이 경계 밖에 있다. 이번 변경은 소스 경로를 대조했으며 실행 시험은 보류했다.
 
-그룹 음성 판별에는 별도의 전사 경로가 있다. 기존 보조 LLM 제어를 거치지 않고 `speech/transcription/cloud.py`의 `client.audio.transcriptions.create` 또는 `_dispatch_to_plugin_provider`가 음성을 전달할 수 있었다. 이 경로는 이제 일반 전사 공급자를 조회하기 전에 분기하며 파일을 받는 플러그인 훅 및 사용자 정의 명령도 건너뛴다. 일대일 대화나 멘션·답장으로 봇을 명시적으로 부른 경우의 전사는 기존 설정을 따른다. 플러그인이나 외부 서비스 전체의 독립 SDK 사용은 별도 조사 범위다.
+그룹 호출어 판별과 Gateway 수신 첨부 전사는 일반 전사 공급자를 조회하기 전에 로컬 경로로 분기한다. 따라서 자동 전사 중에는 클라우드 STT, 파일을 받는 플러그인 훅, 사용자 정의 명령을 호출하지 않는다. 사용자가 직접 시작한 음성 모드 녹음은 기존 전사 공급자 설정을 따른다.
 
 설정된 대체 후보를 고르는 주 실행·보조 호출·cron 경로에서 명시된 외부 유료 provider, 외부 custom endpoint, 확인 불가능한 custom 경로를 제외한다. 원본 설정을 읽거나 변경하는 함수는 설정된 후보를 보존한다. loopback으로 명시된 로컬 서버와 표준 Codex 후보는 다음 단계에서 확인하도록 남긴다. 이 검사는 후보 설정만 대상으로 하며 주소의 실제 연결 대상, 프록시·DNS·서버 내부 동작, 활성 자격증명, 구독 잔량, 주 호출 및 도구 내부 호출을 검증하지 않는다. 따라서 이 변경만으로 유료 호출 차단을 주장하지 않는다.
 

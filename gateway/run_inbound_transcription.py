@@ -10,7 +10,7 @@ import threading
 from collections import OrderedDict
 from typing import Optional
 
-from agent.adele_model_policy import local_models_required
+from agent.adele_model_policy import local_model_scope, local_models_required
 from gateway.run_common import _UNSET
 
 # Log-record parity with the origin module.
@@ -155,7 +155,7 @@ class GatewayInboundTranscriptionMixin:
     async def _enrich_message_with_transcription(
         self, user_text: str, audio_paths: list[str], clip_memo: Optional[dict] = None
     ) -> tuple[str, list[str]]:
-        """Transcribe voice clips with the configured STT provider and prepend the transcripts →
+        """Transcribe incoming voice clips locally and prepend the transcripts →
         ``(enriched_text, successful_transcripts)``; the transcripts (input order; empty if every clip
         failed or STT is disabled) let callers echo them back before the agent loop. ``clip_memo``
         (path → ``_transcribe_one_clip`` result) skips clips an earlier pass already transcribed."""
@@ -176,7 +176,8 @@ class GatewayInboundTranscriptionMixin:
             )
         except ModuleNotFoundError as e:
             logger.error("Transcription module unavailable: %s", e)
-            return self._prepend_media_prefix("[voice message could not be transcribed]", user_text), []
+            notes = "\n\n".join(self._untranscribed_audio_note(path) for path in audio_paths)
+            return (self._prepend_media_prefix(notes, user_text) if notes else user_text), []
 
         enriched_parts = []
         successful_transcripts: list[str] = []
@@ -343,7 +344,10 @@ class GatewayInboundTranscriptionMixin:
         return f"[voice message could not be transcribed automatically; the audio is available at: {cls._agent_audio_path(path)}]"
 
     async def _transcribe_one_clip(self, path: str, transcribe_audio, transcribe_audio_local_fallback) -> tuple[Optional[str], str]:
-        return await transcribe_one_clip(path, transcribe_audio, transcribe_audio_local_fallback)
+        # An inbound attachment (including a note queued during an active turn)
+        # is transcribed automatically. Preserve the distinction from recording in voice mode.
+        with local_model_scope():
+            return await transcribe_one_clip(path, transcribe_audio, transcribe_audio_local_fallback)
 
 
 async def transcribe_one_clip(path: str, transcribe_audio=None, transcribe_audio_local_fallback=None) -> tuple[Optional[str], str]:
