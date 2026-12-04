@@ -153,7 +153,7 @@ def browse(conn, scope, *, kind, key, current, before, limit):
             "next_before": entries[-1]["id"] if len(rows) > limit else None}
 
 
-def linked_records(conn, owner, tenant, *, task_id=None, before=None, current=False, kinds=None):
+def linked_records(conn, owner, tenant, *, task_id=None, before=None, current=False, kinds=None, pr_evidence=False):
     """Read linked entries and same-project successors. The brief includes current entries only."""
     if before is not None and before < 1:
         raise ValueError("Supply a positive project history cursor")
@@ -164,6 +164,10 @@ def linked_records(conn, owner, tenant, *, task_id=None, before=None, current=Fa
     filters = {}
     if task_id and current:
         row_filter += " AND s.id IS NULL"
+    if pr_evidence:
+        if not task_id:
+            raise ValueError("Select one card for its project PR evidence.")
+        row_filter += " AND CASE WHEN json_valid(e.payload) THEN json_type(e.payload,'$.github_pr') END='object'"
     if kinds is not None:
         if not kinds or any(kind not in KINDS for kind in kinds):
             raise ValueError("Select supported project record kinds")
@@ -213,6 +217,8 @@ def linked_records(conn, owner, tenant, *, task_id=None, before=None, current=Fa
                 payload = None
             if isinstance(payload, dict):
                 keys = ("summary", "basis", "decided_by", "related", "document") if task_id else ("summary",)
+                if pr_evidence:
+                    keys = ("github_pr",)
                 entry.update({k: payload[k] for k in keys if k in payload})
             else:
                 entry["contents_unavailable"] = True

@@ -1,13 +1,14 @@
 """Project journal references visible on an explicitly allowed personal card."""
 
 from contextlib import closing
+import re
 import sqlite3
 
 from hermes_cli import kanban_db as kb
 from hermes_cli.kanban_commitments import _owner, detail
 from hermes_cli.kanban_desktop_work_brief import scope_matches
 from hermes_cli.kanban_operator_review import fleet_board_path, review_digest
-from hermes_cli.kanban_project_history import linked_records
+from hermes_cli.kanban_project_history import KINDS, linked_records
 
 
 def enabled(scope, home, board, profile):
@@ -46,11 +47,30 @@ def key_label(key):
     return " ".join("".join(c if c.isprintable() else " " for c in value).split())[:64] + "…#" + review_digest(key)[:16]
 
 
+def _pinned_pr(value):
+    if not isinstance(value, dict):
+        return None
+    repo, number = value.get("repository"), value.get("number")
+    oid = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
+    if (not isinstance(repo, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}", repo)
+            or any(part in (".", "..") for part in repo.split("/"))
+            or type(number) is not int or not 1 <= number <= 2147483647
+            or not isinstance(value.get("url"), str) or value["url"].casefold() != f"https://github.com/{repo}/pull/{number}".casefold()
+            or value.get("state") not in ("OPEN", "CLOSED", "MERGED")
+            or not all(isinstance(value.get(k), str) and re.fullmatch(oid, value[k]) for k in ("pr_head", "checkout_head"))):
+        return None
+    return {k: value[k] for k in ("repository", "number", "state", "pr_head", "checkout_head")}
+
+
 def read(root, home, policy, params):
     profile, board, task = params["profile"], params["board"], params["task_id"]
     scope = policy.get("document_passage_search")
-    if not enabled(scope, home, board, profile) or params["mode"] not in ("current", "history"):
+    mode = params["mode"]
+    if not enabled(scope, home, board, profile) or mode not in ("current", "history", "pr-evidence"):
         raise PermissionError("Personal project record scope is unavailable")
+    allow_pr = scope.get("personal_project_pr_evidence") is True
+    if mode == "pr-evidence" and not allow_pr:
+        raise PermissionError("Project PR evidence is outside the configured card scope")
     with kb.scoped_current_board(board), closing(sqlite3.connect(fleet_board_path(root, board).as_uri() + "?mode=ro", uri=True)) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
@@ -67,7 +87,8 @@ def read(root, home, policy, params):
                 raise ValueError("Use the cursor for this personal card and project")
             before = int(anchor)
         linked = linked_records(conn, owner, scope["tenant"], task_id=task, before=before,
-                                kinds=("decision", "requirement"), current=params["mode"] == "current")
+                                kinds=KINDS if mode == "pr-evidence" else ("decision", "requirement"),
+                                current=mode == "current", pr_evidence=mode == "pr-evidence")
     if linked is None:
         raise ValueError("Project journal unavailable")
     item = linked.get(task, {})
@@ -82,6 +103,9 @@ def read(root, home, policy, params):
         entries.append({"id": row["id"], "key": key_label(row["entry_key"]), "kind": row["kind"], "relation": row["relation"],
                         "prior": key_label(row["supersedes"]), "successor": key_label(row["superseded_by"]),
                         "summary": summary or None})
+        if mode == "pr-evidence":
+            entries[-1]["pr"] = _pinned_pr(row.get("github_pr"))
     next_before = item.get("next_before")
     return {"customer": pair[0], "project": pair[1], "tenant": scope["tenant"], "entries": entries,
+            "can_read_pr": allow_pr,
             "next": f"{next_before}.{binding}" if next_before else None}
