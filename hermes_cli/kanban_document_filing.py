@@ -32,3 +32,11 @@ def project_directory(filing, tenant):
             or not folder.is_dir()):
         raise ValueError("The configured route must be an existing absolute project directory without redirection")
     return folder
+
+
+def publication_intent(mode, filing, tenant, output):
+    if mode not in ("original", "versioned"):
+        raise ValueError("Select original or versioned for project_publication")
+    folder = project_directory(filing, tenant)
+    filename = output["filename"] if mode == "original" else f"final-r{{review_event_id}}-{output['sha256']}.docx"
+    return {"directory_uri": folder.as_uri(), "mode": mode, "filename": filename, "output_sha256": output["sha256"]}

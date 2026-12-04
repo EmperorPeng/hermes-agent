@@ -59,12 +59,20 @@ def _published_filename(output, review_event_id, versioned):
 
 
 def save_document(conn, task_id: str, directory: str | None, *, project_route: bool = False,
-                  versioned: bool = False) -> dict:
+                  versioned: bool = False, approval_event: int | None = None, tenant: str | None = None) -> dict:
     if bool(directory) == project_route:
         raise ValueError("Choose either an existing directory or --project-route")
     with kb.write_txn(conn):
         row, binding, metadata = _approved_review(conn, task_id, CONTRACT)
         filing = metadata["document_versions"].get("filing")
+        expected = metadata["document_versions"]["output"]
+        if approval_event is not None:
+            if (not project_route or row["tenant"] != tenant or approval_event != binding["approval_event_id"]):
+                raise ValueError("Select the signed project publication for this tenant and approval event")
+            publication = metadata["document_versions"].get("project_publication")
+            if not publication:
+                raise ValueError("This approval has no signed project destination")
+            versioned = publication["mode"] == "versioned"
         if project_route:
             from hermes_cli.kanban_document_filing import project_directory
             folder = project_directory(filing, row["tenant"])
@@ -72,19 +80,28 @@ def save_document(conn, task_id: str, directory: str | None, *, project_route: b
             folder = Path(directory).expanduser().resolve(strict=True)
             if not folder.is_dir():
                 raise ValueError("Choose an existing project directory")
-        expected = metadata["document_versions"]["output"]
-        current, size, data = _attachment_version(conn, _task_directory(conn, task_id),
-                                                  expected["attachment_id"], output=True)
-        if current != expected or size != expected["size"]:
-            raise ValueError("The saved DOCX differs from the output in the signed review")
         path = folder / _published_filename(expected, binding["review_event_id"], versioned)
-        _publish(path, data)
         uri = path.as_uri()
         existing = conn.execute(
             "SELECT id,payload FROM task_events WHERE task_id=? AND kind='document_saved' "
             "AND json_extract(payload,'$.approval_event_id')=? AND json_extract(payload,'$.uri')=?",
             (task_id, binding["approval_event_id"], uri),
         ).fetchone()
+        if approval_event is not None:
+            name = publication["filename"]
+            if versioned:
+                name = name.replace("{review_event_id}", str(binding["review_event_id"]))
+            if (folder.as_uri() != publication["directory_uri"] or publication["output_sha256"] != expected["sha256"]
+                    or name != path.name):
+                raise ValueError("The current destination differs from the signed publication")
+            if existing:
+                # A replay returns its receipt even if the operator later moved or deleted the copy.
+                return {**json.loads(existing[1]), "save_event_id": existing[0]}
+        current, size, data = _attachment_version(conn, _task_directory(conn, task_id),
+                                                  expected["attachment_id"], output=True)
+        if current != expected or size != expected["size"]:
+            raise ValueError("The saved DOCX differs from the output in the signed review")
+        _publish(path, data)
         if existing:
             return {**json.loads(existing[1]), "save_event_id": existing[0]}
         receipt = {**binding, "output": expected, "uri": uri, "path_style": "windows" if os.name == "nt" else "posix"}
