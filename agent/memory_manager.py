@@ -244,6 +244,7 @@ class MemoryManager:
         self._tool_to_provider: dict[str, MemoryProvider] = {}
         self._external_prefetch_spill_config: Optional[dict[str, Any]] = None
         self._has_external: bool = False
+        self._startup_deferrals: dict[int, str] = {}
         timeout = external_prefetch_timeout
         timeout = _EXTERNAL_PREFETCH_TIMEOUT_S if timeout is None else float(timeout)
         if timeout <= 0:
@@ -316,6 +317,12 @@ class MemoryManager:
 
     def add_provider(self, provider: MemoryProvider) -> None:
         """Register a provider; builtin always accepted, only ONE external allowed."""
+        if provider.name == "mem0":
+            from agent.adele_memory_startup import verified_mem0_provider
+
+            if not verified_mem0_provider(provider):
+                logger.warning("Mem0 registration deferred before reading schemas: unverified catalog constructor.")
+                return
         if provider.name != "builtin" and self._has_external:
             existing = next((p.name for p in self._providers if p.name != "builtin"), "unknown")
             logger.warning(
@@ -997,9 +1004,10 @@ class MemoryManager:
         before = [p for p in self._providers if p.name != "builtin"]
         self.initialize_all(**kwargs)
         for provider in (p for p in before if not any(p is kept for kept in self._providers)):
-            message = (f"⚠ Memory provider {provider.name!r} is disabled for this profile: it handed out the "
-                       "provider instance another profile already uses. Built-in memory still works; the "
-                       "operator can see why with `hermes logs errors`.")
+            message = self._startup_deferrals.get(id(provider)) or (
+                f"⚠ Memory provider {provider.name!r} is disabled for this profile: it handed out the "
+                "provider instance another profile already uses. Built-in memory still works; the "
+                "operator can see why with `hermes logs errors`.")
             (say or logger.warning)(message)
         return self._has_external
 
@@ -1011,9 +1019,23 @@ class MemoryManager:
         self._bound_scope = bound_scope(kwargs["hermes_home"], kwargs.get("agent_identity"))
         _context = kwargs.get("agent_context")
         self._agent_context = _context if isinstance(_context, str) and _context.strip() else "primary"
+        self._startup_deferrals.clear()
         # One instance, one profile: never rebind an instance another profile's manager bound (#140058).
         for provider in [p for p in self._providers if p.name != "builtin"]:
             if not claim_instance(provider, kwargs["hermes_home"], manager=self):
                 self._drop_provider(provider)
-        self._each_provider("initialize failed", lambda p: p.initialize(session_id=session_id, **kwargs),
-                            level=logging.WARNING)
+
+        def initialize(provider):
+            if provider.name != "mem0":
+                return provider.initialize(session_id=session_id, **kwargs)
+            from agent.adele_memory_startup import Mem0StartupDeferred, initialize_mem0
+
+            try:
+                initialize_mem0(provider, session_id, kwargs)
+            except Mem0StartupDeferred as exc:
+                message = f"Mem0 startup deferred: {exc}. Configured built-in file memory remains available."
+                self._startup_deferrals[id(provider)] = message
+                self._drop_provider(provider)
+                logger.warning(message)
+
+        self._each_provider("initialize failed", initialize, level=logging.WARNING, providers=list(self._providers))

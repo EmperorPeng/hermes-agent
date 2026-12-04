@@ -62,8 +62,19 @@ Mem0 Platform and the self-hosted HTTP API hide their downstream models from Her
 when the server listens on localhost. Model-backed search, capture and edits through those
 services are deferred. The catalog provider's ownership check and deletion by ID can use an
 identified remote service after one-time review. Platform also requires disabled SDK telemetry.
-These checks cover content processing after initialization. Plugin setup, SDK initialization
-and the operator's deployment behind a verified endpoint are outside this check.
+On a fresh session, Adèle checks the configured route before loading Mem0, then checks the
+configuration the installed plugin actually read just before creating its SDK. It leaves the
+configured built-in file memory available when it defers startup. A fresh session does not
+install Mem0 or start the Platform SDK's authentication ping.
+
+For offline OSS startup, the inspected combination is the pinned catalog plugin, `mem0ai`
+2.0.10, explicitly selected OpenAI-compatible embedding and extraction clients each with a
+loopback `openai_base_url`, and an embedded Qdrant path. Set `MEM0_TELEMETRY=false` before
+the SDK is loaded. Ollama constructors can probe or fetch models and remote stores can inspect
+their schema during startup, so these combinations are deferred. An explicitly configured
+self-hosted HTTP adapter can be created without contacting its server. Its first content
+operation still goes through the rules above. Operator-invoked plugin setup and downstream
+services behind approved endpoints remain separate.
 
 ## Available Providers
 

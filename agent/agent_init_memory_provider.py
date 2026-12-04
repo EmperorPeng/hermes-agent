@@ -62,6 +62,16 @@ def resolve_memory_provider(name: str, say=None, *, agent=None):
     attended = agent is None or not is_unattended_turn(agent)
     from plugins.memory import find_provider_dir, load_memory_provider, missing_dependencies_notice, parked_provider_notice
 
+    if name == "mem0":
+        from agent.adele_memory_startup import mem0_profile_startup_reason, verified_mem0_install
+
+        reason = mem0_profile_startup_reason()
+        if reason is None and not verified_mem0_install(find_provider_dir(name)):
+            reason = "the verified catalog plugin is not installed"
+        if reason:
+            _warn_once(name, f"Mem0 startup deferred: {reason}. Configured built-in file memory remains available.",
+                       say=say, kind="startup-policy")
+            return None
     provider = load_memory_provider(name)
     if provider is None:
         parked = parked_provider_notice(name)
@@ -69,7 +79,7 @@ def resolve_memory_provider(name: str, say=None, *, agent=None):
             # Installed but turned off (by the user or by an update): say so, never re-install it.
             _warn_once(name, parked, say=say, kind="parked")
             return None
-        if find_provider_dir(name) is None:
+        if name != "mem0" and find_provider_dir(name) is None:
             # The provider left core for the catalog (or was never installed): fetch it once.
             from hermes_cli.memory_provider_migration import recover_at_startup
 
@@ -80,6 +90,13 @@ def resolve_memory_provider(name: str, say=None, *, agent=None):
             fix = missing_dependencies_notice(name) or "The log names the error; `hermes memory status` shows the plugin's state."
             _warn_once(name, f"⚠ Memory provider '{name}' is installed but failed to load, so external memory is off "
                              f"for this session (built-in memory still works). {fix}", say=say, kind="load")
+    if name == "mem0" and provider is not None:
+        from agent.adele_memory_startup import verified_mem0_provider
+
+        if not verified_mem0_provider(provider):
+            _warn_once(name, "Mem0 startup deferred: the catalog constructor cannot be inspected. "
+                       "Configured built-in file memory remains available.", say=say, kind="startup-policy")
+            return None
     if provider is None or provider.is_available():
         return provider
     if _unavailable_warning_key(name) not in _warned_unavailable_providers:
