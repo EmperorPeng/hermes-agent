@@ -14017,9 +14017,9 @@ ipcMain.handle('hermes:adele:reviewed-document', (event, action, selection, lang
   return desktopDocument(app.getPath('userData'), () => adeleOperatorWindow(event), action, selection, language)
 })
 
-ipcMain.handle('hermes:adele:card-run-history', (event, fleet, board, taskId, cursor) => {
+ipcMain.handle('hermes:adele:card-run-history', (event, fleet, board, taskId, cursor, scope) => {
   adeleOperatorWindow(event)
-  return readAdeleRunHistory(app.getPath('userData'), fleet, board, taskId, cursor)
+  return readAdeleRunHistory(app.getPath('userData'), fleet, board, taskId, cursor, scope)
 })
 
 async function selectAdeleDecision(event: IpcMainInvokeEvent): Promise<string | null> {

@@ -36,13 +36,13 @@ const words = {
   }
 }
 
-interface Props extends Pick<RunSelection, 'fleet' | 'board' | 'taskId' | 'runId'> {
+interface Props extends Pick<RunSelection, 'fleet' | 'scope' | 'board' | 'taskId' | 'runId'> {
   active: boolean
   busy: boolean
   onBusy: (value: boolean) => void
 }
 
-export function AdeleRunCancel({ fleet, board, taskId, runId, active, busy, onBusy }: Props) {
+export function AdeleRunCancel({ fleet, scope, board, taskId, runId, active, busy, onBusy }: Props) {
   const { locale } = useI18n()
   const copy = words[locale.startsWith('ko') ? 'ko' : 'en']
   const [keyId, setKey] = useState('')
@@ -55,10 +55,11 @@ export function AdeleRunCancel({ fleet, board, taskId, runId, active, busy, onBu
     if (!operate || busy) { return }
     onBusy(true)
     try {
-      const next = await operate(action, { fleet, board, taskId, runId, keyId, requestId,
+      const next = await operate(action, { fleet, scope, board, taskId, runId, keyId, requestId,
         dialogLanguage: locale.startsWith('ko') ? 'ko' : 'en' })
       if (next.state !== 'canceled') { setResult(next) }
       if (next.state === 'receipt') { setReceipt(next) }
+      if (next.state === 'failed' && next.code === 'target_changed') { setReceipt(null) }
       if (next.state === 'prepared') { setRequest(next.requestId) }
     } catch { setResult({ state: 'failed', code: 'unconfirmed' }) }
     finally { onBusy(false) }

@@ -554,7 +554,7 @@ declare global {
       readAdelePresence?: (profile: string) => Promise<AdelePresence>
       submitAdelePresence?: (scope: string, decision: PresenceDecision, language: 'ko' | 'en') => Promise<PresenceChange>
       readAdeleTaskStatus?: (board: string, taskId: string, expectedScope?: string) => Promise<AdeleTaskStatus>
-      readAdeleRunHistory?: (fleet: string, board: string, taskId: string, cursor: string) => Promise<AdeleRunHistory>
+      readAdeleRunHistory?: (fleet: string, board: string, taskId: string, cursor: string, scope: string) => Promise<AdeleRunHistory>
       operateAdeleRun?: (action: RunAction, selection: RunSelection) => Promise<RunControlResult>
       compareAdeleTaskApproval?: (board: string, taskId: string) => Promise<AdeleTaskStatus | { state: 'canceled' }>
       readAdeleStopReceipt?: () => Promise<AdeleStopReceipt>

@@ -70,7 +70,7 @@ export interface AdeleRun {
 }
 type RunProgress = { state: 'unsupported' | 'unconfirmed' } |
   { state: 'available'; count: number; run: AdeleRun | null }
-export type AdeleRunHistory = { state: 'unconfirmed' | 'not_found' } |
+export type AdeleRunHistory = { state: 'unconfirmed' | 'not_found' | 'target_changed' } |
   { state: 'available'; runs: AdeleRun[]; next: string | null }
 
 export function instant(value: unknown): value is number {
@@ -279,13 +279,14 @@ export function signedDigest(decision: Record<string, string>): string {
   return createHash('sha256').update(ascii, 'ascii').digest('hex')
 }
 
-export async function readAdeleRunHistory(userData: string, fleet: unknown, board: unknown, taskId: unknown, cursor: unknown): Promise<AdeleRunHistory> {
+export async function readAdeleRunHistory(userData: string, fleet: unknown, board: unknown, taskId: unknown, cursor: unknown, expectedScope: unknown): Promise<AdeleRunHistory> {
   const token = /^[1-9][0-9]{0,18}\.[a-f0-9]{64}$/
   if (typeof board !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(board) || !targetName(taskId) ||
       /[\p{C}\p{Z}]/u.test(taskId.replaceAll(' ', '')) || typeof cursor !== 'string' ||
       !(cursor === 'start' || token.test(cursor))) { return { state: 'unconfirmed' } }
   const target = await selectedTarget(userData)
-  if ('state' in target || target.fleet_id !== fleet) { return { state: 'unconfirmed' } }
+  if ('state' in target) { return { state: 'unconfirmed' } }
+  if (target.fleet_id !== fleet || targetScope(target) !== expectedScope) { return { state: 'target_changed' } }
   try {
     const { outcome, result } = await readControl(target, 'task-runs', [`--board=${board}`, `--task-id=${taskId}`, `--cursor=${cursor}`])
     if (outcome !== 'available' || result.board !== board || result.task_id !== taskId || result.cursor !== cursor) {

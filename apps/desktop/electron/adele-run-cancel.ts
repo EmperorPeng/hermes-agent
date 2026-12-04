@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { app, dialog, type BrowserWindow } from 'electron'
 
-import { instant, invokeAdeleControl, readSignedFields, selectedTarget, signedDigest, targetName } from './adele-fleet-status'
+import { instant, invokeAdeleControl, readSignedFields, selectedTarget, signedDigest, targetName, targetScope } from './adele-fleet-status'
 
 export type RunAction = 'prepare' | 'prepare-inspection' | 'submit' | 'check'
 export interface RunSelection {
   fleet: string
+  scope: string
   board: string
   taskId: string
   runId: number
@@ -41,7 +42,7 @@ export async function operateAdeleRun(userData: string, windowFor: () => Browser
     return { state: 'failed', code: 'invalid_selection' }
   }
   const target = await selectedTarget(userData)
-  if ('state' in target || target.fleet_id !== selection.fleet) { return { state: 'failed', code: 'target_changed' } }
+  if ('state' in target || target.fleet_id !== selection.fleet || targetScope(target) !== selection.scope) { return { state: 'failed', code: 'target_changed' } }
   const requestId = selection.requestId || selection.board + '.' + randomUUID()
   // Copy stays in the trusted main process. Only the resolved language crosses IPC.
   const ko = (selection.dialogLanguage ?? app.getLocale()).toLowerCase().split(/[-_]/)[0] === 'ko'
