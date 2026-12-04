@@ -34,7 +34,7 @@ def project_reviews(conn, tenant, customer, project):
         versions = json.loads(metadata)["document_versions"]
         yield ({"task_id": task, "title": title, "card_status": status, "contract": contract,
                 "filing": versions["filing"], "approval_event_id": approval, "approved_at": signed_at,
-                "review_event_id": review}, versions)
+                "review_event_id": review, "handoff_integrity": "match" if digest is not None else "not_recorded"}, versions)
 
 
 def cited_files(versions):

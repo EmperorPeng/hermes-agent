@@ -29,6 +29,7 @@ from tools.kanban_tools_schemas import (
     KANBAN_REQUEST_REVIEW_SCHEMA, KANBAN_SCHEDULE_SCHEMA, KANBAN_SHOW_SCHEMA, KANBAN_UNBLOCK_SCHEMA,
     KANBAN_TRACK_WORK_SCHEMA, KANBAN_WORK_BRIEF_SCHEMA, KANBAN_DOCUMENT_STATUS_SCHEMA, KANBAN_START_DOCUMENT_SCHEMA,
     KANBAN_PREPARE_WORK_DOCUMENT_SCHEMA,
+    KANBAN_SEARCH_PROJECT_PASSAGES_SCHEMA,
     KANBAN_PUBLISH_DOCUMENT_SCHEMA)
 
 logger = logging.getLogger(__name__)
@@ -769,6 +770,19 @@ def _handle_document_status(args: dict, **kw) -> str:
         return _ok(**document_status(conn, tid, review))
 
 
+@_kanban_handler("kanban_search_project_passages")
+def _handle_search_project_passages(args: dict, **kw) -> str:
+    from hermes_cli.kanban_document_review import document_board_snapshot
+    from hermes_cli.kanban_document_search import search_body
+
+    _require_orchestrator_tool("kanban_search_project_passages")
+    with _document_tool_board(args), document_board_snapshot() as conn:
+        result = search_body(conn, _document_tenant(args), _require_text(args, "customer"),
+                             _require_text(args, "project"), args.get("document_type"), _require_text(args, "query"),
+                             args.get("limit", 10), args.get("before"))
+    return _ok(**result)
+
+
 @_kanban_handler("kanban_start_document")
 def _handle_start_document(args: dict, **kw) -> str:
     from hermes_cli.kanban_document_review import start_document
@@ -1445,12 +1459,14 @@ def _handle_link(args: dict, **kw) -> str:
 
 # kanban_list / kanban_unblock route the board and are hidden from task workers.
 _ORCHESTRATOR_TOOLS = frozenset({"kanban_list", "kanban_unblock", "kanban_track_work", "kanban_work_brief",
-                                 "kanban_start_document", "kanban_publish_document", "kanban_prepare_work_document"})
+                                 "kanban_start_document", "kanban_publish_document", "kanban_prepare_work_document",
+                                 "kanban_search_project_passages"})
 _TOOLS = (
     ("kanban_show", KANBAN_SHOW_SCHEMA, _handle_show, "📋"),
     ("kanban_list", KANBAN_LIST_SCHEMA, _handle_list, "📋"),
     ("kanban_track_work", KANBAN_TRACK_WORK_SCHEMA, _handle_track_work, "📋"),
     ("kanban_work_brief", KANBAN_WORK_BRIEF_SCHEMA, _handle_work_brief, "📋"),
+    ("kanban_search_project_passages", KANBAN_SEARCH_PROJECT_PASSAGES_SCHEMA, _handle_search_project_passages, "📄"),
     ("kanban_prepare_work_document", KANBAN_PREPARE_WORK_DOCUMENT_SCHEMA, _handle_prepare_work_document, "📄"),
     ("kanban_document_status", KANBAN_DOCUMENT_STATUS_SCHEMA, _handle_document_status, "📄"),
     ("kanban_start_document", KANBAN_START_DOCUMENT_SCHEMA, _handle_start_document, "📄"),
