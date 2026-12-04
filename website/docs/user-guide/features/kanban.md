@@ -209,6 +209,15 @@ item already imported onto the board, use
 Hermes checks its tenant, origin receipt and saved bytes and uses the original mailbox,
 item and revision identifiers for duplicate detection.
 
+Pipe a delegated Graph token for the signed-in calendar to
+`hermes kanban work-plan START END [--tenant TENANT]`. Supply the working interval as ISO
+8601 timestamps with UTC offsets. Hermes reads all calendar-view pages and skips free and
+cancelled events. It uses the remaining hours to propose uninterrupted focus blocks where
+possible and split blocks when needed to fit a deadline. The JSON report includes overlapping
+calendar periods, work that would finish late, and tasks needing more capacity or an estimate.
+Delegated tasks and tasks waiting for a reply or approval stay visible as follow-ups.
+The command reads calendar availability and leaves the user's calendar untouched.
+
 ## Core concepts
 
 - **Board** — a standalone queue of tasks with its own SQLite DB, workspaces

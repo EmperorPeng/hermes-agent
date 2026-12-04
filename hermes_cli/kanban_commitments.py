@@ -201,11 +201,12 @@ def update(conn, task_id, changes, tenant=None):
 def briefing(conn, *, tenant=None, horizon_hours=24, now=None):
     horizon = _integer(horizon_hours, "horizon_hours", 1, 24 * 366) * 3600
     now = int(time.time()) if now is None else now
+    owner = _owner()
     rows = conn.execute(
-        "SELECT t.id, t.title, t.status, t.priority AS importance, t.operator_review, c.category, c.urgency, "
+        "SELECT t.id, t.title, t.status, t.assignee, t.priority AS importance, t.operator_review, c.category, c.urgency, "
         "c.due_at, c.estimate_minutes, c.awaiting_reply_from FROM tasks t JOIN task_commitments c ON c.task_id=t.id "
         "WHERE c.owner=? AND COALESCE(t.tenant,'')=? AND t.status NOT IN ('done','archived') ORDER BY t.id",
-        (_owner(), tenant or ""),
+        (owner, tenant or ""),
     )
     work = []
     for row in rows:
@@ -223,6 +224,8 @@ def briefing(conn, *, tenant=None, horizon_hours=24, now=None):
             item["due_at"] = datetime.fromtimestamp(due, timezone.utc).isoformat()
         if item["awaiting_reply_from"]:
             flags.append("awaiting_reply")
+        if item["assignee"] and item["assignee"] != owner:
+            flags.append("delegated")
         if row["operator_review"] and row["status"] == "review":
             flags.append("awaiting_approval")
         if row["status"] == "triage":

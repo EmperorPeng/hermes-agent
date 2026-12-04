@@ -999,6 +999,26 @@ def _cmd_work_brief(args):
     return 0
 
 
+def _cmd_work_plan(args):
+    from datetime import datetime, timezone
+    import math
+    from hermes_cli.kanban_commitments import briefing
+    from hermes_cli.kanban_outlook_sources import OutlookSources, _timestamp
+    from hermes_cli.kanban_work_plan import propose
+
+    start, end = _timestamp(args.start), _timestamp(args.end)
+    start = max(start, datetime.now(timezone.utc).astimezone(start.tzinfo))
+    if end <= start:
+        raise ValueError("Choose working hours with time remaining after the start")
+    hours = min(24 * 366, math.ceil((end - start).total_seconds() / 3600))
+    outlook = OutlookSources(_graph_file_session())
+    periods = list(outlook.busy_periods(start, end))
+    with kbc.connect_closing() as conn:
+        brief = briefing(conn, tenant=args.tenant, horizon_hours=hours, now=int(start.timestamp()))
+    _print_json(propose(start, end, periods, brief), ascii=True)
+    return 0
+
+
 def _cmd_work_detail(args):
     from hermes_cli.kanban_commitments import detail
     with kbc.connect_closing() as conn:
@@ -1549,6 +1569,7 @@ _HANDLERS = {
     "import-outlook-source": _cmd_import_outlook_source,
     "track-work": _cmd_track_work,
     "work-brief": _cmd_work_brief,
+    "work-plan": _cmd_work_plan,
     "work-detail": _cmd_work_detail,
     "update-work": _cmd_update_work,
     "save-document": _cmd_save_document,

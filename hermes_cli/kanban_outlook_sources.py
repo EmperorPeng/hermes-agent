@@ -1,6 +1,6 @@
 """Capture a selected message or calendar occurrence from the signed-in user's own mailbox."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -62,35 +62,57 @@ class OutlookSources:
         self.mailbox_id = graph._json(GRAPH + "/me?$select=id").get("id")
         _segment(self.mailbox_id)
 
-    def _search(self, kind, path, params, limit, subject=None):
-        if limit < 1:
-            raise ValueError("Supply a positive result limit")
-        fields = (*_COMMON, *_SUMMARY[kind])
-        params["$select"] = ",".join(fields)
+    def _rows(self, path, params, prefer=_PREFER):
         url = GRAPH + "/me/" + path + "?" + urlencode(params, quote_via=quote)
-        matches = []
         seen_pages, seen_items = set(), set()
         while url:
             if url in seen_pages:
                 raise ValueError("Outlook returned a repeated results page")
             seen_pages.add(url)
-            page = self.graph._json(url, prefer=_PREFER)
+            page = self.graph._json(url, prefer=prefer)
             if not isinstance(page.get("value"), list):
                 raise ValueError("Invalid Outlook search response")
             for row in page["value"]:
-                if subject and subject.casefold() not in (row.get("subject") or "").casefold():
-                    continue
                 item_id = row["id"]
                 _outlook_id(item_id)
                 if item_id in seen_items:
                     continue
-                if len(matches) == limit:
-                    return {"kind": kind, "mailbox_id": self.mailbox_id, "matches": matches, "more": True}
                 seen_items.add(item_id)
-                matches.append({field: kb.redact_review_value(row.get(field)) if field not in ("id", "changeKey")
-                                else row.get(field) for field in fields})
+                yield row
             url = page.get("@odata.nextLink")
+
+    def _search(self, kind, path, params, limit, subject=None):
+        if limit < 1:
+            raise ValueError("Supply a positive result limit")
+        fields = (*_COMMON, *_SUMMARY[kind])
+        matches = []
+        for row in self._rows(path, {**params, "$select": ",".join(fields)}):
+            if subject and subject.casefold() not in (row.get("subject") or "").casefold():
+                continue
+            if len(matches) == limit:
+                return {"kind": kind, "mailbox_id": self.mailbox_id, "matches": matches, "more": True}
+            matches.append({field: kb.redact_review_value(row.get(field)) if field not in ("id", "changeKey")
+                            else row.get(field) for field in fields})
         return {"kind": kind, "mailbox_id": self.mailbox_id, "matches": matches, "more": False}
+
+    def busy_periods(self, start, end):
+        params = {"startDateTime": start.isoformat(), "endDateTime": end.isoformat(),
+                  "$select": "id,start,end,showAs,isCancelled"}
+        for row in self._rows("calendarView", params, prefer=_PREFER + ', outlook.timezone="UTC"'):
+            if row.get("isCancelled") or row.get("showAs") == "free":
+                continue
+            bounds = []
+            for key in ("start", "end"):
+                value = row.get(key) or {}
+                stamp = datetime.fromisoformat(str(value.get("dateTime", "")).replace("Z", "+00:00"))
+                if stamp.tzinfo is None:
+                    if value.get("timeZone") not in ("UTC", "Etc/UTC"):
+                        raise ValueError("Outlook returned an ambiguous calendar time")
+                    stamp = stamp.replace(tzinfo=timezone.utc)
+                bounds.append(stamp)
+            if bounds[1] < bounds[0]:
+                raise ValueError("Outlook returned an inverted calendar interval")
+            yield tuple(bounds)
 
     def find_mail(self, query, limit):
         if not query.strip():
