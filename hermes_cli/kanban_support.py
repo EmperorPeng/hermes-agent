@@ -97,7 +97,8 @@ def _payload(data):
     return payload
 
 
-def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_review=None, service_issue=None, allow_nested=False):
+def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_review=None, service_issue=None,
+                 verified_intake=None, allow_nested=False):
     if learn_review is None:
         payload = _payload(data)
     else:
@@ -114,6 +115,10 @@ def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_revie
         if payload.get("source_type") != "customer-environment" or payload["reference"] != reference:
             raise ValueError("The support evidence must identify the observed organization and service issue")
         payload["service_health_issue"] = kb.redact_review_value(service_issue)
+    if verified_intake is not None:
+        if payload["kind"] != "inquiry":
+            raise ValueError("Only inquiry entries may include a reviewed original message")
+        payload["inquiry_intake"] = verified_intake
     key = _identity(data.get("key"), "entry key")
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     with kb.write_txn(conn, allow_nested=allow_nested):

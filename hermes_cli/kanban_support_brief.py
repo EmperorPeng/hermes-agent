@@ -4,6 +4,7 @@ from hermes_cli.kanban_support import DOCUMENTED_PRECEDENCE, customer_case, hist
 
 
 def prepare_brief(conn, task_id, tenant, evidence_keys):
+    from hermes_cli.kanban_support_intake import case_intakes
     from hermes_cli.kanban_evidence_applicability import assess
     from hermes_cli.kanban_service_health_followup import case_followups
     from hermes_cli.kanban_support_conflicts import comparisons
@@ -60,6 +61,7 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
     return {
         "task_id": task_id, "title": case["title"], "card_status": case["status"],
         "inquiry": next((row["summary"] for row in reversed(entries) if row["kind"] == "inquiry"), None),
+        "reviewed_inquiries": case_intakes(case, episode),
         "investigation": investigation(episode),
         "service_health_followup": list(case_followups(entries).values()),
         "hypotheses": [row["summary"] for row in episode if row["kind"] == "hypothesis"],

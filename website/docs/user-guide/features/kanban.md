@@ -565,6 +565,24 @@ distinguish customer reports, proposed explanations, research and outcomes.
 Evidence requires `reference` and `source_type` (microsoft, internal, test, community,
 customer-environment or past-case). Add a common `claim` identifier to compare observations.
 
+To examine the original inquiry, select an incoming Outlook message whose
+mailbox, immutable item ID and change key are already recorded on the customer
+card. Pipe a delegated read token to the local terminal:
+
+```powershell
+az account get-access-token --resource-type ms-graph --query accessToken -o tsv | hermes kanban review-support-inquiry TASK_ID MAILBOX_ID ITEM_ID --change-key CHANGE_KEY --tenant TENANT
+```
+
+The terminal suggests lines with explicit labels for the customer's intent,
+symptoms, affected service and technical requirements. Select and quote
+the relevant passages, including unlabeled lines if appropriate. Leave a field
+unconfirmed when the sender did not specify it. After confirmation Hermes
+rechecks the incoming revision and card source, then saves the selected passages
+under `reviewed_inquiries` in `support-brief`. A revised intake points to its
+previous entry. The brief identifies sources whose recorded versions later
+changed or were unlinked. Use the existing information request workflow for
+critical details the inquiry leaves open.
+
 A `hypothesis` entry may state its `expected_observation` and `contrary_observation`.
 Use `/kanban support-hypotheses TASK_ID --tenant TENANT` to see the current episode's
 proposed causes. After reviewing evidence, use the CLI or chat command:

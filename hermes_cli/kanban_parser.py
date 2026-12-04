@@ -432,6 +432,8 @@ _SPECS = [
          _TENANT, _arg("--until", help="Future timestamp for snooze or poor-timing")],
          help="Record feedback about one work suggestion"),
     _cmd("support-log", [_TASK_ID, _TENANT], help="Record a customer support observation or investigation interval from JSON on stdin"),
+    _cmd("review-support-inquiry", [_TASK_ID, _arg("mailbox_id"), _arg("item_id"), _arg("--change-key", required=True),
+         _arg("--tenant", required=True)], help="Review stated intent, symptoms, affected service and requirements in a pinned incoming email"),
     _cmd("support-hypotheses", [_TASK_ID, _TENANT], help="Inspect proposed causes, cited observations, results and open questions"),
     _cmd("review-support-hypothesis", [_TASK_ID, _arg("hypothesis"), _TENANT, _arg("--key", required=True),
          _arg("--outcome", choices=("supported", "contradicted", "inconclusive"), required=True),
