@@ -2,7 +2,7 @@ import { atom, computed, type ReadableAtom } from 'nanostores'
 
 import { $clarifyRequest, $clarifyRequests } from './clarify'
 import { isSessionGone, isSessionGoneForBackgroundPolling, markSessionGone } from './runtime-gone'
-import { respondToServerRequest } from './server-requests'
+import { sendPromptResponse } from './server-requests'
 import { $activeSessionId } from './session'
 import { setSessionsWaitingOnCard } from './session-card-wait'
 import { ambientRequestFor } from './session-gone-latch'
@@ -498,9 +498,8 @@ export async function replayPendingApproval(gateway: ApprovalGateway | null, ses
 // 30s while the turn is still live and the approval is still pending — the
 // client gives up with "request timed out: approval.respond" long before the
 // backend would. Give the RPC a deadline that covers the backend window (300s
-// plus margin for the write to drain), and retry once on a deadline failure:
-// `resolve_gateway_approval` pops the queue entry before committing, so a
-// duplicate resolve is a harmless `resolved: 0`.
+// plus margin for the write to drain). Only a single decision bound to an exact
+// request id can be retried without consuming a later queue entry.
 export const APPROVAL_RESPOND_REQUEST_TIMEOUT_MS = 330_000
 
 function isRequestTimeoutError(error: unknown): boolean {
@@ -515,11 +514,15 @@ export async function answerApproval(
   choice: string,
   all = false,
   reason?: string
-): Promise<void> {
+): Promise<'sent' | 'resolved' | 'already_resolved'> {
   const why = reason?.trim() ? { reason: reason.trim() } : {}
+  const status = await sendPromptResponse(
+    request.serverRequestId, { choice, ...(all ? { all: true } : {}), ...why }, APPROVAL_RESPOND_REQUEST_TIMEOUT_MS
+  )
+  if (status) { return status }
 
-  if (respondToServerRequest(request.serverRequestId, { choice, ...(all ? { all: true } : {}), ...why })) {
-    return
+  if (request.serverRequestId && !request.requestId) {
+    throw new Error('Approval is no longer available on its original connection')
   }
 
   if (!gateway) {
@@ -534,29 +537,27 @@ export async function answerApproval(
     session_id: request.sessionId ?? undefined
   }
 
+  const send = () => requestForOwnedSession<{ resolved?: number; status?: string }>(
+    request.sessionId,
+    ambientRequestFor(gateway),
+    'approval.respond',
+    params,
+    APPROVAL_RESPOND_REQUEST_TIMEOUT_MS
+  )
+  let reply
   try {
-    await requestForOwnedSession(
-      request.sessionId,
-      ambientRequestFor(gateway),
-      'approval.respond',
-      params,
-      APPROVAL_RESPOND_REQUEST_TIMEOUT_MS
-    )
+    reply = await send()
   } catch (error) {
-    if (!isRequestTimeoutError(error)) {
+    if (!request.requestId || all || !isRequestTimeoutError(error)) {
       throw error
     }
-
-    // The deadline fired while the approval may still be pending server-side
-    // (WS stall behind a long LLM stream). Resolve is idempotent: re-send once.
-    await requestForOwnedSession(
-      request.sessionId,
-      ambientRequestFor(gateway),
-      'approval.respond',
-      params,
-      APPROVAL_RESPOND_REQUEST_TIMEOUT_MS
-    )
+    reply = await send()
   }
+  if (reply?.status === 'resolved' || reply?.status === 'already_resolved') { return reply.status }
+  if (typeof reply?.resolved === 'number' && Number.isSafeInteger(reply.resolved) && reply.resolved >= 0) {
+    return reply.resolved === 0 ? 'already_resolved' : 'resolved'
+  }
+  throw new Error('Gateway did not confirm the approval decision')
 }
 
 /** The prompt request for one specific session — the tile counterpart of the

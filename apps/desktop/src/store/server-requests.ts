@@ -35,9 +35,21 @@ export function respondToServerRequest(id: string | undefined, result: Record<st
     return false
   }
 
-  open.delete(id!)
+  if (open.get(request.id) === request) { open.delete(request.id) }
 
   return true
+}
+
+/** A canonical decision has an RPC receipt. Plain response frames report only local delivery. */
+export async function sendPromptResponse(
+  id: string | undefined, result: Record<string, unknown>, timeoutMs?: number
+): Promise<'resolved' | 'already_resolved' | 'sent' | false> {
+  const request = id ? open.get(id) : undefined
+  if (!request?.respondConfirmed) { return respondToServerRequest(id, result) && 'sent' }
+
+  const status = await request.respondConfirmed(result, timeoutMs)
+  if (open.get(request.id) === request) { open.delete(request.id) }
+  return status
 }
 
 export function hasOpenServerRequest(id: string): boolean {

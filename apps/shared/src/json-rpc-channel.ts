@@ -41,6 +41,10 @@ export interface ServerRequest<M extends string = string, P extends ServerReques
    * fresh responder for that id. Only an explicit `false` means no.
    */
   respond: (result: Record<string, unknown>) => boolean | void
+  /** Canonical prompt controls return an owner receipt. A JSON-RPC response frame has no acknowledgement. */
+  respondConfirmed?: (
+    result: Record<string, unknown>, timeoutMs?: number
+  ) => Promise<'resolved' | 'already_resolved'>
   /** Answer with a JSON-RPC error (the backend treats it as unanswered). `false` as for `respond`. */
   fail: (code: number, message: string) => boolean | void
   /**

@@ -159,51 +159,57 @@ export class HermesGateway extends JsonRpcGatewayClient {
       return
     }
 
-    this.deliveredPrompts.set(id, { sessionId: sid, profile })
+    const owner = { sessionId: sid, profile }
+    this.deliveredPrompts.set(id, owner)
     const params = canonicalPromptParams(kind, sid, p)
 
-    let settled = false
+    let dismissed = false
+    let submitted: { value: unknown; receipt: Promise<'resolved' | 'already_resolved'> } | undefined
+    const available = () => !dismissed && generation === this.connectionGeneration &&
+      !SOCKET_DOWN.has(super.connectionState) && this.deliveredPrompts.get(id) === owner
+    const submit: NonNullable<ServerRequest['respondConfirmed']> = (result, timeoutMs) => {
+      // The canonical wire represents a skipped clarify as an empty answer.
+      const value = kind === 'approval' ? result.choice : (typeof result.answer === 'string' ? result.answer : '')
+      if (!available()) { return Promise.reject(new Error('Prompt is no longer available on this connection')) }
+      if (submitted) {
+        return submitted.value === value ? submitted.receipt : Promise.reject(new Error('Another response is pending'))
+      }
+
+      const field = kind === 'approval' ? 'choice' : 'answer'
+      const receipt = this.request<{ status: 'resolved' | 'already_resolved' }>(
+        `${kind}.respond`, { session_id: sid, profile, request_id: id, [field]: value }, timeoutMs
+      ).then(reply => reply.status).catch(error => {
+        if (this.deliveredPrompts.get(id) === owner) {
+          void this.recoverCanonicalPrompt(id, sid, profile, generation)
+        }
+        throw error
+      })
+      submitted = { value, receipt }
+      return receipt
+    }
 
     const request: ServerRequest = {
       id,
       method: kind,
       params,
       replayed,
-      // False when the socket that raised the prompt is gone (nothing sent): the card stays up, and
-      // `answerApproval` / the reconnect snapshot take it from there.
+      respondConfirmed: submit,
       respond: result => {
-        if (settled) {
-          return true
-        }
-
-        if (generation !== this.connectionGeneration || SOCKET_DOWN.has(super.connectionState)) {
-          return false
-        }
-        settled = true
-
-        // A clarify reply without an answer (skip, Stop, cancel) is the empty answer the
-        // authority records as skipped; `clarify.respond` refuses a missing field.
-        const answer =
-          kind === 'clarify'
-            ? { answer: typeof result.answer === 'string' ? result.answer : '' }
-            : { choice: result.choice }
-
-        void this.request(`${kind}.respond`, { session_id: sid, profile, request_id: id, ...answer }).catch(() =>
-          this.recoverCanonicalPrompt(id, sid, profile, generation)
-        )
+        if (!available()) { return false }
+        void submit(result).catch(() => undefined)
 
         return true
       },
       // A card this window declined (a stopped session) is not delivered: the next authoritative
       // snapshot that still lists the prompt shows it again. Only answered prompts stay deduplicated.
       fail: () => {
-        if (settled) {
+        if (submitted || dismissed) {
           return true
         }
 
-        settled = true
+        dismissed = true
 
-        if (generation === this.connectionGeneration) {
+        if (this.deliveredPrompts.get(id) === owner) {
           this.deliveredPrompts.delete(id)
         }
 

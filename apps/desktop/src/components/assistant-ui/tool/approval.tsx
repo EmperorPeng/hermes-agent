@@ -200,8 +200,8 @@ async function sendApproval(request: ApprovalRequest, choice: ApprovalChoice, re
     return
   }
 
-  await answerApproval(gateway, request, choice, false, reason)
-  triggerHaptic(choice === 'deny' ? 'cancel' : 'submit')
+  const status = await answerApproval(gateway, request, choice, false, reason)
+  if (status !== 'already_resolved') { triggerHaptic(choice === 'deny' ? 'cancel' : 'submit') }
   clearApprovalRequest(request.sessionId, request.requestId)
   void replayPendingApproval(gateway, request.sessionId).catch(() => undefined)
 }
