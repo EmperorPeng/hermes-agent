@@ -160,8 +160,12 @@ def register_control_verbs(server, home: Path) -> None:
         return get_default_hermes_root(home=home).resolve()
 
     def status(params, _peer):
-        if params and set(params) != {"fleet_id"}:
-            raise ValueError("Adele stop status accepts only a fleet identity")
+        from hermes_cli.adele_control import valid_status_request_id
+
+        if params and (set(params) - {"fleet_id", "request_id"} or "fleet_id" not in params):
+            raise ValueError("Adele stop status requires a fleet identity with an optional request ID")
+        if "request_id" in params and not valid_status_request_id(params["request_id"]):
+            raise ValueError("Invalid Adele status request ID")
         identity = {}
         required_homes = frozenset()
         try:
@@ -171,6 +175,8 @@ def register_control_verbs(server, home: Path) -> None:
                 if params["fleet_id"] != policy["fleet_id"]:
                     return {"state": "unavailable", "code": "target_unverified"}
                 identity = {"fleet_id": policy["fleet_id"]}
+                if "request_id" in params:
+                    identity["request_id"] = params["request_id"]
                 try:
                     required_homes = _required_gateways(policy)
                 except PermissionError:

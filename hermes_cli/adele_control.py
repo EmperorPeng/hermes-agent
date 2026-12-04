@@ -30,6 +30,10 @@ def _identifier(value) -> bool:
     return isinstance(value, str) and bool(value.strip()) and len(value) <= 256
 
 
+def valid_status_request_id(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", value) is not None
+
+
 def _absolute_linux_path(value) -> bool:
     return (isinstance(value, str) and value.startswith("/") and not value.startswith("//")
             and "\0" not in value and ".." not in PurePosixPath(value).parts)
@@ -100,6 +104,8 @@ def _local_request(args, params) -> dict:
             return _response(args, params, "rejected", code=code)
     if result.get("fleet_id") != args.fleet_id:
         return _response(args, params, "unconfirmed", code="fleet_unverified")
+    if args.action == "status" and result.get("request_id") != params.get("request_id"):
+        return _response(args, params, "unconfirmed", code="status_request_unverified")
     if args.action == "status" and result.get("state") == "available":
         return _response(args, params, "available", result=result)
     if args.action != "status" and result.get("request_id") == params["request_id"]:
@@ -152,7 +158,8 @@ def _valid_wsl_response(args, params, value, returncode: int) -> bool:
         if not isinstance(result, dict) or result.get("fleet_id") != args.fleet_id:
             return False
         if args.action == "status":
-            return outcome == "available" and result.get("state") == "available"
+            return (outcome == "available" and result.get("state") == "available"
+                    and result.get("request_id") == params.get("request_id"))
         if not _matches_tool_receipt(args.action, params, result):
             return False
         return (outcome == "accepted" and result.get("status") == "accepted"
@@ -167,6 +174,8 @@ def _forward_to_wsl(args, params) -> dict:
             "--cd", "/", "--exec", args.wsl_python, "-I", "-m", "hermes_cli.adele_control",
             args.action, f"--fleet-id={args.fleet_id}", f"--gateway-home={args.gateway_home}",
         ]
+        if args.action == "status" and "request_id" in params:
+            command.append(f"--request-id={params['request_id']}")
         body = b"" if args.action == "status" else json.dumps(
             params, ensure_ascii=False, separators=(",", ":"),
         ).encode("utf-8", errors="backslashreplace")
@@ -189,6 +198,10 @@ def _forward_to_wsl(args, params) -> dict:
 
 def _execute(args) -> dict:
     params = {}
+    if args.request_id is not None:
+        if args.action != "status" or not valid_status_request_id(args.request_id):
+            return _response(args, params, "invalid_request", code="invalid_status_request_id")
+        params["request_id"] = args.request_id
     if not _identifier(args.fleet_id) or "\0" in args.fleet_id or not _absolute_linux_path(args.gateway_home):
         return _response(args, params, "invalid_request", code="invalid_target")
     selectors = (args.wsl_distro, args.wsl_user, args.wsl_python)
@@ -199,7 +212,7 @@ def _execute(args) -> dict:
     elif os.name != "posix" or any(selectors) or os.geteuid() == 0:
         return _response(args, params, "invalid_request", code="unsupported_local_target")
     if args.action == "status":
-        params = {"fleet_id": args.fleet_id}
+        params["fleet_id"] = args.fleet_id
     else:
         try:
             params = _read_signed_request(args.fleet_id)
@@ -217,6 +230,7 @@ def command(args) -> int:
 def _add_arguments(parser) -> None:
     parser.add_argument("action", choices=_VERBS, help="Signed mutations read a JSON object from stdin")
     parser.add_argument("--fleet-id", required=True, help="Fleet identity configured by the operator")
+    parser.add_argument("--request-id", help="Optional correlation ID for a status query")
     parser.add_argument("--gateway-home", required=True, help="Absolute Linux home served by the target Gateway")
     parser.add_argument("--wsl-distro", help="Explicit WSL distribution for a Windows invocation")
     parser.add_argument("--wsl-user", help="Non-root Linux account for the WSL invocation")
