@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -17,6 +18,7 @@ from approval.intent_journal import open_intent_journal, read_intent_journal
 from hermes_cli.sqlite_util import add_column_if_missing, transaction
 
 TERMINAL_APPROVAL_LANE = "terminal target"
+KANBAN_UNRESOLVED_WRITE = "A tool write has an unknown outcome. Review the target before restarting this card."
 
 
 def _schema(conn):
@@ -31,15 +33,20 @@ def _schema(conn):
             call_key TEXT PRIMARY KEY, receipt_id TEXT NOT NULL UNIQUE,
             tool_name TEXT NOT NULL, meaning TEXT NOT NULL, state TEXT NOT NULL
                 CHECK (state IN ('dispatching', 'returned', 'outcome_unknown')),
-            updated_at REAL NOT NULL, returned_at REAL, session_key TEXT
+            updated_at REAL NOT NULL, returned_at REAL, session_key TEXT, kanban_run_key TEXT
         )
     """)
     conn.execute("""CREATE INDEX IF NOT EXISTS tool_dispatches_pending
                      ON tool_dispatches(updated_at DESC) WHERE state != 'returned'""")
-    if not any(column["name"] == "session_key" for column in conn.execute("PRAGMA table_info(tool_dispatches)")):
+    columns = {column["name"] for column in conn.execute("PRAGMA table_info(tool_dispatches)")}
+    if "session_key" not in columns:
         add_column_if_missing(conn, "tool_dispatches", "session_key", "session_key TEXT")
+    if "kanban_run_key" not in columns:
+        add_column_if_missing(conn, "tool_dispatches", "kanban_run_key", "kanban_run_key TEXT")
     conn.execute("""CREATE INDEX IF NOT EXISTS tool_dispatches_pending_session
                      ON tool_dispatches(session_key) WHERE state != 'returned'""")
+    conn.execute("""CREATE INDEX IF NOT EXISTS tool_dispatches_pending_kanban
+                     ON tool_dispatches(kanban_run_key) WHERE state != 'returned'""")
 
 
 def tool_journal():
@@ -56,6 +63,41 @@ def digest(value: str) -> str:
 
 def _session_key(profile: str, session: str) -> str:
     return digest(encode([profile, session]))
+
+
+def _kanban_run_key(board: Path, task: str, run: str, lock: str) -> str:
+    return digest(encode([os.path.normcase(str(board.resolve())), task, run, lock]))
+
+
+@dataclass(frozen=True)
+class _KanbanRun:
+    board: Path
+    task: str
+    run: str
+    lock: str
+
+    @classmethod
+    def current(cls, name: str) -> _KanbanRun | None:
+        from tools.results import tool_may_have_side_effect
+
+        board = os.environ.get("HERMES_KANBAN_DB", "").strip()
+        task = os.environ.get("HERMES_KANBAN_TASK", "").strip()
+        run = os.environ.get("HERMES_KANBAN_RUN_ID", "").strip()
+        lock = os.environ.get("HERMES_KANBAN_CLAIM_LOCK", "").strip()
+        if board and task and run.isdecimal() and lock and tool_may_have_side_effect(name):
+            return cls(Path(board), task, run, lock)
+        return None
+
+    def key(self) -> str:
+        return _kanban_run_key(self.board, self.task, self.run, self.lock)
+
+    def require_live(self) -> None:
+        from agent.kanban_turn_recovery import worker_claim_is_live
+
+        if not worker_claim_is_live(
+            task_id=self.task, db_path=str(self.board), run_id=self.run, claim_lock=self.lock, verify_pid=False,
+        ):
+            raise DispatchRefusal("The Kanban attempt no longer owns this write.", "dispatch_cancelled")
 
 
 def tool_payload(name: str, args: dict) -> str:
@@ -171,7 +213,7 @@ def check_approval_can_start(conn, identity: ToolCallIdentity, lane: str) -> Non
                           receipt_id=row["receipt_id"])
 
 
-def _claim(identity: ToolCallIdentity, name: str, meaning: str, approval) -> _Dispatch:
+def _claim(identity: ToolCallIdentity, name: str, meaning: str, approval, kanban_run_key: str | None) -> _Dispatch:
     call_key = identity.key()
     with tool_journal() as conn:
         previous = conn.execute(
@@ -204,9 +246,11 @@ def _claim(identity: ToolCallIdentity, name: str, meaning: str, approval) -> _Di
 
         receipt_id = uuid.uuid4().hex
         conn.execute(
-            """INSERT INTO tool_dispatches (call_key, receipt_id, tool_name, meaning, state, updated_at, session_key)
-               VALUES (?, ?, ?, ?, 'dispatching', ?, ?)""",
-            (call_key, receipt_id, name[:128], meaning, time.time(), _session_key(identity.profile, identity.session)),
+            """INSERT INTO tool_dispatches
+               (call_key, receipt_id, tool_name, meaning, state, updated_at, session_key, kanban_run_key)
+               VALUES (?, ?, ?, ?, 'dispatching', ?, ?, ?)""",
+            (call_key, receipt_id, name[:128], meaning, time.time(),
+             _session_key(identity.profile, identity.session), kanban_run_key),
         )
     return _Dispatch(identity, name, meaning, receipt_id)
 
@@ -248,11 +292,12 @@ def run_dispatch(identity: ToolCallIdentity | None, name: str, args: dict, execu
         owned_args = json.loads(json.dumps(args, ensure_ascii=True, allow_nan=False))
         meaning = digest(encode([identity.task, tool_payload(name, owned_args)]))
         use_existing = delegated and has_enclosing_dispatch(identity, name)
+        kanban_run = _KanbanRun.current(name)
         if use_existing:
             current = _current.get()
             current.use_delegation(name, meaning)
         else:
-            claim = _claim(identity, name, meaning, approval)
+            claim = _claim(identity, name, meaning, approval, kanban_run.key() if kanban_run else None)
     except DispatchRefusal:
         raise
     except (TypeError, ValueError) as exc:
@@ -271,6 +316,12 @@ def run_dispatch(identity: ToolCallIdentity | None, name: str, args: dict, execu
         claim.complete("returned")
         raise DispatchRefusal("The tool call was stopped before dispatch.", "dispatch_cancelled",
                               receipt_id=claim.receipt_id)
+    if kanban_run is not None:
+        try:
+            kanban_run.require_live()
+        except DispatchRefusal:
+            claim.complete("returned")
+            raise
     token = _current.set(claim)
     try:
         result = execute(owned_args)
@@ -328,3 +379,18 @@ def session_pending_write(root: Path, profile: Path, *session_ids: str) -> str |
                 if tool_may_have_side_effect(row["tool_name"]):
                     return row["tool_name"]
     return None
+
+
+def kanban_pending_write(root: Path, board: Path, task: str, run: str, lock: str) -> bool:
+    """Whether this exact Kanban attempt retained a side-effecting dispatch without settlement."""
+    conn = read_intent_journal(root)
+    if conn is None:
+        return False
+    with closing(conn):
+        if not any(column["name"] == "kanban_run_key" for column in conn.execute("PRAGMA table_info(tool_dispatches)")):
+            return False
+        return conn.execute(
+            """SELECT 1 FROM tool_dispatches
+               WHERE kanban_run_key=? AND state != 'returned' LIMIT 1""",
+            (_kanban_run_key(board, task, run, lock),),
+        ).fetchone() is not None

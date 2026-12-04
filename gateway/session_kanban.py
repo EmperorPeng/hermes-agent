@@ -440,7 +440,7 @@ def _run_task_turns(agent, frame, history, context):
         result = run_turn(nudge, prior or _stored_conversation(agent))
     # Same in-place retry as the one-shot CLI worker (agent/kanban_turn_recovery.py), but the
     # carrier is this frame's bound claim, never the owner process's environment.
-    from agent.kanban_turn_recovery import recover_failed_kanban_turns
+    from agent.kanban_turn_recovery import hold_unresolved_kanban_write, recover_failed_kanban_turns
     recover_failed_kanban_turns(recover, lambda: result, task_id=context['task_id'],
                                 claim_check=lambda: _bound_claim_is_live(context))
     from hermes_cli.turn_exit import turn_exit_code
@@ -460,6 +460,9 @@ def _run_task_turns(agent, frame, history, context):
     def turn(prompt):
         nonlocal result
         result = run_turn(prompt, _stored_conversation(agent))
+        if hold_unresolved_kanban_write(result, context['task_id'], lambda: _bound_claim_is_live(context)):
+            return {'response': result.get('final_response', ''), 'failed': True,
+                    'failure_reason': result['failure_reason']}
         return result.get('final_response', '')
     run_kanban_goal_loop(task_id=context['task_id'], goal_text=context['goal_text'], run_turn=turn,
         task_status_fn=status, block_fn=block, max_turns=context['goal_max_turns'] or DEFAULT_MAX_TURNS,

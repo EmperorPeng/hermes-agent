@@ -334,6 +334,50 @@ def _emit_recovery_skipped(emit: Optional[Callable[[str], None]], task_id: Optio
             logger.debug("kanban turn-recovery emit failed", exc_info=True)
 
 
+def hold_unresolved_kanban_write(
+    result: Any, task_id: str | None = None, claim_check: Callable[[], bool] | None = None,
+) -> bool:
+    """Park the exact worker run before automatic recovery can issue new tool calls."""
+    from agent.replay_cleanup import unresolved_tool_effect
+    from approval.dispatch_journal import KANBAN_UNRESOLVED_WRITE, kanban_pending_write
+    from hermes_constants import get_default_hermes_root
+
+    task_id = _resolve_task_id(task_id)
+    if task_id is None or not isinstance(result, dict):
+        return False
+    db_path = _kanban_db_path()
+    run_id = str(os.environ.get("HERMES_KANBAN_RUN_ID") or "").strip()
+    claim_lock = str(os.environ.get("HERMES_KANBAN_CLAIM_LOCK") or "").strip()
+    history = result.get("messages")
+    unresolved = isinstance(history, list) and unresolved_tool_effect(history)
+    if not unresolved and db_path and run_id.isdecimal() and claim_lock:
+        try:
+            unresolved = kanban_pending_write(
+                get_default_hermes_root().resolve(), Path(db_path), task_id, run_id, claim_lock,
+            )
+        except (OSError, sqlite3.Error):
+            result.update(failed=True, completed=False, failure_retryable=False,
+                          failure_reason="tool_effect_journal_unavailable",
+                          error="The tool dispatch journal could not be verified.")
+            return True
+    if not unresolved:
+        return False
+    reason = KANBAN_UNRESOLVED_WRITE
+    result.update(failed=True, completed=False, failure_retryable=False, error=reason,
+                  failure_reason="tool_effect_unknown")
+    if db_path and run_id.isdecimal() and (claim_check or worker_claim_is_live)():
+        from hermes_cli import kanban_db
+        from hermes_cli.kanban_db_connect import connect_closing
+
+        try:
+            with connect_closing(Path(db_path)) as conn:
+                kanban_db.block_task(conn, task_id, expected_run_id=int(run_id), kind="needs_input", reason=reason)
+        except (OSError, sqlite3.Error):
+            logger.warning("Could not park Kanban task %s after an unresolved tool write", task_id, exc_info=True)
+    logger.warning("Kanban task %s stopped: %s", task_id, reason)
+    return True
+
+
 def recover_failed_kanban_turns(
     turn_fn: Callable[[str], Any],
     get_result: Callable[[], Any],
@@ -361,7 +405,9 @@ def recover_failed_kanban_turns(
     check = claim_check or worker_claim_is_live
     while True:
         result = get_result()
-        if not should_recover_turn(result, attempt=attempts, task_id=task_id):
+        if hold_unresolved_kanban_write(result, task_id, check) or not should_recover_turn(
+            result, attempt=attempts, task_id=task_id,
+        ):
             return attempts
         if not check():
             _emit_recovery_skipped(emit, task_id)

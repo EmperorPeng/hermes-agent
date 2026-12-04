@@ -69,6 +69,7 @@ def _run_kanban_goal_loop_q(cli: HermesCLI, first_response: str, run_turn=None, 
     from hermes_cli import kanban_db as _kb
     from hermes_cli import kanban_db_connect as _kbc
     from hermes_cli.goals import run_kanban_goal_loop as _run_loop, DEFAULT_MAX_TURNS as _DEF_TURNS
+    from agent.kanban_turn_recovery import hold_unresolved_kanban_write
 
     # Goal text = title + body (the acceptance criteria the judge evaluates against).
     with _kbc.connect_closing() as conn:
@@ -83,6 +84,7 @@ def _run_kanban_goal_loop_q(cli: HermesCLI, first_response: str, run_turn=None, 
     def _quiet_turn(prompt: str) -> dict:
         result = cli.agent.run_conversation(user_message=prompt, conversation_history=cli.conversation_history)
         _sync_cli_session_id_from_agent(cli)
+        hold_unresolved_kanban_write(result, task_id)
         resp = result.get("final_response", "") if isinstance(result, dict) else str(result)
         if resp:
             print(resp)
@@ -115,12 +117,20 @@ def _run_kanban_goal_loop_chat(cli: HermesCLI, first_response: str) -> None:
     which is the Kanban worker log) and judge verdicts are printed there too, so a goal_mode card's
     log reads like any other worker's instead of staying blank until the final answer."""
     from cli import _run_kanban_goal_loop_q
+    from agent.kanban_turn_recovery import hold_unresolved_kanban_write
 
     def _log(msg: str) -> None:
         logger.info("%s", msg)
         print(msg, flush=True)
 
-    _run_kanban_goal_loop_q(cli, first_response, run_turn=lambda p: cli.chat(p) or "", log=_log)
+    def _turn(prompt: str):
+        response = cli.chat(prompt) or ""
+        result = cli._last_turn_result
+        if hold_unresolved_kanban_write(result):
+            return {"response": response, "failed": True, "failure_reason": result["failure_reason"]}
+        return response
+
+    _run_kanban_goal_loop_q(cli, first_response, run_turn=_turn, log=_log)
 
 
 def _sync_cli_session_id_from_agent(cli) -> None:

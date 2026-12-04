@@ -2080,6 +2080,45 @@ def unsatisfied_parents(conn: sqlite3.Connection, task_id: str) -> list[tuple[st
     return [(row["id"], row["status"]) for row in rows]
 
 
+def _park_unresolved_retry(
+    conn: sqlite3.Connection, task_id: str, source_status: str, expect_assignee: str | None,
+) -> bool:
+    """Hold a card before issuing a new claim if its previous attempt has an unresolved write."""
+    from approval.dispatch_journal import KANBAN_UNRESOLVED_WRITE, kanban_pending_write
+    from hermes_cli.kanban_db_connect import _main_db_file
+    from hermes_constants import get_default_hermes_root
+
+    board = _main_db_file(conn)
+    previous = conn.execute(
+        """SELECT run_id, payload FROM task_events
+           WHERE task_id=? AND kind='claimed' ORDER BY id DESC LIMIT 1""", (task_id,)
+    ).fetchone()
+    if not board or previous is None or previous["run_id"] is None:
+        return False
+    lock = _json_dict(previous["payload"]).get("lock")
+    if not isinstance(lock, str) or not lock:
+        return False
+    try:
+        if not kanban_pending_write(
+            get_default_hermes_root().resolve(), Path(board), task_id, str(previous["run_id"]), lock,
+        ):
+            return False
+    except (OSError, sqlite3.Error):
+        _log.warning("Cannot verify the previous Kanban attempt for %s", task_id, exc_info=True)
+        return True
+    updated = conn.execute(
+        """UPDATE tasks SET status='blocked', block_kind='needs_input', block_recurrences=1
+           WHERE id=? AND status=? AND claim_lock IS NULL AND (? IS NULL OR assignee=?)""",
+        (task_id, source_status, expect_assignee, expect_assignee),
+    )
+    if updated.rowcount:
+        _append_event(conn, task_id, "blocked", {
+            "kind": "needs_input", "reason": KANBAN_UNRESOLVED_WRITE, "source_status": source_status,
+            "effect_run_id": previous["run_id"],
+        })
+    return True
+
+
 def _claim_and_open_run(
     conn: sqlite3.Connection, task_id: str, source_status: str, lock: str, expires: int, now: int,
     *, event_extra: Optional[dict] = None, expect_assignee: Optional[str] = None,
@@ -2091,6 +2130,8 @@ def _claim_and_open_run(
     try:
         fleet_version = open_fleet_execution_version()
     except FleetExecutionBlocked:
+        return None
+    if _park_unresolved_retry(conn, task_id, source_status, expect_assignee):
         return None
     cur = conn.execute(
         f"""
