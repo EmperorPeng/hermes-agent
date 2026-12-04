@@ -362,6 +362,10 @@ The gateway checks each served profile hourly and expires Hermes screenshot and
 accessibility-tree copies older than 24 hours, including copies in legacy cache
 directories. A CLI-only session also expires old copies of the same kind when it
 writes a new one. If Hermes is stopped, cleanup resumes on the next applicable sweep.
+Use `hermes computer-use cache status` to inspect the current profile's copy IDs,
+sizes and ages. `hermes computer-use cache purge --id COPY_ID` removes one copy.
+Use `--kind image` or `--kind tree` to select a category, or omit both selectors
+to purge all computer-use copies in this profile. These commands read file metadata.
 Ask “Send me a screenshot of my screen” to receive it on an attachment-capable
 platform. The CLI can report the path. Set `accessibility_trees` to `true` to
 allow a truncated result to include an `elements_file` with the collected labels.
