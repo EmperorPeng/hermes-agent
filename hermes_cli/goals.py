@@ -9,10 +9,12 @@ failures are fail-OPEN (``continue``); the turn budget is the backstop.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import os
 import re
+import secrets
 import subprocess
 import threading
 import time
@@ -451,6 +453,9 @@ class GoalState:
     contract: GoalContract = field(default_factory=GoalContract)
     # /goal gate add <cmd>: ALL must pass before the judge may declare done.
     gates: list[GoalGate] = field(default_factory=list)
+    requires_confirmation: bool = False
+    confirmation_ref: Optional[str] = None
+    confirmed_at: float = 0.0
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -464,6 +469,9 @@ class GoalState:
         return cls(
             goal=data.get("goal", ""),
             status=data.get("status", "active"),
+            requires_confirmation=data.get("requires_confirmation", False) is not False,
+            confirmation_ref=data.get("confirmation_ref"),
+            confirmed_at=float(data.get("confirmed_at") or 0),
             max_turns=int(data.get("max_turns") or DEFAULT_MAX_TURNS),
             last_verdict=data.get("last_verdict"),
             last_reason=data.get("last_reason"),
@@ -619,6 +627,14 @@ def _warn_dropped_write(manager: str, kind: str, session_id: str) -> None:
     )
 
 
+class GoalWriteConflict(RuntimeError):
+    """The session's goal changed since this writer read it."""
+
+
+class GoalStorageUnavailable(RuntimeError):
+    """A decision requiring a durable write could not be recorded."""
+
+
 def load_goal(session_id: str) -> Optional[GoalState]:
     """Load the goal for a session, or None if none exists."""
     if not session_id:
@@ -634,23 +650,42 @@ def load_goal(session_id: str) -> Optional[GoalState]:
     if not raw:
         return None
     try:
-        return GoalState.from_json(raw)
+        state = GoalState.from_json(raw)
+        state._stored_row = (session_id, raw)
+        return state
     except Exception as exc:
         logger.warning("GoalManager: could not parse stored goal for %s: %s", session_id, exc)
         return None
 
 
-def save_goal(session_id: str, state: GoalState) -> None:
-    """Persist a goal to the session store. No-op if the store is unavailable."""
+def save_goal(session_id: str, state: GoalState, *, replace_existing: bool = False) -> None:
+    """Persist a goal revision, retaining best-effort writes for ordinary in-memory goals."""
+    durable = state.requires_confirmation or (state.status == "done" and getattr(state, "_stored_row", None))
     if not session_id:
+        if durable:
+            raise GoalStorageUnavailable("A completed or reviewed goal requires a persistent session.")
         return
     db = _get_session_db()
     if db is None:
+        if durable:
+            raise GoalStorageUnavailable("Goal storage is unavailable. The decision could not be saved.")
         _warn_dropped_write("GoalManager", "goal", session_id)
         return
     try:
-        db.state_meta.set(_meta_key(session_id), state.to_json())
+        value = state.to_json()
+        previous = getattr(state, "_stored_row", None)
+        if not replace_existing:
+            expected = previous[1] if previous is not None and previous[0] == session_id else None
+            if not db.state_meta.replace(_meta_key(session_id), expected, value):
+                raise GoalWriteConflict("The goal changed. Review its current status before retrying.")
+        else:
+            db.state_meta.set(_meta_key(session_id), value)
+        state._stored_row = (session_id, value)
+    except GoalWriteConflict:
+        raise
     except Exception as exc:
+        if durable:
+            raise GoalStorageUnavailable("Could not persist the goal decision.") from exc
         logger.debug("GoalManager: set_meta failed: %s", exc)
 
 
@@ -679,12 +714,14 @@ def migrate_goal_to_session(old_session_id: str, new_session_id: str, *, reason:
         state = load_goal(old_session_id)
         if state is None or state.status == "cleared":
             return False
-        # Don't clobber a goal already set on the child (e.g. a resumed lineage).
-        if load_goal(new_session_id) is not None:
+        db = _get_session_db()
+        if db is None:
             return False
-        save_goal(new_session_id, state)
-        # Archive the parent's row so it isn't double-counted as active.
-        clear_goal(old_session_id)
+        state.status = "cleared"
+        state.confirmation_ref = None
+        if not db.state_meta.transfer(_meta_key(old_session_id), state._stored_row[1],
+                                      _meta_key(new_session_id), state.to_json()):
+            return False
         logger.debug("GoalManager: migrated goal %s -> %s (%s)", old_session_id, new_session_id, reason or "rotation")
         return True
     except Exception as exc:  # pragma: no cover - defensive
@@ -1116,6 +1153,11 @@ class GoalManager:
         con = ", contract" if self.has_contract() else ""
         gat = f", {len(s.gates)} gate{'s' if len(s.gates) != 1 else ''}" if s.gates else ""
         meta = f"{turns}{sub}{con}{gat}"
+        if s.requires_confirmation:
+            meta += ", user confirmation"
+            if s.status == "paused" and s.confirmation_ref:
+                return (f"Goal awaiting confirmation ({meta}): {s.goal}\nJudge: {s.last_reason}\n"
+                        f"Accept with /goal confirm {s.confirmation_ref} or continue with /goal resume.")
         if s.status == "active":
             if s.waiting_on_session and _session_waiting(s.waiting_on_session):
                 return f"⏳ Goal (parked on {s.waiting_reason or f'session {s.waiting_on_session}'}, {meta}): {s.goal}"
@@ -1130,13 +1172,25 @@ class GoalManager:
             extra = f" — {s.paused_reason}" if s.paused_reason else ""
             return f"⏸ Goal (paused, {meta}{extra}): {s.goal}"
         if s.status == "done":
+            if s.requires_confirmation and s.confirmed_at:
+                return f"✓ Goal completion confirmed by user ({meta}): {s.goal}"
             return f"✓ Goal done ({meta}): {s.goal}"
         return f"Goal ({s.status}, {meta}): {s.goal}"
 
     # --- mutation -----------------------------------------------------
 
-    def _save(self) -> Optional[GoalState]:
-        save_goal(self.session_id, self._state)
+    def _save(self, *, preserve_confirmation: bool = False, replace_existing: bool = False) -> Optional[GoalState]:
+        if not preserve_confirmation:
+            if self._state.confirmation_ref and self._state.paused_reason == "awaiting user confirmation":
+                self._state.paused_reason = "completion review invalidated; use /goal resume for a new evaluation"
+            self._state.confirmation_ref = None
+            if self._state.status != "done":
+                self._state.confirmed_at = 0.0
+        try:
+            save_goal(self.session_id, self._state, replace_existing=replace_existing)
+        except RuntimeError:
+            self.refresh()
+            raise
         return self._state
 
     def _require_goal(self) -> GoalState:
@@ -1158,22 +1212,27 @@ class GoalManager:
         self._pause_state(paused_reason)
         return _decision("paused", False, None, verdict, reason, message)
 
-    def set(self, goal: str, *, max_turns: Optional[int] = None, contract: Optional[GoalContract] = None) -> GoalState:
+    def set(self, goal: str, *, max_turns: Optional[int] = None, contract: Optional[GoalContract] = None,
+            requires_confirmation: bool = False) -> GoalState:
         goal = (goal or "").strip()
         if not goal:
             raise ValueError("goal text is empty")
         self._state = GoalState(
             goal=goal, status="active", turns_used=0, created_at=time.time(), last_turn_at=0.0,
+            requires_confirmation=requires_confirmation,
             max_turns=int(max_turns) if max_turns else self.default_max_turns,
             contract=contract if contract is not None else GoalContract(),
         )
-        return self._save()
+        return self._save(replace_existing=True)
 
     def set_contract(self, contract: GoalContract) -> Optional[GoalState]:
         """Attach or replace the completion contract on the active goal."""
         if self._state is None:
             return None
         self._state.contract = contract or GoalContract()
+        if self._state.requires_confirmation and self._state.status == "done":
+            self._state.status = "paused"
+            self._state.paused_reason = "completion contract changed; use /goal resume"
         return self._save()
 
     def pause(self, reason: str = "user-paused") -> Optional[GoalState]:
@@ -1204,10 +1263,26 @@ class GoalManager:
     def mark_done(self, reason: str) -> None:
         if not self._state:
             return
+        if self._state.requires_confirmation:
+            raise RuntimeError("This goal requires a reviewed completion. Use /goal status.")
         self._state.status = "done"
         self._state.last_verdict = "done"
         self._state.last_reason = reason
         self._save()
+
+    def confirm(self, reference: str) -> GoalState:
+        state = load_goal(self.session_id)
+        if (not state or not state.requires_confirmation or state.status != "paused"
+                or not state.confirmation_ref or state.confirmation_ref != reference):
+            raise ValueError("No matching pending completion. Check /goal status.")
+        state.status = "done"
+        state.last_verdict = "done"
+        state.paused_reason = None
+        state.confirmation_ref = None
+        state.confirmed_at = time.time()
+        save_goal(self.session_id, state)
+        self._state = state
+        return state
 
     # --- /goal add|remove|subgoals user controls ---------------------------------------
 
@@ -1475,6 +1550,26 @@ class GoalManager:
         background_processes: Optional[list[dict[str, Any]]] = None,
         active_delegations: int = 0,
     ) -> dict[str, Any]:
+        # A slash command can replace or revise the goal while the judge is running.
+        # Keep its input and its eventual conditional write on the same snapshot.
+        worker = copy.copy(self)
+        original = self._state
+        worker._state = copy.deepcopy(original)
+        try:
+            decision = worker._evaluate_after_turn(last_response, background_processes=background_processes,
+                                                   active_delegations=active_delegations)
+        except GoalWriteConflict:
+            self.refresh()
+            return _decision(self._state.status if self._state else None, False, None, "skipped",
+                             "goal changed during evaluation", "")
+        except GoalStorageUnavailable as exc:
+            return _decision(original.status if original else None, False, None, "skipped",
+                             str(exc), "Goal decision could not be saved. Check /goal status before continuing.")
+        if self._state is original:
+            self._state = worker._state
+        return decision
+
+    def _evaluate_after_turn(self, last_response, *, background_processes, active_delegations):
         """Run gates + judge and update state. Return a decision dict (``status``, ``should_continue``,
         ``continuation_prompt``, ``verdict``, ``reason``, ``message``). Both real user prompts and our
         own continuations increment ``turns_used`` — both consume model budget."""
@@ -1525,6 +1620,13 @@ class GoalManager:
             )
 
         if verdict == "done":
+            if state.requires_confirmation:
+                state.status = "paused"
+                state.paused_reason = "awaiting user confirmation"
+                state.last_verdict = "awaiting_confirmation"
+                state.confirmation_ref = secrets.token_hex(8)
+                self._save(preserve_confirmation=True)
+                return _decision("paused", False, None, "awaiting_confirmation", reason, self.status_line())
             state.status = "done"
             self._save()
             return _decision("done", False, None, "done", reason, f"✓ Goal achieved: {reason}")

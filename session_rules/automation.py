@@ -114,6 +114,9 @@ class GoalState:
     contract: GoalContract = field(default_factory=GoalContract)
     # /goal gate add <cmd>: ALL must pass before the judge may declare done.
     gates: list[GoalGate] = field(default_factory=list)
+    requires_confirmation: bool = False
+    confirmation_ref: Optional[str] = None
+    confirmed_at: float = 0.0
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -127,6 +130,9 @@ class GoalState:
         return cls(
             goal=data.get("goal", ""),
             status=data.get("status", "active"),
+            requires_confirmation=data.get("requires_confirmation", False) is not False,
+            confirmation_ref=data.get("confirmation_ref"),
+            confirmed_at=float(data.get("confirmed_at") or 0),
             max_turns=int(data.get("max_turns") or DEFAULT_MAX_TURNS),
             last_verdict=data.get("last_verdict"),
             last_reason=data.get("last_reason"),

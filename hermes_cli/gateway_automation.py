@@ -96,8 +96,10 @@ class GatewayGoalManager(_Remote):
     next_continuation_prompt = _Local.next_continuation_prompt
     del _Local
 
-    def set(self, goal, *, max_turns=None, contract=None):
+    def set(self, goal, *, max_turns=None, contract=None, requires_confirmation=False):
         kwargs = {"max_turns": max_turns} if max_turns is not None else {}
+        if requires_confirmation:
+            kwargs["requires_confirmation"] = True
         if contract is not None:
             kwargs["contract"] = contract.to_dict()
         return self._rpc("set", goal, **kwargs)
@@ -113,6 +115,9 @@ class GatewayGoalManager(_Remote):
 
     def mark_done(self, reason):
         self._rpc("mark_done", reason)
+
+    def confirm(self, reference):
+        return self._rpc("confirm", reference)
 
     def add_subgoal(self, text):
         return self._rpc("add_subgoal", text)

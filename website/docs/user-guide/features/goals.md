@@ -12,6 +12,17 @@ It's our take on the **Ralph loop**, directly inspired by [Codex CLI 0.128.0's `
 
 ## When to use it
 
+For a goal whose completion needs your decision, start it with `/goal --review <objective>`.
+When the quality gates pass and the judge reports completion, Hermes pauses. Use `/goal show`
+to inspect the goal, its criteria and the judge's reason. Accept with `/goal confirm <reference>`
+using the reference shown for that decision, or use `/goal resume` to keep working.
+On a messaging gateway, confirmation requires a messaging administrator. Local session owners
+can confirm through their session controls.
+
+Changing the criteria or resuming invalidates the pending reference. A fresh evaluation produces
+a new one. Clearing a reviewed goal cancels it. Goals started with the ordinary `/goal <objective>`
+syntax retain automatic completion.
+
 Use `/goal` for tasks where you want Hermes to iterate on its own without you re-prompting every turn:
 
 - "Fix every lint error in `src/` and verify `ruff check` passes"

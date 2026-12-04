@@ -30,11 +30,17 @@ class SQLiteStateMetaRepository:
         with translated():
             self._store.holder().set_meta(key, value)
 
-    def replace(self, key: str, expected: str, value: str) -> bool:
+    def replace(self, key: str, expected: Optional[str], value: str) -> bool:
         if not key:
             raise ValueError("state_meta key must be non-empty")
         with translated():
             return self._store.holder().replace_meta(key, expected, value)
+
+    def transfer(self, source: str, expected: str, destination: str, archived: str) -> bool:
+        if not source or not destination or source == destination:
+            raise ValueError("state_meta transfer requires two distinct nonempty keys")
+        with translated():
+            return self._store.holder().transfer_meta(source, expected, destination, archived)
 
     def list_prefix(self, prefix: str) -> tuple[StateMetaEntry, ...]:
         if not prefix:

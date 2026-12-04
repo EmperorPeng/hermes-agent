@@ -32,7 +32,13 @@ def _status(mgr, arg, render):
 
 
 def _show(mgr, arg, render):
-    return GoalCommandResult(f"{mgr.status_line()}\n{mgr.render_contract()}")
+    sections = [mgr.status_line(), mgr.render_contract()]
+    if mgr.state and mgr.state.requires_confirmation:
+        if mgr.state.subgoals:
+            sections.append(mgr.render_subgoals())
+        if mgr.state.gates:
+            sections.append(mgr.render_gates())
+    return GoalCommandResult("\n".join(sections))
 
 
 def _pause(mgr, arg, render):
@@ -140,7 +146,7 @@ _EXACT_HANDLERS = {
 # clear/stop/done stay out — guessing wrong would end a goal the user meant to keep.
 _BARE_CONTROL_VERBS = frozenset({"resume", "continue", "unpause", "pause", "status", "show", "unwait", "subgoals"})
 # First words that make a command goal control (the gateway busy path dispatches these).
-_CONTROL_FIRST_WORDS = _BARE_CONTROL_VERBS | {"wait", "gate", *_SUBGOAL_HANDLERS}
+_CONTROL_FIRST_WORDS = _BARE_CONTROL_VERBS | {"wait", "gate", "confirm", *_SUBGOAL_HANDLERS}
 
 
 def _bare_control(mgr, verb, rest, render):
@@ -169,7 +175,7 @@ def _gate(mgr, arg, authorize_gate):
         return GoalCommandResult(f"/goal gate {operation}: {exc}", error=True)
 
 
-def _set(mgr, arg, *, drafting, last_user_message, render, progress):
+def _set(mgr, arg, *, drafting, last_user_message, render, progress, reviewed=False):
     if drafting:
         if not arg:
             return GoalCommandResult("Usage: /goal draft <objective in plain language>", error=True)
@@ -185,7 +191,10 @@ def _set(mgr, arg, *, drafting, last_user_message, render, progress):
         headline, contract = goals.parse_contract(arg)
         contract = contract if not contract.is_empty() else None
     previous = mgr.state.goal if mgr.has_goal() else ""
-    state = mgr.set(headline or arg, contract=contract)
+    options = {"requires_confirmation": True} if reviewed else {}
+    state = mgr.set(headline or arg, contract=contract, **options)
+    if state is None:
+        return GoalCommandResult("Could not save the goal.", error=True)
     output = render("gateway.goal.set", "⊙ Goal set ({budget}-turn budget): {goal}",
                     budget=state.max_turns, goal=state.goal)
     if previous and previous != state.goal:
@@ -193,7 +202,10 @@ def _set(mgr, arg, *, drafting, last_user_message, render, progress):
     if state.has_contract():
         label = "Drafted completion contract:" if drafting else "Completion contract:"
         output += f"\n{label}\n{state.contract.render_block()}"
-    if drafting:
+    if reviewed:
+        output += ("\nWhen the judge finds the work complete, Hermes pauses for your confirmation. "
+                   "Use /goal status to inspect its conclusion.")
+    elif drafting:
         output += ("\nTighten any field by re-setting the goal with inline lines "
                    "(e.g. verify: <command>), then /goal resume. Use /goal show to review."
                    if state.has_contract() else
@@ -241,6 +253,24 @@ def dispatch_goal_command(
             # Verbatim goal text for goals that start with a control word (`/goal -- pause the cron`).
             return _set(mgr, rest, drafting=False, last_user_message=last_user_message,
                         render=render, progress=progress)
+        if verb == "--review":
+            if not rest:
+                return GoalCommandResult("Usage: /goal --review <objective>", error=True)
+            return _set(mgr, rest, drafting=False, reviewed=True, last_user_message=last_user_message,
+                        render=render, progress=progress)
+        if verb == "confirm":
+            if not rest:
+                return GoalCommandResult("Usage: /goal confirm <reference from /goal status>", error=True)
+            if authorize_gate():
+                return GoalCommandResult("Goal confirmation requires the local session owner or a messaging admin.",
+                                         error=True)
+            state = mgr.confirm(rest)
+            if state is None:
+                return GoalCommandResult("Could not confirm this goal. Check /goal status.", error=True)
+            return GoalCommandResult(f"✓ Goal completion confirmed: {state.goal}", clear_pending="done")
+        if arg.lower() == "done" and mgr.state and mgr.state.requires_confirmation:
+            return GoalCommandResult("Use /goal status for the completion reference, or /goal clear to cancel.",
+                                     error=True)
         if handler := _EXACT_HANDLERS.get(arg.lower()):
             return handler(mgr, "", render)
         if verb in _BARE_CONTROL_VERBS:

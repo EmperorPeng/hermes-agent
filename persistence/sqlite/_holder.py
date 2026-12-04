@@ -1449,10 +1449,24 @@ class StoreHolder:
         else:
             self._write_sql(sql, (key, value))
 
-    def replace_meta(self, key: str, expected: str, value: str) -> bool:
-        """Compare-and-set state_meta[key]: one UPDATE that writes ``value`` only over ``expected``."""
+    def replace_meta(self, key: str, expected: Optional[str], value: str) -> bool:
+        """Write only over the expected value, or insert only if absent for None."""
+        if expected is None:
+            return self._write_rowcount("INSERT INTO state_meta(key,value) VALUES (?,?) ON CONFLICT(key) "
+                                        "DO NOTHING", (key, value)) == 1
         return self._write_rowcount(
             "UPDATE state_meta SET value = ? WHERE key = ? AND value = ?", (value, key, expected)) == 1
+
+    def transfer_meta(self, source: str, expected: str, destination: str, archived: str) -> bool:
+        def move(conn):
+            inserted = conn.execute("INSERT INTO state_meta(key,value) SELECT ?,value FROM state_meta "
+                                    "WHERE key=? AND value=? ON CONFLICT(key) DO NOTHING",
+                                    (destination, source, expected))
+            if inserted.rowcount != 1:
+                return False
+            conn.execute("UPDATE state_meta SET value=? WHERE key=?", (archived, source))
+            return True
+        return self._execute_write(move)
 
     def list_meta_prefix(self, prefix: str) -> list[tuple[str, str]]:
         """``[(key, value), ...]`` for state_meta keys starting with the literal

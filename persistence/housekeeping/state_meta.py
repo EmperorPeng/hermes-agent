@@ -41,11 +41,15 @@ class StateMetaRepository(Protocol):
         """Upsert ``key`` to ``value`` in this scope: a first write creates, a later write overwrites, and a following ``get`` reads the latest value. Empty ``key`` raises ``ValueError`` before any store access; a read-only assembly refuses with a typed store error and writes nothing."""
         ...
 
-    def replace(self, key: str, expected: str, value: str) -> bool:
-        """Compare-and-set: write ``value`` only when ``key`` still holds exactly ``expected``; ``True`` when it wrote,
-        ``False`` (nothing written) when the key holds anything else or was never set. The check and the write are one
+    def replace(self, key: str, expected: Optional[str], value: str) -> bool:
+        """Compare-and-set: write only over the expected value. None expects an absent row.
+        Return True on success and False on a mismatch. The check and the write are one
         store operation, so a writer that read ``expected`` loses cleanly to any write made since. Empty ``key`` raises
         ``ValueError`` before any store access; a read-only assembly refuses with a typed store error."""
+        ...
+
+    def transfer(self, source: str, expected: str, destination: str, archived: str) -> bool:
+        """Move the exact source value to an unused key and archive the source in the same transaction."""
         ...
 
     def list_prefix(self, prefix: str) -> tuple[StateMetaEntry, ...]:
