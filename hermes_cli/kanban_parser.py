@@ -306,7 +306,8 @@ _SPECS = [
          help="Attach a selected source revision to an open plan and record its origin (JSON)"),
     _cmd("save-document", [_TASK_ID, _arg("directory", help="Existing destination project directory")],
          help="Save the signed DOCX to a project folder and return its receipt (JSON)"),
-    _cmd("document-status", [_TASK_ID, _arg("--review-event", type=int, help="Earlier review event ID (default: latest)")],
+    _cmd("document-status", [_TASK_ID, _arg("--review-event", type=int, help="Earlier review event ID (default: latest)"),
+         _arg("--source-directory", help="Compare imported originals inside this local project directory and list dependent outputs")],
          help="Reopen a reviewed DOCX and compare the saved attachments with the recorded versions (JSON)"),
     _cmd("complete", [
         _arg("task_ids", nargs="+", help="One or more task ids (only --result applies to all of them)"),

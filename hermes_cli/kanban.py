@@ -948,8 +948,11 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
         status = document_status(conn, args.task_id, args.review_event)
+        if getattr(args, "source_directory", None):
+            from hermes_cli.kanban_document_sources import source_impact
+            status["source_impact"] = source_impact(conn, status, args.source_directory)
     _print_json(status, ascii=True)
-    return 0 if status["files_match"] else 1
+    return 0 if status["files_match"] and status.get("source_impact", {}).get("status", "match") == "match" else 1
 
 
 def _cmd_approve_completion(args: argparse.Namespace) -> int:

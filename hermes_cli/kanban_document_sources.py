@@ -7,6 +7,7 @@ import mimetypes
 import os
 from pathlib import Path
 import stat
+from urllib.parse import unquote
 
 from gateway.attachment_privacy import AttachmentPrivacyError, validate_attachment_bytes, validate_attachment_name
 from hermes_cli import kanban_db as kb
@@ -66,13 +67,17 @@ def find_sources(directory, query, limit):
     return {"matches": matches, "more": False, "unavailable": unavailable}
 
 
-def import_source(conn, task_id, directory, relative, author):
-    root = _project_root(directory)
+def _relative_file(root, relative):
     relative = Path(relative)
     if (not relative.parts or relative.anchor or ".." in relative.parts
             or (os.name == "nt" and any(":" in part for part in relative.parts))):
         raise ValueError("Select a relative file inside the project directory")
-    path = root / relative
+    return root / relative
+
+
+def import_source(conn, task_id, directory, relative, author):
+    root = _project_root(directory)
+    path = _relative_file(root, relative)
     validate_attachment_name(path.name)
     uri = path.as_uri()
     if kb.redact_review_value(str(path)) != str(path) or kb.redact_review_value(uri) != uri:
@@ -109,3 +114,66 @@ def import_source(conn, task_id, directory, relative, author):
         receipt = {"attachment_id": attachment_id, "uri": uri, "sha256": digest, "size": len(data)}
         kb._append_event(conn, task_id, "document_source_imported", receipt)
         return receipt
+
+
+def _original_state(root, version):
+    origin = version.get("origin")
+    if not origin:
+        return {"status": "untracked"}
+    prefix = root.as_uri()
+    if not prefix.endswith("/"):
+        prefix += "/"
+    uri = origin["uri"]
+    if not uri.startswith(prefix):
+        return {"status": "outside_directory"}
+    try:
+        path = _relative_file(root, unquote(uri[len(prefix):], errors="strict"))
+        if path.as_uri() != uri:
+            raise ValueError("Source URI does not identify a canonical project file")
+        data = read_version_bytes(path)
+    except FileNotFoundError:
+        return {"status": "missing"}
+    except (OSError, ValueError, RuntimeError) as exc:
+        return {"status": "unavailable", "error": str(exc)}
+    digest = hashlib.sha256(data).hexdigest()
+    return {"status": "match" if digest == version["sha256"] else "changed",
+            "observed_sha256": digest, "observed_size": len(data)}
+
+
+def source_impact(conn, review, directory):
+    """Compare live originals within the selected root and identify handoffs derived from this plan."""
+    root = _project_root(directory)
+    originals = []
+    for entry in review["files"]:
+        if entry["role"] == "output":
+            continue
+        version = entry["expected"]
+        originals.append({"role": entry["role"], "attachment_id": version["attachment_id"],
+                          "filename": version["filename"], "expected_sha256": version["sha256"],
+                          "uri": (version.get("origin") or {}).get("uri"), **_original_state(root, version)})
+    statuses = {item["status"] for item in originals}
+    result = "match"
+    if statuses & {"changed", "missing"}:
+        result = "needs_review"
+    elif statuses != {"match"}:
+        result = "incomplete"
+    plan = review.get("plan") or review
+    derived = []
+    for child in conn.execute(
+        "SELECT json_extract(e.payload,'$.production_task_id') AS id, t.status FROM task_events e "
+        "LEFT JOIN tasks t ON t.id=json_extract(e.payload,'$.production_task_id') "
+        "WHERE e.task_id=? AND e.kind='document_production_created' AND json_extract(e.payload,'$.review_event_id')=?",
+        (plan["task_id"], plan["review_event_id"]),
+    ):
+        handoffs = []
+        for row in conn.execute(
+            "SELECT e.id, r.metadata FROM task_events e JOIN task_runs r ON r.id=e.run_id AND r.task_id=e.task_id "
+            "WHERE e.task_id=? AND e.kind='review_requested' ORDER BY e.id", (child["id"],),
+        ):
+            versions = json.loads(row["metadata"])["document_versions"]
+            handoffs.append({"review_event_id": row["id"], "output": versions["output"]})
+        copies = conn.execute("SELECT payload FROM task_events WHERE task_id=? AND kind='document_saved' ORDER BY id",
+                              (child["id"],))
+        derived.append({"task_id": child["id"], "card_status": child["status"], "handoffs": handoffs,
+                        "saved_copies": [json.loads(row[0]) for row in copies]})
+    return {"status": result, "originals": originals, "production_cards": derived}

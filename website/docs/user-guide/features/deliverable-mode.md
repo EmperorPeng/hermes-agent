@@ -125,6 +125,14 @@ that ID for a source or template in the plan metadata. Importing a newer version
 attachment. Repeating an import of an intact copy reuses its ID. The signed handoff includes
 the source receipt. Production uses the captured board copy if the original project file later changes.
 
+To check for changes in the original project files, run
+`hermes kanban document-status PLAN_ID --source-directory "/projects/operations"`.
+The report identifies each changed or missing source or template and lists the production cards,
+output revisions, and project save receipts derived from the selected plan handoff. A source with
+no captured origin, or outside the selected directory, is marked explicitly. The command exits
+with a nonzero status if an input differs or the comparison is incomplete. Use `--review-event ID`
+to compare against a specific past handoff. This check reads files and reports candidates for revision.
+
 The operator inspects the plan with `hermes kanban completion-review PLAN_ID --fleet-id FLEET --key-id KEY`
 and submits the signed decision with `hermes kanban approve-completion PLAN_ID` on standard input.
 Then run `hermes kanban start-document PLAN_ID --assignee PROFILE` with a worker profile from your board.
