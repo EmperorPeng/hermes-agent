@@ -65,6 +65,41 @@ def _operator_run_progress(conn, task_id, current_run):
             "last_heartbeat_at": last_heartbeat}}
 
 
+def read_run_history(root, fleet_id, board, task_id, cursor):
+    """A bounded keyset page over one card, pinned to the same tenant on continuation."""
+    from session_rules.work_state import run_work_state
+
+    path = fleet_board_path(root, board)
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as conn:
+        conn.execute("BEGIN")
+        card = conn.execute("SELECT tenant, created_at, current_run_id FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if card is None:
+            return None
+        tenant, created_at, current = card
+        def page_cursor(anchor):
+            return f"{anchor}." + review_digest([fleet_id, board, task_id, tenant, created_at, anchor])
+
+        params = [task_id, tenant]
+        before = ""
+        if cursor != "start":
+            anchor = int(cursor.partition(".")[0])
+            if cursor != page_cursor(anchor):
+                raise ValueError("History cursor belongs to a different card or tenant")
+            before = " AND r.id < ?"
+            params.append(anchor)
+        columns = {col[1] for col in conn.execute("PRAGMA table_info(task_runs)")}
+        heartbeat = "r.last_heartbeat_at" if "last_heartbeat_at" in columns else "NULL"
+        rows = conn.execute(
+            f"SELECT r.id,r.status,r.outcome,r.started_at,r.ended_at,{heartbeat} "
+            "FROM task_runs r JOIN tasks t ON r.task_id=t.id WHERE t.id=? AND t.tenant IS ?" + before +
+            " ORDER BY r.id DESC LIMIT 9", params,
+        ).fetchall()
+        return {"items": [{"id": key, "current": key == current, "work_state": run_work_state(state, outcome),
+                           "started_at": start, "ended_at": end, "last_heartbeat_at": beat}
+                          for key, state, outcome, start, end, beat in rows[:8]],
+                "next_cursor": page_cursor(rows[7][0]) if len(rows) == 9 else None}
+
+
 def read_run_stop_observation(root, board, task_id, run_id, inspection=None):
     """Inspect precisely the signed run. A closed board row is not an executor exit receipt."""
     from session_rules.work_state import run_work_state

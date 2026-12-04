@@ -19,6 +19,7 @@ _VERBS = {
     "status": "adele-stop-status",
     "stop-receipt": "adele-stop-receipt",
     "task-status": "adele-task-status",
+    "task-runs": "adele-task-runs",
     "task-stop-check": "adele-kanban-run-stop-inspect",
     "task-cancel": "adele-kanban-run-cancel",
     "task-review": "adele-task-review",
@@ -30,7 +31,7 @@ _VERBS = {
     "reconcile-tool": "adele-tool-dispatch-reconcile",
     "observe-tool-exit": "adele-tool-exit-observe",
 }
-_READ_ACTIONS = {"status", "task-status", "task-review", "stop-receipt"}
+_READ_ACTIONS = {"status", "task-status", "task-runs", "task-review", "stop-receipt"}
 _RUN_PROPOSALS = {"task-stop-prepare": "task-stop-check", "task-cancel-prepare": "task-cancel"}
 _MAX_REQUEST = 16 * 1024
 _MAX_REPLY = 512 * 1024
@@ -48,6 +49,29 @@ def valid_status_request_id(value) -> bool:
 def valid_task_target(board, task_id) -> bool:
     return (isinstance(board, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", board) is not None
             and _identifier(task_id) and task_id.isprintable())
+
+
+def valid_history_cursor(value):
+    return (value == "start" or (isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,18}\.[a-f0-9]{64}", value) is not None
+                                 and int(value.partition(".")[0]) <= 2**63 - 1))
+
+
+def _valid_history_page(page, cursor):
+    if page is None:
+        return True
+    if not isinstance(page, dict) or set(page) != {"items", "next_cursor"} or not isinstance(page["items"], list) or len(page["items"]) > 8:
+        return False
+    previous = 2**63 if cursor == "start" else int(cursor.partition(".")[0])
+    for item in page["items"]:
+        if (not isinstance(item, dict) or set(item) != {"id", "current", "work_state", "started_at", "ended_at", "last_heartbeat_at"}
+                or type(item["id"]) is not int or not 0 < item["id"] < previous or type(item["current"]) is not bool
+                or item["work_state"] not in ("in_progress", "waiting", "completed", "failed", "stopped", "unknown")
+                or type(item["started_at"]) is not int or item["started_at"] < 0
+                or any(x is not None and (type(x) is not int or x < 0) for x in (item["ended_at"], item["last_heartbeat_at"]))):
+            return False
+        previous = item["id"]
+    token = page["next_cursor"]
+    return token is None or (len(page["items"]) == 8 and valid_history_cursor(token) and token.startswith(str(previous) + "."))
 
 
 def valid_stop_inspection(params) -> bool:
@@ -199,7 +223,7 @@ def _local_request(args, params) -> dict:
                 return _response(args, params, "unconfirmed", code="stop_receipt_unavailable")
             known = {"review_key_unavailable", "stop_not_observed", "stop_receipt_mismatch"}
             return _response(args, params, "unconfirmed", code=code if code in known else "stop_receipt_unavailable")
-        code = {"task-status": "task_status_unavailable", "task-review": "task_review_unavailable"}.get(
+        code = {"task-status": "task_status_unavailable", "task-runs": "task_status_unavailable", "task-review": "task_review_unavailable"}.get(
             args.action, "stop_state_unavailable")
         if args.action == "task-review" and result.get("code") == "review_key_unavailable":
             code = "review_key_unavailable"
@@ -251,6 +275,8 @@ def _available_status(action, params, result) -> bool:
                 and _valid_stop_state(recorded) and recorded["latched"])
     if result.get("board") != params["board"] or result.get("task_id") != params["task_id"]:
         return False
+    if action == "task-runs":
+        return result.get("cursor") == params["cursor"] and "history" in result and _valid_history_page(result["history"], params["cursor"])
     if action == "task-review":
         return result.get("key_id") == params["key_id"] and _valid_proposal(result.get("proposal"), params)
     if "task" not in result:
@@ -389,8 +415,10 @@ def _forward_to_wsl(args, params) -> dict:
         ]
         if args.action in _READ_ACTIONS and "request_id" in params:
             command.append(f"--request-id={params['request_id']}")
-        if args.action in ("task-status", "task-review"):
+        if args.action in ("task-status", "task-review", "task-runs"):
             command.extend([f"--board={params['board']}", f"--task-id={params['task_id']}"])
+        if args.action == "task-runs":
+            command.append(f"--cursor={params['cursor']}")
         if args.action == "stop-receipt":
             command.extend([f"--stop-request-id={params['stop_request_id']}", f"--reason-sha256={params['reason_sha256']}"])
         if args.action in ("task-review", "stop-receipt"):
@@ -484,7 +512,14 @@ def _execute(args) -> dict:
             return _response(args, params, "invalid_request", code="invalid_stop_receipt_query")
     elif getattr(args, "stop_request_id", None) is not None or getattr(args, "reason_sha256", None) is not None:
         return _response(args, params, "invalid_request", code="invalid_stop_receipt_query")
-    if args.action in ("task-status", "task-review") or args.action in _RUN_PROPOSALS:
+    cursor = getattr(args, "cursor", None)
+    if args.action == "task-runs":
+        if cursor is not None and not valid_history_cursor(cursor):
+            return _response(args, params, "invalid_request", code="invalid_history_cursor")
+        params["cursor"] = "start" if cursor is None else cursor
+    elif cursor is not None:
+        return _response(args, params, "invalid_request", code="invalid_history_cursor")
+    if args.action in ("task-status", "task-review", "task-runs") or args.action in _RUN_PROPOSALS:
         if not valid_task_target(args.board, args.task_id):
             return _response(args, params, "invalid_request", code="invalid_task_target")
         params.update(board=args.board, task_id=args.task_id)
@@ -542,6 +577,7 @@ def _add_arguments(parser) -> None:
     parser.add_argument("--request-id", help="Optional correlation ID for a query or a locally prepared proposal")
     parser.add_argument("--board", help="Explicit Kanban board slug for a card query")
     parser.add_argument("--task-id", help="Kanban card ID for a card query")
+    parser.add_argument("--cursor", help="Continuation from task-runs (first page when omitted)")
     parser.add_argument("--run-id", help="Exact assigned run ID for task-stop-prepare or task-cancel-prepare")
     parser.add_argument("--key-id", help="Operator key for task-review, stop-receipt or a locally prepared proposal")
     parser.add_argument("--stop-request-id", help="Original emergency stop request ID for stop-receipt")
