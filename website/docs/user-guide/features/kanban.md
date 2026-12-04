@@ -489,6 +489,12 @@ It falls back to the baseline plan when the preference would displace previously
 produce a new late finish or further delay a task already missing its deadline. The report lists
 the affected task IDs. A focus boundary skipped or repeated during a clock change is omitted for that day.
 
+To plan from chat, include `--for-planning` when refreshing `work-attention-calendar --until END`
+from the operator terminal. Then ask Adele for a plan, or use
+`/kanban work-plan START END --saved-calendar --tenant TENANT`. The whole requested interval
+must fit inside the shared window. The plan shows when availability was observed and when it
+expires. Clearing the calendar or refreshing without `--for-planning` withdraws this access.
+
 ## Customer support history
 
 To inspect Microsoft 365 service health, pipe a delegated work or school Graph token to

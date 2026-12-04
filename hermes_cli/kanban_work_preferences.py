@@ -61,8 +61,11 @@ def configure(conn, tenant, *, focus=None, zone=None, categories=None, allocatio
 
 def _boundary(day, clock, zone):
     wall = datetime.combine(day, time.fromisoformat(clock))
-    instants = {when for fold in (0, 1)
-                if (when := wall.replace(tzinfo=zone, fold=fold).astimezone(UTC)).astimezone(zone).replace(tzinfo=None) == wall}
+    instants = set()
+    for fold in (0, 1):
+        instant = wall.replace(tzinfo=zone, fold=fold).astimezone(UTC)
+        if instant.astimezone(zone).replace(tzinfo=None) == wall:
+            instants.add(instant)
     return next(iter(instants)) if len(instants) == 1 else None
 
 

@@ -31,6 +31,7 @@ from tools.kanban_tools_schemas import (
     KANBAN_PREPARE_WORK_DOCUMENT_SCHEMA,
     KANBAN_SEARCH_PROJECT_PASSAGES_SCHEMA,
     KANBAN_CITE_PROJECT_PASSAGE_SCHEMA,
+    KANBAN_WORK_PLAN_SCHEMA,
     KANBAN_PUBLISH_DOCUMENT_SCHEMA)
 
 logger = logging.getLogger(__name__)
@@ -846,6 +847,17 @@ def _handle_track_work(args: dict, **kw) -> str:
         return _ok(**track(conn, data, board=board))
 
 
+@_kanban_handler("kanban_work_plan")
+def _handle_work_plan(args: dict, **kw) -> str:
+    from hermes_cli.kanban_work_plan import personal_plan, planning_interval
+
+    _require_orchestrator_tool("kanban_work_plan")
+    start, end = planning_interval(_require_text(args, "start"), _require_text(args, "end"))
+    with _document_tool_board(args), _board(None) as (_, conn):
+        conn.execute("BEGIN")
+        return _ok(**personal_plan(conn, _document_tenant(args), start, end))
+
+
 @_kanban_handler("kanban_work_brief")
 def _handle_work_brief(args: dict, **kw) -> str:
     from hermes_cli.kanban_commitments import briefing
@@ -1473,7 +1485,7 @@ def _handle_link(args: dict, **kw) -> str:
 # --- Registration (order preserved: it is the order tools appear in the schema) ---
 
 # kanban_list / kanban_unblock route the board and are hidden from task workers.
-_ORCHESTRATOR_TOOLS = frozenset({"kanban_list", "kanban_unblock", "kanban_track_work", "kanban_work_brief",
+_ORCHESTRATOR_TOOLS = frozenset({"kanban_list", "kanban_unblock", "kanban_track_work", "kanban_work_brief", "kanban_work_plan",
                                  "kanban_start_document", "kanban_publish_document", "kanban_prepare_work_document",
                                  "kanban_search_project_passages", "kanban_cite_project_passage"})
 _TOOLS = (
@@ -1481,6 +1493,7 @@ _TOOLS = (
     ("kanban_list", KANBAN_LIST_SCHEMA, _handle_list, "📋"),
     ("kanban_track_work", KANBAN_TRACK_WORK_SCHEMA, _handle_track_work, "📋"),
     ("kanban_work_brief", KANBAN_WORK_BRIEF_SCHEMA, _handle_work_brief, "📋"),
+    ("kanban_work_plan", KANBAN_WORK_PLAN_SCHEMA, _handle_work_plan, "📋"),
     ("kanban_search_project_passages", KANBAN_SEARCH_PROJECT_PASSAGES_SCHEMA, _handle_search_project_passages, "📄"),
     ("kanban_cite_project_passage", KANBAN_CITE_PROJECT_PASSAGE_SCHEMA, _handle_cite_project_passage, "📄"),
     ("kanban_prepare_work_document", KANBAN_PREPARE_WORK_DOCUMENT_SCHEMA, _handle_prepare_work_document, "📄"),

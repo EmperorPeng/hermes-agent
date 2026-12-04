@@ -18,11 +18,11 @@ def clear(conn, tenant):
         # Preserve only a generation so an overlapping fetch cannot undo the clear.
         conn.execute("INSERT INTO work_attention_calendars(owner,tenant,revision) VALUES(?,?,1) "
                      "ON CONFLICT(owner,tenant) DO UPDATE SET revision=revision+1,mailbox_id=NULL,"
-                     "observed_at=NULL,until_at=NULL,periods=NULL", scope)
+                     "observed_at=NULL,until_at=NULL,periods=NULL,use_for_planning=0", scope)
     return {"tenant": tenant, "calendar": "cleared"}
 
 
-def refresh(conn, tenant, until, graph):
+def refresh(conn, tenant, until, graph, *, for_planning=False):
     from hermes_cli.kanban_outlook_sources import OutlookSources
 
     scope = (_owner(), tenant or "")
@@ -42,12 +42,23 @@ def refresh(conn, tenant, until, graph):
             raise ValueError("Calendar settings changed during refresh. Select the calendar window again.")
         if expires <= int(time.time()):
             raise ValueError("The selected calendar window elapsed during refresh")
-        conn.execute("INSERT INTO work_attention_calendars(owner,tenant,revision,mailbox_id,observed_at,until_at,periods) "
-                     "VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner,tenant) DO UPDATE SET revision=excluded.revision,"
+        conn.execute("INSERT INTO work_attention_calendars(owner,tenant,revision,mailbox_id,observed_at,until_at,periods,use_for_planning) "
+                     "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(owner,tenant) DO UPDATE SET revision=excluded.revision,"
                      "mailbox_id=excluded.mailbox_id,observed_at=excluded.observed_at,until_at=excluded.until_at,"
-                     "periods=excluded.periods",
-                     (*scope, revision+1, outlook.mailbox_id, int(start.timestamp()), expires, json.dumps(periods)))
-    return {"tenant": tenant, "calendar": "refreshed", "intervals": len(periods), "until": expires}
+                     "periods=excluded.periods,use_for_planning=excluded.use_for_planning",
+                     (*scope, revision+1, outlook.mailbox_id, int(start.timestamp()), expires, json.dumps(periods), int(for_planning)))
+    return {"tenant": tenant, "calendar": "refreshed", "intervals": len(periods), "until": expires, "for_planning": for_planning}
+
+
+def planning_periods(conn, tenant, start, end):
+    row = _snapshot(conn, (_owner(), tenant or ""))
+    if (not row or not row["use_for_planning"] or row["until_at"] is None or row["observed_at"] is None
+            or not row["observed_at"] <= start.timestamp() < end.timestamp() <= row["until_at"]):
+        raise ValueError("Refresh work-attention-calendar with --for-planning for the full requested interval")
+    periods = [(datetime.fromtimestamp(left, timezone.utc), datetime.fromtimestamp(right, timezone.utc))
+               for left, right, _ in json.loads(row["periods"])]
+    return periods, {"source": "saved_outlook_availability", "observed_at": row["observed_at"],
+                     "until": row["until_at"], "revision": row["revision"]}
 
 
 def calendar_presence(conn, scope, now):

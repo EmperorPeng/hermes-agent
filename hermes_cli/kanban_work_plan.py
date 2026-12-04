@@ -1,7 +1,35 @@
 """Propose personal focus blocks within supplied working hours and live calendar availability."""
 
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from math import ceil
+
+
+def planning_interval(start, end):
+    from hermes_cli.kanban_outlook_sources import _timestamp
+    if not isinstance(start, str) or not isinstance(end, str):
+        raise ValueError("Supply start and end timestamps with UTC offsets")
+    start, end = _timestamp(start), _timestamp(end)
+    start = max(start, datetime.now(UTC).astimezone(start.tzinfo))
+    if end <= start:
+        raise ValueError("Choose working hours with time remaining after the start")
+    return start, end
+
+
+def personal_plan(conn, tenant, start, end, *, live_periods=None):
+    from hermes_cli.kanban_attention_calendar import planning_periods
+    from hermes_cli.kanban_commitments import briefing
+    from hermes_cli.kanban_work_preferences import get_preferences
+
+    if live_periods is None:
+        periods, source = planning_periods(conn, tenant, start, end)
+    else:
+        periods, source = live_periods, {"source": "live_outlook_availability"}
+    hours = min(24 * 366, ceil((end - start).total_seconds() / 3600))
+    brief = briefing(conn, tenant=tenant, horizon_hours=hours, now=int(start.timestamp()))
+    result = propose(start, end, periods, brief, preferences=get_preferences(conn, tenant))
+    result["availability"] = source
+    return result
 
 
 def _calendar_windows(start, end, periods):
@@ -153,10 +181,13 @@ def propose(start, end, periods, brief, *, preferences=None):
     protected = []
     for item in baseline["proposed_work"]:
         other = by_id.get(item["task_id"])
-        if (other is None or (other["misses_deadline"] and
-                (not item["misses_deadline"] or datetime.fromisoformat(other["blocks"][-1]["end"]) >
-                 datetime.fromisoformat(item["blocks"][-1]["end"])))):
+        if other is None:
             protected.append(item["task_id"])
+        elif other["misses_deadline"]:
+            baseline_finish = datetime.fromisoformat(item["blocks"][-1]["end"])
+            proposed_finish = datetime.fromisoformat(other["blocks"][-1]["end"])
+            if not item["misses_deadline"] or proposed_finish > baseline_finish:
+                protected.append(item["task_id"])
     result = baseline if protected else candidate
     result["planning_preferences"] = {"choices": preferences, "applied": not protected, "protected_tasks": protected}
     return result

@@ -1229,10 +1229,13 @@ def _cmd_work_attention(args):
             if bool(args.clear) == bool(args.until):
                 raise ValueError("Choose either --until with an end time or --clear")
             if args.clear:
-                result = calendar.clear(conn, args.tenant)
+                if args.for_planning:
+                    raise ValueError("--for-planning applies to a calendar refresh")
+                result = calendar.clear(conn, _document_query_tenant(args))
             else:
                 end = _timestamp(args.until)
-                result = calendar.refresh(conn, args.tenant, end, _graph_file_session())
+                result = calendar.refresh(conn, _document_query_tenant(args), end, _graph_file_session(),
+                                          for_planning=args.for_planning)
         elif args.watch:
             try:
                 attention.watch(conn, args.tenant, args.hours, args.gap_minutes, args.interval,
@@ -1261,25 +1264,20 @@ def _cmd_work_plan_preferences(args):
 
 
 def _cmd_work_plan(args):
-    from datetime import datetime, timezone
-    import math
-    from hermes_cli.kanban_commitments import briefing
-    from hermes_cli.kanban_outlook_sources import OutlookSources, _timestamp
-    from hermes_cli.kanban_work_plan import propose
-    from hermes_cli.kanban_work_preferences import get_preferences
+    from hermes_cli.kanban_outlook_sources import OutlookSources
+    from hermes_cli.kanban_work_plan import personal_plan, planning_interval
 
     tenant = _document_query_tenant(args)
-    start, end = _timestamp(args.start), _timestamp(args.end)
-    start = max(start, datetime.now(timezone.utc).astimezone(start.tzinfo))
-    if end <= start:
-        raise ValueError("Choose working hours with time remaining after the start")
-    hours = min(24 * 366, math.ceil((end - start).total_seconds() / 3600))
-    outlook = OutlookSources(_graph_file_session())
-    periods = list(outlook.busy_periods(start, end))
+    start, end = planning_interval(args.start, args.end)
+    periods = None
+    if not args.saved_calendar:
+        periods = list(OutlookSources(_graph_file_session()).busy_periods(start, end))
+    elif os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Read saved personal availability from the operator session")
     with kbc.connect_closing() as conn:
-        brief = briefing(conn, tenant=tenant, horizon_hours=hours, now=int(start.timestamp()))
-        preferences = get_preferences(conn, tenant)
-    _print_json(propose(start, end, periods, brief, preferences=preferences), ascii=True)
+        conn.execute("BEGIN")
+        result = personal_plan(conn, tenant, start, end, live_periods=periods)
+    _print_json(result, ascii=True)
     return 0
 
 
@@ -2478,6 +2476,12 @@ def run_slash(rest: str) -> str:
 
     if getattr(args, "kanban_action", None) in {"completion-review", "approve-completion"}:
         return "Open the operator review in a local terminal with hermes kanban."
+
+    if getattr(args, "kanban_action", None) == "work-plan" and not args.saved_calendar:
+        return ("채팅에서는 /kanban work-plan START END --saved-calendar로 계획용으로 공유한 일정을 사용하세요. "
+                "실시간 Outlook 일정은 로컬 터미널의 hermes kanban work-plan에서 조회할 수 있습니다.")
+    if getattr(args, "kanban_action", None) == "work-attention-calendar" and not args.clear:
+        return "로컬 터미널에서 Outlook 토큰을 hermes kanban work-attention-calendar --until END에 전달하세요. 계획에도 공유하려면 --for-planning을 추가하세요."
 
     if getattr(args, "kanban_action", None) == "correct-support-crm":
         return "Review the case with /kanban support-crm-review TASK_ID. Pipe the selected correction JSON into hermes kanban correct-support-crm TASK_ID in your terminal."

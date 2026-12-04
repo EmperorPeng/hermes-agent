@@ -118,6 +118,13 @@ KANBAN_TRACK_WORK_SCHEMA = _schema(
     }, ["disposition"],
 )
 
+KANBAN_WORK_PLAN_SCHEMA = _schema(
+    "kanban_work_plan", "Propose personal work blocks from the saved Outlook availability window explicitly shared "
+    "for planning. Use the user's preferences, deadlines and task estimates. The result includes snapshot freshness.",
+    {"start": _prop("string", "Start of the working interval including UTC offset."),
+     "end": _prop("string", "End of the working interval including UTC offset."),
+     "tenant": _prop("string", "Personal commitments tenant. Defaults to the assigned tenant.")}, ["start", "end"])
+
 KANBAN_WORK_BRIEF_SCHEMA = _schema(
     "kanban_work_brief", "Read personal commitments for this profile and tenant, including overdue work, "
     "deadlines at risk given estimated effort, outstanding replies, operator approvals and proposed document drafts.",

@@ -1013,6 +1013,7 @@ CREATE TABLE IF NOT EXISTS work_presence_decisions (
 CREATE TABLE IF NOT EXISTS work_attention_calendars (
     owner TEXT NOT NULL, tenant TEXT NOT NULL, revision INTEGER NOT NULL,
     mailbox_id TEXT, observed_at INTEGER, until_at INTEGER, periods TEXT,
+    use_for_planning INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(owner, tenant)
 );
 CREATE TABLE IF NOT EXISTS work_attention_responses (

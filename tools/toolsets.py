@@ -48,6 +48,7 @@ _HERMES_CORE_TOOLS = [
     "kanban_document_status", "kanban_start_document", "kanban_publish_document", "kanban_prepare_work_document",
     "kanban_search_project_passages",
     "kanban_cite_project_passage",
+    "kanban_work_plan",
     "kanban_complete", "kanban_block", "kanban_request_review",
     "kanban_request_changes",
     "kanban_heartbeat",
