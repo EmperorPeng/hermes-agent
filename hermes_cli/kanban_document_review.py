@@ -189,6 +189,9 @@ def start_document(conn, plan_id: str, *, assignee: str | None, author: str) -> 
                 "Inspect the page images and attach preview.pdf and render.json to this production card. "
                 "In metadata.document.render include pdf_attachment_id and receipt_attachment_id."
             )
+        if recipe := inputs.get("production_recipe"):
+            body += (f" Prepare the initial editable document with {recipe['authoring_tool']}. "
+                     f"{recipe['authoring_reason']} {recipe['render_reason']}")
         form_policy = inputs.get("form_policy", {})
         if form_policy.get("kind") == "official":
             body += (
@@ -242,7 +245,22 @@ def _render_versions(conn, directory, spec, versions, output_id, required_engine
             "page_count": receipt["page_count"]}
 
 
-def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, contract: str) -> dict:
+def _production_recipe(template, renderer):
+    word_template = template and Path(template["filename"]).suffix.lower() in (".docx", ".dotx")
+    render_reasons = {
+        "word": "The plan requires Microsoft Word to render the submitted DOCX on a Windows host with Word.",
+        "libreoffice": "The plan requires local LibreOffice Writer to render the submitted DOCX.",
+        None: "The plan has no specified render engine.",
+    }
+    return {"version": 1, "authoring_tool": "docx_template.py" if word_template else "docx_create.py",
+            "authoring_reason": ("Start from the selected Word template to retain its styles and structure."
+                                 if word_template else "Create an editable DOCX locally from structured content."),
+            "render_tool": "docx_render.py" if renderer else None,
+            "render_engine": renderer, "render_reason": render_reasons[renderer]}
+
+
+def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, contract: str,
+                      *, new_submission: bool = False) -> dict:
     spec = metadata.get("document") if isinstance(metadata, dict) else None
     if not isinstance(spec, dict):
         raise ValueError("A document review requires metadata.document with attachment IDs")
@@ -334,6 +352,12 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
         manifest["form_policy"] = form_policy
     if render_engine:
         manifest["render_engine"] = render_engine
+    if binding:
+        if "production_recipe" in approved:
+            manifest["production_recipe"] = approved["production_recipe"]
+    elif new_submission or "production_recipe" in (metadata.get("document_versions") or {}):
+        # Preserve the exact pre-recipe manifest when checking an older signed review.
+        manifest["production_recipe"] = _production_recipe(manifest["template"], render_engine)
     if contract == CONTRACT and ("render" in spec or render_engine):
         manifest["render"] = _render_versions(conn, directory, spec.get("render"), versions, output, render_engine)
         if purpose_designed:
@@ -396,5 +420,6 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
             "review_run_id": review["run_id"], "approval_event_id": approval[0] if approval else None,
             "plan": plan, "render": render, "files_match": all(entry["status"] == "match" for entry in files), "files": files,
             "saved_copies": [json.loads(row[0]) for row in saved],
+            **({"production_recipe": versions["production_recipe"]} if "production_recipe" in versions else {}),
             **({"filing": versions["filing"]} if "filing" in versions else {}),
             "independent_review": quality_status(conn, task_id, review["id"]) if plan and versions.get("independent_reviewer") else None}
