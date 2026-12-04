@@ -47,6 +47,42 @@ def _schema(name: str, description: str, properties: dict[str, Any], required: l
     }
 
 
+KANBAN_TRACK_WORK_SCHEMA = _schema(
+    "kanban_track_work",
+    "Track a personal commitment when a message or record establishes who owns the action and what they agreed to do. "
+    "Use unclear for ambiguous ownership or intent and ask the user to clarify. Mentions and other people's work are "
+    "ignored. Reuse the action key on retries. Supply task_id to link a follow-up to the same open commitment.",
+    {
+        "disposition": {"type": "string", "enum": ["mine", "unclear", "mention", "other-owner"]},
+        "source": {"type": "object", "properties": {
+            "provider": {"type": "string", "enum": ["current-message", "outlook-attachment", "conversation",
+                                                    "outlook-mail", "outlook-event", "project"]},
+            "action_key": _prop("string", "Stable name for this particular action within its source item."),
+            "attachment_id": _prop("integer", "For outlook-attachment, the previously captured board attachment ID."),
+            "container_id": _prop("string", "For explicit sources, the actual mailbox, conversation or project ID."),
+            "item_id": _prop("string", "Actual immutable Outlook ID, message ID, or project record ID."),
+            "revision": _prop("string", "Observed source revision, when available.")},
+            "required": ["provider", "action_key"]},
+        "evidence": _prop("string", "Brief source evidence for the action and who owns it."),
+        "title": _prop("string", "Actionable title for a new commitment."),
+        "task_id": _prop("string", "Existing personal task to link to this source."),
+        "tenant": _prop("string", "Customer or project namespace."),
+        "category": {"type": "string", "enum": ["routine", "customer", "important-project"]},
+        "due_at": _prop("string", "Known deadline as ISO 8601 with UTC offset."),
+        "importance": {"type": "integer", "minimum": 0, "maximum": 3},
+        "urgency": {"type": "integer", "minimum": 0, "maximum": 3},
+        "estimate_minutes": _prop("integer", "Expected work in minutes, if known."),
+        "awaiting_reply_from": _prop("string", "Person whose reply is outstanding, if applicable."),
+    }, ["disposition"],
+)
+
+KANBAN_WORK_BRIEF_SCHEMA = _schema(
+    "kanban_work_brief", "Read personal commitments for this profile and tenant, including overdue work, "
+    "deadlines at risk given estimated effort, outstanding replies and operator approvals.",
+    {"tenant": _prop("string", "Customer or project namespace."),
+     "horizon_hours": _prop("integer", "Upcoming deadline window in hours. Defaults to 24.")}, [],
+)
+
 KANBAN_SHOW_SCHEMA = _schema(
     "kanban_show",
     (

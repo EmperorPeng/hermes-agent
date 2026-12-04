@@ -26,7 +26,8 @@ from tools.kanban_tools_schemas import (
     KANBAN_ATTACH_URL_SCHEMA, KANBAN_ATTACHMENTS_SCHEMA, KANBAN_BLOCK_SCHEMA, KANBAN_COMMENT_SCHEMA,
     KANBAN_COMPLETE_SCHEMA, KANBAN_CREATE_SCHEMA, KANBAN_HEARTBEAT_SCHEMA, KANBAN_LINK_SCHEMA,
     KANBAN_LIST_DEFAULT_LIMIT, KANBAN_LIST_MAX_LIMIT, KANBAN_LIST_SCHEMA, KANBAN_REQUEST_CHANGES_SCHEMA,
-    KANBAN_REQUEST_REVIEW_SCHEMA, KANBAN_SCHEDULE_SCHEMA, KANBAN_SHOW_SCHEMA, KANBAN_UNBLOCK_SCHEMA)
+    KANBAN_REQUEST_REVIEW_SCHEMA, KANBAN_SCHEDULE_SCHEMA, KANBAN_SHOW_SCHEMA, KANBAN_UNBLOCK_SCHEMA,
+    KANBAN_TRACK_WORK_SCHEMA, KANBAN_WORK_BRIEF_SCHEMA)
 
 logger = logging.getLogger(__name__)
 
@@ -709,6 +710,34 @@ def _handle_show(args: dict, **kw) -> str:
             "worker_context": kb.build_worker_context(conn, tid)})
 
 
+@_kanban_handler("kanban_track_work")
+def _handle_track_work(args: dict, **kw) -> str:
+    from hermes_cli.kanban_commitments import track
+
+    _require_orchestrator_tool("kanban_track_work")
+    _reject_delegated_child_mutation("kanban_track_work")
+    data = dict(args)
+    board = data.pop("board", None)
+    if os.environ.get("HERMES_TENANT"):
+        _check(data.get("tenant", os.environ["HERMES_TENANT"]) == os.environ["HERMES_TENANT"],
+               "Commitment belongs to a different tenant")
+        data["tenant"] = os.environ["HERMES_TENANT"]
+    with _board(board) as (_, conn):
+        return _ok(**track(conn, data, board=board))
+
+
+@_kanban_handler("kanban_work_brief")
+def _handle_work_brief(args: dict, **kw) -> str:
+    from hermes_cli.kanban_commitments import briefing
+
+    _require_orchestrator_tool("kanban_work_brief")
+    tenant = args.get("tenant", os.environ.get("HERMES_TENANT"))
+    _check(not os.environ.get("HERMES_TENANT") or tenant == os.environ["HERMES_TENANT"],
+           "Briefing belongs to a different tenant")
+    with _board(args.get("board")) as (_, conn):
+        return _ok(**briefing(conn, tenant=tenant, horizon_hours=args.get("horizon_hours", 24)))
+
+
 @_kanban_handler("kanban_list")
 def _handle_list(args: dict, **kw) -> str:
     """Task summaries with the same core filters as the CLI."""
@@ -1312,10 +1341,12 @@ def _handle_link(args: dict, **kw) -> str:
 # --- Registration (order preserved: it is the order tools appear in the schema) ---
 
 # kanban_list / kanban_unblock route the board and are hidden from task workers.
-_ORCHESTRATOR_TOOLS = frozenset({"kanban_list", "kanban_unblock"})
+_ORCHESTRATOR_TOOLS = frozenset({"kanban_list", "kanban_unblock", "kanban_track_work", "kanban_work_brief"})
 _TOOLS = (
     ("kanban_show", KANBAN_SHOW_SCHEMA, _handle_show, "📋"),
     ("kanban_list", KANBAN_LIST_SCHEMA, _handle_list, "📋"),
+    ("kanban_track_work", KANBAN_TRACK_WORK_SCHEMA, _handle_track_work, "📋"),
+    ("kanban_work_brief", KANBAN_WORK_BRIEF_SCHEMA, _handle_work_brief, "📋"),
     ("kanban_complete", KANBAN_COMPLETE_SCHEMA, _handle_complete, "✔"),
     ("kanban_block", KANBAN_BLOCK_SCHEMA, _handle_block, "⏸"),
     ("kanban_schedule", KANBAN_SCHEDULE_SCHEMA, _handle_schedule, "⏰"),

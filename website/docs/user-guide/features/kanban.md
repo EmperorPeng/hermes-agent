@@ -200,6 +200,15 @@ for the source evidence. Pipe a partial JSON object to `update-work TASK_ID` to 
 fields or record `awaiting_reply_from`. Send `{"awaiting_reply_from":null}` when the reply arrives.
 Use the corresponding `--tenant` when reading or updating a tenant-scoped commitment.
 
+With the Kanban toolset enabled in a chat profile, the orchestrator can call `kanban_track_work`
+and `kanban_work_brief`. For a request in the current gateway message, use
+`{"provider":"current-message","action_key":"send-schedule"}` as the source. Hermes takes
+the platform, chat, thread and message identifiers from the bound session. For an Outlook
+item already imported onto the board, use
+`{"provider":"outlook-attachment","attachment_id":6,"action_key":"send-schedule"}`.
+Hermes checks its tenant, origin receipt and saved bytes and uses the original mailbox,
+item and revision identifiers for duplicate detection.
+
 ## Core concepts
 
 - **Board** — a standalone queue of tasks with its own SQLite DB, workspaces

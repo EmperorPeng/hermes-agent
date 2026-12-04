@@ -1,6 +1,8 @@
 """Personal commitments share the board's task lifecycle, assignment, and signed completion."""
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
+import json
 import time
 
 from hermes_cli import kanban_db as kb
@@ -52,8 +54,36 @@ def _planning(data):
     }
 
 
-def _source(source):
-    if not isinstance(source, dict) or source.get("provider") not in PROVIDERS:
+def _source(conn, source, tenant, board):
+    if not isinstance(source, dict):
+        raise ValueError("Select a supported personal-work source provider")
+    if source.get("provider") == "outlook-attachment":
+        from hermes_cli.kanban_document_review import _attachment_version, _task_directory
+        aid = source.get("attachment_id")
+        attachment = kb.get_attachment(conn, aid) if type(aid) is int else None
+        card = attachment and kb.get_task(conn, attachment.task_id)
+        if not card or (card.tenant or "") != tenant:
+            raise ValueError("Select an Outlook attachment on a card in this tenant")
+        with kb.scoped_current_board(board) if board else nullcontext():
+            version, size, _ = _attachment_version(conn, _task_directory(conn, card.id), aid, output=False)
+        origin = version.get("origin") or {}
+        if (origin.get("provider") != "outlook" or origin.get("kind") not in ("mail", "meeting")
+                or origin.get("sha256") != version["sha256"] or size != version["size"]):
+            raise ValueError("The attachment is not an intact captured Outlook revision")
+        source = {"provider": "outlook-mail" if origin["kind"] == "mail" else "outlook-event",
+                  "container_id": origin["mailbox_id"], "item_id": origin["item_id"],
+                  "revision": origin["change_key"], "action_key": source.get("action_key")}
+    elif source.get("provider") == "current-message":
+        from gateway.session_context import get_session_env
+        channel = get_session_env("HERMES_SESSION_PLATFORM")
+        chat = get_session_env("HERMES_SESSION_CHAT_ID")
+        message = get_session_env("HERMES_SESSION_MESSAGE_ID")
+        if not (channel and chat and message):
+            raise ValueError("No current gateway message identity. Use an observed source identifier.")
+        container = json.dumps([channel, chat, get_session_env("HERMES_SESSION_THREAD_ID")], ensure_ascii=False)
+        source = {"provider": "conversation", "container_id": container, "item_id": message,
+                  "action_key": source.get("action_key")}
+    if source.get("provider") not in PROVIDERS:
         raise ValueError("Select a supported personal-work source provider")
     fields = ("provider", "container_id", "item_id", "action_key")
     values = tuple(_identity(source.get(field), field) for field in fields)
@@ -74,16 +104,16 @@ def track(conn, data, *, board=None):
     disposition = data["disposition"]
     if disposition in ("mention", "other-owner"):
         return {"result": "ignored", "disposition": disposition}
-    identity, revision = _source(data.get("source"))
     evidence = kb.redact_review_value(_text(data.get("evidence"), "ownership and intent evidence", 2000))
     category = data.get("category", "routine")
     if category not in CATEGORIES:
         raise ValueError("Choose routine, customer, or important-project")
     owner = _owner()
     tenant = _identity(data["tenant"], "tenant") if data.get("tenant") is not None else ""
-    key = (owner, tenant, *identity)
     link = data.get("task_id")
     with kb.write_txn(conn):
+        identity, revision = _source(conn, data.get("source"), tenant, board)
+        key = (owner, tenant, *identity)
         existing = conn.execute("SELECT task_id, revision FROM task_commitment_sources WHERE " + _SOURCE_KEY,
                                 key).fetchone()
         if existing:
