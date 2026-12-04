@@ -27,6 +27,7 @@ from persistence.authority.adele_stop import (
 )
 
 STATUS_VERB = "adele-stop-status"
+TASK_STATUS_VERB = "adele-task-status"
 STOP_VERB = "adele-emergency-stop"
 REARM_VERB = "adele-rearm"
 REVIEW_VERB = "adele-recovery-review"
@@ -195,6 +196,25 @@ def register_control_verbs(server, home: Path) -> None:
                 "gateway_work": asdict(gateway_work_observation(state, observations, required_homes)),
                 "observations_digest": gateway_observation_digest(observations) if observations else None}
 
+    def task_status(params, _peer):
+        from hermes_cli.adele_control import valid_status_request_id, valid_task_target
+        from hermes_cli.kanban_operator_review import read_task_status
+
+        required = {"fleet_id", "board", "task_id"}
+        if (set(params) - {"request_id"} != required or not valid_task_target(params["board"], params["task_id"])
+                or ("request_id" in params and not valid_status_request_id(params["request_id"]))):
+            raise ValueError("Invalid Adele task status query")
+        root = fleet_root()
+        policy = _trusted_policy(root)
+        if params["fleet_id"] != policy["fleet_id"]:
+            return {"state": "unavailable", "code": "target_unverified"}
+        identity = dict(params)
+        try:
+            task = read_task_status(root, params["board"], params["task_id"])
+        except (ValueError, OSError, RuntimeError, sqlite3.Error):
+            return {"state": "unavailable", "code": "task_status_unavailable", **identity}
+        return {"state": "available", "task": task, **identity}
+
     def mutate(verb, params):
         root = fleet_root()
         try:
@@ -259,6 +279,7 @@ def register_control_verbs(server, home: Path) -> None:
 
     server.private_handlers.update({
         STATUS_VERB: status,
+        TASK_STATUS_VERB: task_status,
         STOP_VERB: lambda params, _peer: mutate(STOP_VERB, params),
         REVIEW_VERB: lambda params, _peer: mutate(REVIEW_VERB, params),
         REARM_VERB: lambda params, _peer: mutate(REARM_VERB, params),

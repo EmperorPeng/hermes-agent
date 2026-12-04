@@ -14,6 +14,7 @@ from typing import Any
 _PROTOCOL = "adele-control-v1"
 _VERBS = {
     "status": "adele-stop-status",
+    "task-status": "adele-task-status",
     "stop": "adele-emergency-stop",
     "review": "adele-recovery-review",
     "rearm": "adele-rearm",
@@ -21,6 +22,7 @@ _VERBS = {
     "reconcile-tool": "adele-tool-dispatch-reconcile",
     "observe-tool-exit": "adele-tool-exit-observe",
 }
+_READ_ACTIONS = {"status", "task-status"}
 _MAX_REQUEST = 16 * 1024
 _MAX_REPLY = 512 * 1024
 _EXIT_STATUS = {"available": 0, "accepted": 0, "rejected": 1, "unconfirmed": 1, "invalid_request": 2}
@@ -32,6 +34,11 @@ def _identifier(value) -> bool:
 
 def valid_status_request_id(value) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", value) is not None
+
+
+def valid_task_target(board, task_id) -> bool:
+    return (isinstance(board, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", board) is not None
+            and _identifier(task_id) and task_id.isprintable())
 
 
 def _absolute_linux_path(value) -> bool:
@@ -97,18 +104,21 @@ def _local_request(args, params) -> dict:
     if result is None:
         return _response(args, params, "unconfirmed", code="gateway_unconfirmed")
     code = result.get("code")
-    if args.action != "status" and result.get("status") == "rejected":
+    if args.action not in _READ_ACTIONS and result.get("status") == "rejected":
         if code == "invalid_signed_request":
             return _response(args, params, "rejected", code=code)
         if code == "operator_not_authorized" and result.get("request_id") == params["request_id"]:
             return _response(args, params, "rejected", code=code)
     if result.get("fleet_id") != args.fleet_id:
         return _response(args, params, "unconfirmed", code="fleet_unverified")
-    if args.action == "status" and result.get("request_id") != params.get("request_id"):
-        return _response(args, params, "unconfirmed", code="status_request_unverified")
-    if args.action == "status" and _available_status(result):
-        return _response(args, params, "available", result=result)
-    if args.action != "status" and result.get("request_id") == params["request_id"]:
+    if args.action in _READ_ACTIONS:
+        if result.get("request_id") != params.get("request_id"):
+            return _response(args, params, "unconfirmed", code="status_request_unverified")
+        if _available_status(args.action, params, result):
+            return _response(args, params, "available", result=result)
+        code = "task_status_unavailable" if args.action == "task-status" else "stop_state_unavailable"
+        return _response(args, params, "unconfirmed", code=code)
+    if result.get("request_id") == params["request_id"]:
         if result.get("status") == "accepted":
             if not _matches_receipt(args.action, params, result):
                 code = ("tool_review_unverified" if args.action in ("observe-tool-exit", "reconcile-tool")
@@ -143,9 +153,24 @@ def _valid_stop_state(stop) -> bool:
             and _identifier(stop.get("engaged_at")))
 
 
-def _available_status(result) -> bool:
-    return (result.get("state") == "available" and "stop" in result
-            and (result["stop"] is None or _valid_stop_state(result["stop"])))
+def _available_status(action, params, result) -> bool:
+    if result.get("state") != "available":
+        return False
+    if action == "status":
+        return "stop" in result and (result["stop"] is None or _valid_stop_state(result["stop"]))
+    if result.get("board") != params["board"] or result.get("task_id") != params["task_id"] or "task" not in result:
+        return False
+    task = result["task"]
+    if task is None:
+        return True  # Successful lookup on this board with no matching card.
+    from session_rules.work_state import card_work_state
+
+    if (not isinstance(task, dict) or not _identifier(task.get("status")) or type(task.get("operator_review")) is not bool
+            or "last_event_id" not in task):
+        return False
+    event = task["last_event_id"]
+    return (task.get("work_state") == card_work_state(task["status"], task["operator_review"])
+            and (event is None or (type(event) is int and event > 0)))
 
 
 def _matches_stop_receipt(action, params, result) -> bool:
@@ -193,8 +218,8 @@ def _valid_wsl_response(args, params, value, returncode: int) -> bool:
         result = value.get("result")
         if not isinstance(result, dict) or result.get("fleet_id") != args.fleet_id:
             return False
-        if args.action == "status":
-            return (outcome == "available" and _available_status(result)
+        if args.action in _READ_ACTIONS:
+            return (outcome == "available" and _available_status(args.action, params, result)
                     and result.get("request_id") == params.get("request_id"))
         if not _matches_receipt(args.action, params, result):
             return False
@@ -210,9 +235,11 @@ def _forward_to_wsl(args, params) -> dict:
             "--cd", "/", "--exec", args.wsl_python, "-I", "-m", "hermes_cli.adele_control",
             args.action, f"--fleet-id={args.fleet_id}", f"--gateway-home={args.gateway_home}",
         ]
-        if args.action == "status" and "request_id" in params:
+        if args.action in _READ_ACTIONS and "request_id" in params:
             command.append(f"--request-id={params['request_id']}")
-        body = b"" if args.action == "status" else json.dumps(
+        if args.action == "task-status":
+            command.extend([f"--board={params['board']}", f"--task-id={params['task_id']}"])
+        body = b"" if args.action in _READ_ACTIONS else json.dumps(
             params, ensure_ascii=False, separators=(",", ":"),
         ).encode("utf-8", errors="backslashreplace")
         environment = {key: value for key, value in os.environ.items() if key.upper() != "WSLENV"}
@@ -236,9 +263,15 @@ def _forward_to_wsl(args, params) -> dict:
 def _execute(args) -> dict:
     params = {}
     if args.request_id is not None:
-        if args.action != "status" or not valid_status_request_id(args.request_id):
+        if args.action not in _READ_ACTIONS or not valid_status_request_id(args.request_id):
             return _response(args, params, "invalid_request", code="invalid_status_request_id")
         params["request_id"] = args.request_id
+    if args.action == "task-status":
+        if not valid_task_target(args.board, args.task_id):
+            return _response(args, params, "invalid_request", code="invalid_task_target")
+        params.update(board=args.board, task_id=args.task_id)
+    elif args.board is not None or args.task_id is not None:
+        return _response(args, params, "invalid_request", code="invalid_task_target")
     if not _identifier(args.fleet_id) or "\0" in args.fleet_id or not _absolute_linux_path(args.gateway_home):
         return _response(args, params, "invalid_request", code="invalid_target")
     selectors = (args.wsl_distro, args.wsl_user, args.wsl_python)
@@ -248,7 +281,7 @@ def _execute(args) -> dict:
             return _response(args, params, "invalid_request", code="missing_wsl_target")
     elif os.name != "posix" or any(selectors) or os.geteuid() == 0:
         return _response(args, params, "invalid_request", code="unsupported_local_target")
-    if args.action == "status":
+    if args.action in _READ_ACTIONS:
         params["fleet_id"] = args.fleet_id
     else:
         try:
@@ -268,6 +301,8 @@ def _add_arguments(parser) -> None:
     parser.add_argument("action", choices=_VERBS, help="Signed mutations read a JSON object from stdin")
     parser.add_argument("--fleet-id", required=True, help="Fleet identity configured by the operator")
     parser.add_argument("--request-id", help="Optional correlation ID for a status query")
+    parser.add_argument("--board", help="Explicit Kanban board slug for task-status")
+    parser.add_argument("--task-id", help="Kanban card ID for task-status")
     parser.add_argument("--gateway-home", required=True, help="Absolute Linux home served by the target Gateway")
     parser.add_argument("--wsl-distro", help="Explicit WSL distribution for a Windows invocation")
     parser.add_argument("--wsl-user", help="Non-root Linux account for the WSL invocation")

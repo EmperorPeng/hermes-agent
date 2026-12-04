@@ -3,14 +3,46 @@
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import time
 import uuid
+from contextlib import closing
 
 from hermes_constants import get_default_hermes_root
 
 
 class OperatorReviewRequired(ValueError):
     pass
+
+
+def read_task_status(fleet_root: Path, board: str, task_id: str) -> dict | None:
+    """Read card state and its event cursor from one snapshot of the selected fleet board."""
+    from hermes_cli import kanban_db as kb
+    from session_rules.work_state import card_work_state
+
+    if kb._require_slug(board) != board:
+        raise ValueError("Expected a canonical Kanban board slug")
+    home = kb.kanban_home().resolve(strict=True)
+    expected = home / "kanban.db" if board == kb.DEFAULT_BOARD else home / "kanban" / "boards" / board / "kanban.db"
+    path = kb.kanban_db_path(board).resolve(strict=True)
+    if not home.is_relative_to(fleet_root) or path != expected or not path.is_file():
+        raise ValueError("Unable to identify the requested fleet board")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as conn:
+        conn.execute("BEGIN")
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+        # Boards predating operator reviews could only use the ordinary review workflow.
+        review_column = "operator_review" if "operator_review" in columns else "0"
+        row = conn.execute(
+            f"SELECT status, {review_column}, (SELECT MAX(id) FROM task_events WHERE task_id=tasks.id) "
+            "FROM tasks WHERE id=?", (task_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    status, review, last_event_id = row
+    if not isinstance(status, str) or not status.strip() or review not in (0, 1):
+        raise ValueError("Invalid Kanban task state")
+    return {"status": status, "operator_review": bool(review), "work_state": card_work_state(status, bool(review)),
+            "last_event_id": last_event_id}
 
 
 def snapshot(conn, task_id):
