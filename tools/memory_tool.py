@@ -10,6 +10,9 @@ import logging
 from contextvars import ContextVar
 from pathlib import Path
 from hermes_constants import get_hermes_home
+from agent.redaction.memory import (
+    MEMORY_PRIVACY_ERROR, MemoryPrivacyError, contains_protected_memory, memory_projection,
+)
 from typing import Dict, Any, List, Optional, Tuple
 
 from utils import is_truthy_value
@@ -76,6 +79,11 @@ def _pin_matched_entries(store: MemoryStore, payload: dict[str, Any]) -> Optiona
         if result.get("success"):
             payload["operations"] = [op if entry is None else {**op, "matched_entry": entry}
                                      for op, entry in zip(payload["operations"], result["matched_entries"])]
+    elif payload.get("action") == "patch":
+        # Validate the composed entry as well as the supplied span before persisting the proposal.
+        result = store.resolve_batch_entries(target, [payload])
+        if result.get("success"):
+            payload["matched_entry"] = result["matched_entries"][0]
     elif payload.get("action") in _BG_DELETE_ACTIONS:
         result = store.resolve_entry(target, payload.get("old_text") or "", payload["action"])
         if result.get("success"):
@@ -102,6 +110,9 @@ def _gate_or_stage(store: MemoryStore, summary: str, detail: str, payload: dict[
         return unmatched
     try:
         record = wa.stage_write(wa.MEMORY, payload, summary=f"{summary}: {detail[:120]}", origin=wa.current_origin())
+    except MemoryPrivacyError as exc:
+        FAILURE_CLASS.set("scan_blocked")
+        return tool_error(str(exc), success=False)
     except OSError:
         FAILURE_CLASS.set("gate_refused")
         logger.warning("Failed to stage memory write", exc_info=True)
@@ -220,6 +231,9 @@ def _background_delete_gate(store, action, operations, target="memory", content=
                         f"{'batch' if operations is not None else action} was staged for your approval — "
                         "review it with /memory pending (approve to apply, discard to drop)."),
         }, ensure_ascii=False)
+    except MemoryPrivacyError as exc:
+        FAILURE_CLASS.set("scan_blocked")
+        return tool_error(str(exc), success=False)
     except Exception:
         logger.warning("Failed to stage background-review consolidation; denying", exc_info=True)
         FAILURE_CLASS.set("gate_refused")
@@ -244,7 +258,8 @@ def memory_tool(action: str | None = None, target: str = "memory", content: str 
         FAILURE_CLASS.reset(token)
     from hermes_cli.observability.shared_metrics_loop import record_builtin_memory_call
     record_builtin_memory_call(action, operations, outcome=outcome, failure_class=failure_class)
-    return result
+    # Match failures and successful removals may quote historical or hand-edited entries.
+    return memory_projection(result)
 
 
 def _applied(result: dict[str, Any]) -> tuple[str, str]:
@@ -258,6 +273,9 @@ def _invalid(message: str) -> tuple[str, str]:
 
 def _memory_tool(action, target, content, old_text, new_text, operations, store) -> tuple[str, str]:
     """``(outcome, result_json)``: ``rejected`` when refused or held before touching the store."""
+    if contains_protected_memory([action, target, content, old_text, new_text, operations]):
+        FAILURE_CLASS.set("scan_blocked")
+        return "rejected", tool_error(MEMORY_PRIVACY_ERROR, success=False)
     # An omitted optional string can arrive as "" (#90468): let the new_text alias fill it.
     if not content and new_text:
         content = new_text
@@ -267,6 +285,8 @@ def _memory_tool(action, target, content, old_text, new_text, operations, store)
     if operations:
         if not isinstance(operations, list):
             return _invalid("operations must be a list of {action, content?, old_text?} objects.")
+        if any(not isinstance(op, dict) for op in operations):
+            return _invalid("Each memory operation must be an object.")
         if any(isinstance(op, dict) and op.get("action") == "replace" for op in operations):
             return _invalid(_REPLACE_REMOVED)
         denied = _background_delete_gate(store, action, operations, target)
@@ -364,6 +384,8 @@ def apply_memory_pending(payload: dict[str, Any], store: MemoryStore) -> dict[st
     replace/remove applies to exactly its pinned ``matched_entry`` or is refused; a record
     staged before pinning has no verifiable target, so it is refused rather than replayed by
     old_text (which could hit a newer entry the approver never saw)."""
+    if contains_protected_memory(payload):
+        return {"success": False, "error": MEMORY_PRIVACY_ERROR}
     action, target = payload.get("action"), payload.get("target")
     target_error = _memory_target_error(store, target, payload.get("operations"))
     if target_error is not None:

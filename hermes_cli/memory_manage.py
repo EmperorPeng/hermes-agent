@@ -38,23 +38,25 @@ def manage_entries(target: str) -> None:
             for number, entry in choices.items():
                 # repr escapes terminal controls and keeps ordinary Unicode legible.
                 print(f"{number:>3}. {entry!r}")
-            words = input("edit NUMBER, delete NUMBER, refresh, or quit> ").strip().split()
+            words = input("edit NUMBER, delete NUMBER [NUMBER ...], refresh, or quit> ").strip().split()
             if not words or words == ["quit"]:
                 return
             if words == ["refresh"]:
                 continue
-            if len(words) != 2 or words[0] not in {"edit", "delete"} or words[1] not in choices:
-                print("Choose a displayed entry number.")
+            action, numbers = words[0], words[1:]
+            if (action not in {"edit", "delete"} or not numbers or (action == "edit" and len(numbers) != 1)
+                    or any(number not in choices for number in numbers)):
+                print("Choose a displayed entry for edit, or one or more for delete.")
                 continue
-            entry = choices[words[1]]
-            replacement = None
-            if words[0] == "edit":
+            if action == "edit":
                 replacement = _replacement()
                 if not replacement:
                     continue
-            result = store.change_reviewed_entry(target, entry, replacement)
+                result = store.change_reviewed_entry(target, choices[numbers[0]], replacement)
+            else:
+                result = store.remove_reviewed_entries(target, [choices[number] for number in numbers])
             if result["success"]:
-                print("Entry updated." if replacement is not None else "Entry deleted.")
+                print(result["message"])
             else:
                 print(f"Change refused: {result['error']!r}", file=sys.stderr)
     except (EOFError, KeyboardInterrupt):

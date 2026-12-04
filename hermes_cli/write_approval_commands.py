@@ -163,6 +163,8 @@ def _review(subsystem, rest, memory_store, reviewer, review_limit):
     rec = wa.get_pending(subsystem, rest[0])
     if not rec:
         return f"No pending {subsystem} write with id '{rest[0]}'."
+    if rec.get("privacy_blocked"):
+        return rec["summary"]
     payload = rec["payload"]
     try:
         fleet_version = open_fleet_execution_version()

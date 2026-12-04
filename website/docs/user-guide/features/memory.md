@@ -135,7 +135,8 @@ writes staged for approval before this change still apply as staged.
 Run `hermes -p work memory manage` in a local terminal to see the individual notes in the
 `work` profile's `memories/MEMORY.md`. Add `--target user` to manage its `memories/USER.md`.
 Hermes displays the complete entries with line breaks escaped as `\n`. Type `edit 2` to replace
-the second entry, or `delete 2` to remove it. Finish a multiline edit with a period on a line
+the second entry, or `delete 2` to remove it. Use `delete 2 4` to remove both displayed entries
+in one write. Finish a multiline edit with a period on a line
 by itself. To enter a line starting with a period, add an extra period at its start.
 
 The numbers apply to the list on screen. If another session changes the selected text,
@@ -242,6 +243,16 @@ located at ~/code/api. I discovered it uses Go version 1.22 and...
 The memory system automatically rejects exact duplicate entries. If you try to add content that already exists, it returns success with a "no duplicate added" message.
 
 ## Security Scanning
+
+Built-in memory checks the proposed text, the complete patched entry and the file contents
+before saving. Recognized credentials, including bearer tokens and credential-bearing URLs,
+block the write. The same privacy check covers approval proposals and their pinned originals.
+Older proposals containing protected data can be discarded through `/memory reject <id>`.
+
+If an existing file contains protected entries, review it locally with `hermes memory manage`.
+Select all affected entries when deleting them so the next write can save a clean file.
+Hermes filters existing notes when building a new session's memory prompt and returning
+memory-tool results. The local manager shows the original text for cleanup.
 
 Memory entries are scanned for injection and exfiltration patterns before being accepted, since they're injected into the system prompt. Content matching threat patterns (prompt injection, credential exfiltration, SSH backdoors) or containing invisible Unicode characters is blocked.
 

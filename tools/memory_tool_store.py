@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from utils import atomic_write_text
+from agent.redaction.memory import MEMORY_PRIVACY_ERROR, contains_protected_memory, memory_projection
 from approval.staged_intent import ReviewedWrite, StagedIntentError, digest
 from approval.threat_patterns import first_threat_message as _first_threat_message
 
@@ -30,6 +31,8 @@ ENTRY_DELIMITER = "\n§\n"
 def _scan_memory_content(content: str) -> Optional[str]:
     """Error string if *content* matches injection/exfil patterns. Strict scope:
     memory enters the system prompt, so a poisoned entry persists across sessions."""
+    if contains_protected_memory(content):
+        return MEMORY_PRIVACY_ERROR
     return _first_threat_message(content, scope="strict")
 
 
@@ -53,6 +56,9 @@ def _store_target(filename: str) -> str:
 
 def _drift_error(path: Path, bak_path: str) -> dict[str, Any]:
     """External drift: the file wouldn't round-trip, so flushing would discard content."""
+    if bak_path.endswith(_BACKUP_FAILED):
+        return _error(f"No recovery copy could be saved for {path.name}. Use 'hermes memory manage' "
+                      "to review the entries and explicitly edit or delete them.", "drift")
     return _error((
         f"Refusing to write {path.name}: it holds an entry larger than the whole store's char limit, "
         f"i.e. free-form text written without § delimiters (the patch tool, a shell append, a manual "
@@ -234,6 +240,7 @@ class MemoryStore:
             return  # hosted: this profile's MEMORY.md/USER.md are never the agent's
 
         def _sanitize(entry, filename):
+            entry = memory_projection(entry)
             # Strict scope, same as writes; empty / already-blocked entries pass through.
             findings = scan_for_threats(entry, scope="strict") if entry and not entry.startswith("[BLOCKED:") else None
             if not findings:
@@ -258,7 +265,8 @@ class MemoryStore:
                 logger.warning("%s exceeds its char limit on load: %d/%d chars. Entries stay loaded; "
                                "further additions are blocked until it is back under the limit.",
                                path.name, count, limit)
-            self._system_prompt_snapshot[target] = self._render_block(target, [_sanitize(e, path.name) for e in entries])
+            block = self._render_block(target, [_sanitize(e, path.name) for e in entries])
+            self._system_prompt_snapshot[target] = memory_projection(block)
 
     @staticmethod
     @contextmanager
@@ -407,6 +415,9 @@ class MemoryStore:
                 if oversized and result.get("success") is False and FAILURE_CLASS.get() == "over_budget":
                     return _drift_error(path, self._drift_backup(target, raw))
                 return result
+            if contains_protected_memory(result[0]) or contains_protected_memory(ENTRY_DELIMITER.join(result[0])):
+                return _error("Saving would copy protected data into the memory file. Review it with "
+                              "'hermes memory manage' and remove the affected entries together.", "scan_blocked")
             if review is not None:
                 review[2].require_current()
             extra_fields = dict(result[2]) if len(result) > 2 else {}
@@ -515,10 +526,18 @@ class MemoryStore:
                 return _error("Enter one non-empty memory entry.", "invalid_content")
             if scan_error := _scan_memory_content(replacement):
                 return _error(scan_error, "scan_blocked")
-            from agent.redact import redact_sensitive_text
-            if redact_sensitive_text(replacement, force=True) != replacement:
-                return _error("Remove credential material before saving this entry.", "scan_blocked")
         return self._edit(target, entry, replacement, matched_entry=entry, operator_reviewed=True)
+
+    def remove_reviewed_entries(self, target: str, selected: list[str]) -> dict[str, Any]:
+        """Remove a group of exact operator selections together, including protected legacy notes."""
+        chosen = set(selected)
+
+        def remove(entries, _):
+            if not chosen or not chosen.issubset(entries):
+                return _error("The selected entries changed. Review the refreshed list.", "stale_entry")
+            return [entry for entry in entries if entry not in chosen], "Selected entries deleted."
+
+        return self._mutate(target, remove, skip_drift=True)
 
     def _locate(self, entries: list[str], old_text: str, verb: str, matched_entry: Optional[str] = None):
         """Index of the entry *old_text* selects, or the error dict the edit returns. A write
@@ -639,7 +658,8 @@ class MemoryStore:
         ops = [op or {} for op in operations]
         # Scan every add/replace content BEFORE touching disk -- one poisoned op rejects the batch.
         for i, op in enumerate(ops):
-            scan_error = op.get("action") in {"add", "replace"} and op.get("content") and _scan_memory_content(op["content"])
+            content = op.get("content") or op.get("new_text")
+            scan_error = op.get("action") in {"add", "replace"} and content and _scan_memory_content(content)
             if scan_error:
                 return _error(f"Operation {i + 1}: {scan_error}", "scan_blocked")
 
@@ -785,6 +805,8 @@ class MemoryStore:
         each other, since a later delete's snapshot no longer holds what an earlier one removed."""
         path = self._path_for(target)
         stem = path.suffix + f".bak.{int(time.time())}"
+        if contains_protected_memory(raw) or contains_protected_memory(self._parse_entries(raw)):
+            return str(path.with_suffix(stem)) + _BACKUP_FAILED
         for n in itertools.count():
             bak_path = path.with_suffix(stem + (f".{n}" if n else ""))
             try:

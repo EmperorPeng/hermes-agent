@@ -78,6 +78,10 @@ def _pending_files(subsystem: str) -> list:
 def stage_write(subsystem: str, payload: dict[str, Any], *, summary: str, origin: str) -> dict[str, Any]:
     """Persist a pending write and return its record (``id`` + metadata). ``payload`` is the exact
     kwargs to replay the write on approval; ``origin`` is ``foreground`` or ``background_review``."""
+    if subsystem == MEMORY:
+        from agent.redaction.memory import MEMORY_PRIVACY_ERROR, MemoryPrivacyError, contains_protected_memory
+        if contains_protected_memory([payload, summary, origin]):
+            raise MemoryPrivacyError(MEMORY_PRIVACY_ERROR)
     pid = uuid.uuid4().hex
     record = {
         "id": pid, "subsystem": subsystem, "action": payload.get("action", ""),
@@ -113,6 +117,13 @@ def get_pending(subsystem: str, pending_id: str) -> Optional[dict[str, Any]]:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
         if (isinstance(data, dict) and data.get("id") == pending_id and data.get("subsystem") == subsystem
                 and isinstance(data.get("payload"), dict) and isinstance(data.get("created_at"), (float, int))):
+            if subsystem == MEMORY:
+                from agent.redaction.memory import contains_protected_memory
+                if contains_protected_memory([data.get(k) for k in ("payload", "summary", "origin", "action")]):
+                    # Old proposals can still be listed and discarded. Never replay a masked payload.
+                    return {"id": pending_id, "subsystem": MEMORY, "created_at": data["created_at"],
+                            "action": "", "payload": {}, "privacy_blocked": True,
+                            "summary": "Protected memory proposal. Discard it and create a new change."}
             return data
     except Exception:
         return None
