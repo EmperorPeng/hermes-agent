@@ -104,6 +104,10 @@ class ComputerUseBackend(ABC):
     def capture(self, mode: str = "som", app: Optional[str] = None, pid: Optional[int] = None,
                 window_id: Optional[int] = None) -> CaptureResult: ...
 
+    def capture_follow_up(self, mode: str, *, pid: int, window_id: int) -> Optional[CaptureResult]:
+        """Opt in to automatic capture only when every transport pins both identifiers."""
+        return None
+
     @abstractmethod
     def click(self, *, element: Optional[int] = None, x: Optional[int] = None, y: Optional[int] = None,
               button: str = "left", click_count: int = 1, modifiers: Optional[list[str]] = None,

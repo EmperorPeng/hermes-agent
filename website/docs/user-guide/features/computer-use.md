@@ -340,7 +340,10 @@ and titles containing password or passkey terms. A null allow list permits all
 other identified apps and an empty list pauses all follow-ups. If the policy or
 the required window metadata is unavailable, the action returns
 `follow_up_capture: withheld`. This check uses the target's process and window
-IDs. It cannot detect sensitive fields that have no signal in the window metadata.
+IDs. Follow-ups require the driver to support both IDs on every read, including
+pixel-only captures and transport retries. A custom backend must implement the
+window-bound `capture_follow_up` hook to participate. The metadata check cannot
+detect sensitive fields that have no signal in the window metadata.
 An explicit `capture` action follows the configured computer-use permissions.
 
 During ordinary computer control the model receives the capture for the active
