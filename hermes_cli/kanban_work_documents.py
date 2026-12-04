@@ -120,7 +120,8 @@ def review_sources(conn, plan_id, sources, tenant):
             continue
         current = review_digest(_snapshot(work, receipt["document_kind"]))
         result.update(status="match" if current == expected else "changed", task_id=task_id,
-                      work_status=work["status"], captured_revision=expected, current_revision=current)
+                      work_status=work["status"], current_due_at=work["due_at"],
+                      captured_revision=expected, current_revision=current)
     return results
 
 
