@@ -335,6 +335,8 @@ _SPECS = [
          help="Explain personal work suggestions and which are deferred for the current situation"),
     _cmd("work-presence", [_arg("mode", choices=("available", "focus", "meeting", "away")), _TENANT,
          _arg("--until", help="Optional expiry with UTC offset")], help="Set presence for local work suggestions"),
+    _cmd("work-attention-report", [_TENANT, _arg("--days", type=int, default=7)],
+         help="Summarize observed suggestion presentations and explicit feedback"),
     _cmd("work-feedback", [_TASK_ID, _arg("key"), _arg("reaction", choices=("useful", "used", "dismiss", "snooze", "poor-timing")),
          _TENANT, _arg("--until", help="Future timestamp for snooze or poor-timing")],
          help="Record feedback about one work suggestion"),
