@@ -225,6 +225,12 @@ SOCKET_TICKETS: dict[str, tuple[str, bool]] = {
 }
 
 
+@router.get("/api/webapp/personal-work-brief")
+async def personal_work_brief(request: Request, profile: str, session_id: str, view: str):
+    from hermes_cli.webapp_work_brief import read_for_chat
+    return await read_for_chat(request, profile, session_id, view)
+
+
 @router.post("/api/webapp/socket-ticket")
 async def issue_socket_ticket(request: Request, socket: str = "", profile: str | None = None):
     """The browser's one-use ticket for one dial of *socket* on this same origin: ``gateway`` for
