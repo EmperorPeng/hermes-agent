@@ -29,6 +29,7 @@
 | App Server 요청 전 보류의 사용량 귀속(B03) | `_request_under_usage_slot`의 `model_dispatch_attempted` → `_finish_codex_turn` → `_record_codex_app_server_usage` → 세션 사용량 저장소 | 예약 충돌·구독 확인 실패·전송 전 중단은 세션 호출 수와 DB 사용량에 더하지 않는다. 전송을 시도한 뒤 응답에서 사용량을 받지 못한 턴은 요청 시도 1회로 기록한다. |
 | 전송 후 실패·중단된 명시적 App Server 압축의 사용량(B03) | `_compress_context_via_codex_app_server` → `compact_thread` → `_record_codex_app_server_usage` | 압축 실패 전 수신한 토큰과 전송 시도를 원래 세션에 기록한다. 토큰 보고가 없으면 시도 횟수만 기록한다. 실패한 압축으로 대화의 토큰 기준점을 갱신하지 않는다. |
 | 기억·스킬 검토 중 부모 세션 교체(B03) | `spawn_background_review_thread` → `_run_review_fork`의 마무리 → 저장소 `record_auxiliary_usage` | 검토를 예약할 때 귀속 세션 ID를 고정한다. 완료 전에 부모 세션이 바뀌어도 기존 세션의 검토 사용량을 기록하며, 부모의 DB 참조가 해제된 경우에도 검토 스레드가 보유한 쓰기 핸들을 사용한다. |
+| 매 턴 이후 자동 기억·스킬 검토(B01·B04) | `spawn_background_review_thread` → 자식 에이전트 생성 → 주 모델 재시도·보조 모델 호출 | 기존의 첫 모델 주소 확인에 이어 자동 검토 스레드 전체에 로컬 정책을 적용한다. 자식 생성 시 원격 Codex 대체 후보를 제외하고 호스트가 관리하는 보조 호출에도 로컬 경로를 요구한다. 사용자가 직접 요청한 `/refine`은 일반 요청 정책을 따른다. |
 
 호스트가 관리하는 보조 LLM 호출은 명시된 로컬 Chat Completions 서버와 모델을 사용하고, 루프백에 연결된 HTTP 클라이언트를 확인한다. 기본 모델을 상속할 때도 같은 조건을 적용한다. 오류가 발생하면 다른 모델 공급자 탐색이나 계정 교체 없이 호출자에게 반환한다. 외부 MCP 서버 자체의 추론과 루프백 서버의 외부 재전송은 이 경계 밖에 있다. 이번 변경은 소스 경로를 대조했으며 실행 시험은 보류했다.
 
