@@ -502,6 +502,8 @@ _SPECS = [
     _cmd("update-work", [_TASK_ID, _TENANT], help="Update planning or reply tracking from JSON on stdin"),
     _cmd("correct-work-source", [_TASK_ID, _TENANT], help="Correct a source revision, evidence or task link from JSON on stdin"),
     _cmd("work-brief", [_TENANT, _arg("--hours", type=int, default=24, help="Upcoming deadline window in hours"),
+         _arg("--explain-task", metavar="TASK_ID", help="Explain one open personal commitment and its last recorded alert"),
+         _arg("--suggestion-key", help="Limit the explanation to the selected alert key"),
          _arg("--history-days", type=int, help="Include closed-card timings, repeated titles and block events over 1-366 days")],
          help="List personal work, deadline risks, outstanding replies, clarification and approvals"),
     _cmd("prepare-work-document", [_TASK_ID, _TENANT, _arg("--proposal", required=True, help="Proposal ID from work-brief")],

@@ -127,6 +127,25 @@ def feed(conn, tenant, hours, gap_minutes, *, now=None, items=None, remind_minut
             "next_time_change": min((t for t in changes if t > now), default=None)}
 
 
+def explain(conn, item, tenant, hours, now, key):
+    scope = (_owner(), tenant or "", item["id"])
+    report = feed(conn, tenant, hours, 0, now=now, items=[item])
+    where = " AND suggestion_key=?" if key is not None else ""
+    shown = conn.execute(
+        "SELECT suggestion_key,reason,presence,recorded_at FROM work_attention_events "
+        "WHERE owner=? AND tenant=? AND task_id=? AND interaction='shown'" + where + " ORDER BY id DESC LIMIT 1",
+        (*scope, key) if key is not None else scope,
+    ).fetchone()
+    due = _due(item["due_at"])
+    return {"state": "available", "task_id": item["id"], "as_of": now, "title": item["title"],
+            "horizon_hours": hours, "due_at": item["due_at"], "seconds_to_deadline": due - now if due is not None else None,
+            "estimate_minutes": item["estimate_minutes"], "importance": item["importance"], "urgency": item["urgency"],
+            "flags": item["flags"], "presence": report["presence"], "presence_source": report["presence_source"],
+            "current_reasons": [{"key": s["key"], "reason": s["reason"], "message": s["message"],
+                                 "urgent": is_urgent(s)} for s in report["suggestions"] if key is None or key == s["key"]],
+            "last_recorded_presentation": dict(shown) if shown else None}
+
+
 def respond(conn, tenant, task_id, key, reaction, until):
     from hermes_cli.kanban_commitments import detail
 

@@ -1217,7 +1217,9 @@ def _cmd_work_brief(args):
     with kbc.connect_closing() as conn:
         conn.execute("BEGIN")
         _print_json(briefing(conn, tenant=args.tenant or pinned, horizon_hours=args.hours,
-                            history_days=getattr(args, "history_days", None), include_projects=True), ascii=True)
+                            history_days=getattr(args, "history_days", None), include_projects=True,
+                            explain_task=getattr(args, "explain_task", None),
+                            suggestion_key=getattr(args, "suggestion_key", None)), ascii=True)
     return 0
 
 
