@@ -1167,6 +1167,9 @@ def create_task(
     completion_contract = validate_contract(completion_contract)
     if type(operator_review) is not bool:
         raise ValueError("operator_review must be a boolean")
+    from hermes_cli.kanban_document_review import CONTRACT as document_contract
+    if completion_contract == document_contract:
+        operator_review = True
     model_override, provider_override = _validate_model_override(model_override, provider_override)
     reasoning_effort = normalize_reasoning_effort(reasoning_effort)
     assignee = _canonical_assignee(assignee)
@@ -1205,11 +1208,13 @@ def create_task(
     # race may insert twice, the next lookup stabilises on the newest.
     if idempotency_key:
         row = conn.execute(
-            "SELECT id, operator_review FROM tasks WHERE idempotency_key = ? "
+            "SELECT id, operator_review, completion_contract FROM tasks WHERE idempotency_key = ? "
             "AND status != 'archived' "
             "ORDER BY created_at DESC LIMIT 1", (idempotency_key,),
         ).fetchone()
         if row:
+            if completion_contract == document_contract and row["completion_contract"] != document_contract:
+                raise ValueError("The existing card for this idempotency key has a different completion contract")
             if operator_review and not row["operator_review"]:
                 raise ValueError("The existing card for this idempotency key does not require operator review")
             return row["id"]
@@ -3430,7 +3435,6 @@ def request_review(
     # Declared (metadata["artifacts"]) and prose-referenced files
     # must be durable BEFORE anything can clean the scratch workspace up: for a
     # review-bound card the reviewer's completion is the cleanup trigger.
-    metadata = _merge_completion_prose_artifacts(conn, task_id, metadata, summary=summary, result=None)
     now = int(time.time())
     # Staged copies live outside the txn: a rollback after staging must not
     # leave orphans that make the retry stage ``name_1.ext`` beside them.
@@ -3441,7 +3445,7 @@ def request_review(
                 return _ret(False, "parent dependencies are not satisfied")
             trow = conn.execute(
                 "SELECT assignee, status, claim_lock, current_run_id, worker_pid, "
-                "worker_started_at, operator_review FROM tasks WHERE id = ?", (task_id,),
+                "worker_started_at, operator_review, completion_contract FROM tasks WHERE id = ?", (task_id,),
             ).fetchone()
             if trow is None:
                 return _ret(False, "task not found")
@@ -3505,6 +3509,14 @@ def request_review(
                 return _ret(
                     False, "task is not in running/ready (or expected_run_id did not match the current run)",
                 )
+            from hermes_cli.kanban_document_review import CONTRACT as document_contract, document_versions
+            if trow["completion_contract"] == document_contract:
+                versions = document_versions(conn, task_id, metadata)
+                metadata = {**metadata, "document_versions": versions}
+                # Document review names board attachment IDs. Free-form paths are not reviewed files.
+                metadata.pop("artifacts", None)
+            else:
+                metadata = _merge_completion_prose_artifacts(conn, task_id, metadata, summary=summary, result=None)
             if isinstance(metadata, dict):
                 staged_copies = _stage_completion_artifacts(
                     conn, task_id, metadata, now, uploaded_by="kanban_request_review",

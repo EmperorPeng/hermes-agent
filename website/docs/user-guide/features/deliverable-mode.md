@@ -97,6 +97,23 @@ summary in one place.
 
 Files that don't exist on disk when the notifier runs are silently skipped.
 
+### Review a saved Word document
+
+Create the document task with `hermes kanban create "Prepare report" --completion-contract document-docx`.
+Use `hermes kanban attach TASK_ID FILE` to attach the source materials, any template, and the saved
+DOCX. Each attachment has an ID on that card. Submit the review with the IDs from your board, for example
+
+```sh
+hermes kanban request-review TASK_ID --summary "Checked dates and quotations against the brief" \
+  --metadata '{"document":{"output_attachment_id":3,"source_attachment_ids":[1],"template_attachment_id":2}}'
+```
+
+The template ID is optional. Hermes reopens the saved Word package and records the size and SHA-256
+of the output, its sources, and its template in the review run. The operator uses the existing
+`completion-review` and signed `approve-completion` commands. A change to any referenced file after
+submission requires a new review handoff. The package check covers the Word main part and body.
+The reviewer records content accuracy and layout findings in the handoff summary.
+
 ## Connecting more services with MCP
 
 Beyond the artifact-delivery pipeline, the agent can reach into other

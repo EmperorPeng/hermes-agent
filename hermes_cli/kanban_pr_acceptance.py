@@ -21,10 +21,13 @@ _PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([
 
 
 def validate_contract(value: str | None) -> str:
+    from hermes_cli.kanban_document_review import CONTRACT
+    if value == CONTRACT:
+        return CONTRACT
     if value is None or value == "local-only":
         return "local-only"
     if not isinstance(value, str) or not (_REPO.fullmatch(value) or _PR.fullmatch(value)):
-        raise ValueError("completion_contract must be local-only, OWNER/REPO, or an exact GitHub PR URL")
+        raise ValueError("completion_contract must be local-only, document-docx, OWNER/REPO, or an exact GitHub PR URL")
     return value
 
 

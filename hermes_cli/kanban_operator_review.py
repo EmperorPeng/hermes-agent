@@ -84,6 +84,15 @@ def snapshot(conn, task_id):
                                  (task_id, event["run_id"])).fetchone()
     if not run or not (run["summary"] or "").strip():
         raise OperatorReviewRequired("A submitted review with a nonempty handoff summary is required.")
+    from hermes_cli.kanban_document_review import CONTRACT, document_versions
+    if task["completion_contract"] == CONTRACT:
+        metadata = json.loads(run["metadata"] or "{}")
+        try:
+            versions = document_versions(conn, task_id, metadata)
+        except (ValueError, OSError) as exc:
+            raise OperatorReviewRequired(f"Document review unavailable: {exc}") from exc
+        if versions != metadata.get("document_versions"):
+            raise OperatorReviewRequired("The submitted file versions changed. Submit a new document review.")
     board = next((row[2] for row in conn.execute("PRAGMA database_list") if row[1] == "main"), "")
     root = get_default_hermes_root().resolve()
     if not board or not Path(board).resolve().is_relative_to(root):
@@ -116,8 +125,9 @@ def proposal(review, fleet_id, key_id, *, board=None):
 
 
 def read_completion_proposal(root, fleet_id, board, task_id, key_id):
+    from hermes_cli import kanban_db as kb
     path = fleet_board_path(root, board)
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as conn:
+    with kb.scoped_current_board(board), closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
         review = snapshot(conn, task_id)
