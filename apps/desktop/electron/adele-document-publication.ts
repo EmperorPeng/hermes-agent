@@ -1,16 +1,20 @@
 import { dialog, type BrowserWindow } from 'electron'
 import { completionDecision, invokeAdeleControl, selectedTarget, targetName, targetScope } from './adele-fleet-status'
+import { documentWindowsPath, openSignedDocx, type OpenOutcome } from './adele-document-open'
 
 export interface DocumentSelection {
   fleet: string; board: string; taskId: string; profile: string; approval: number; scope: string
+  openReceipt?: { event: number; sha256: string; uri: string }
 }
 export type DocumentResult = { state: 'canceled' | 'unconfirmed' | 'invalid_file' | 'target_changed' | 'denied' } |
   { state: 'available'; uri: string; sha256: string; tenant: string | null; review: number; approval: number; saved: number | null;
-    copy: 'not_saved' | 'match' | 'changed' | 'missing' | 'unavailable' }
+    copy: 'not_saved' | 'match' | 'changed' | 'missing' | 'unavailable'; open?: OpenOutcome; windowsPath?: string }
 
-export async function desktopDocument(userData: string, windowFor: () => BrowserWindow, action: 'inspect' | 'publish',
+export type DocumentAction = 'inspect' | 'publish' | 'open'
+
+export async function desktopDocument(userData: string, windowFor: () => BrowserWindow, action: DocumentAction,
   s: DocumentSelection, language: unknown): Promise<DocumentResult> {
-  if (!['inspect', 'publish'].includes(action) || !s || !targetName(s.profile) || !targetName(s.taskId) ||
+  if (!['inspect', 'publish', 'open'].includes(action) || !s || !targetName(s.profile) || !targetName(s.taskId) ||
       !targetName(s.fleet) || typeof s.board !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(s.board) ||
       !Number.isSafeInteger(s.approval) || s.approval <= 0) { return { state: 'invalid_file' } }
   const target = await selectedTarget(userData)
@@ -51,6 +55,34 @@ export async function desktopDocument(userData: string, windowFor: () => Browser
   }
   try {
     const before = await invoke('document-inspect')
+    if (action === 'open') {
+      if (before.state !== 'available' || before.copy !== 'match' || before.saved === null) { return before }
+      const expected = s.openReceipt
+      if (!expected || expected.event !== before.saved || expected.sha256 !== before.sha256 || expected.uri !== before.uri) {
+        return { state: 'unconfirmed' }
+      }
+      const native = await documentWindowsPath(target, before.uri)
+      if (!native) { return { ...before, open: 'unmapped' } }
+      const answer = await dialog.showMessageBox(windowFor(), { type: 'question', defaultId: 0, cancelId: 0,
+        buttons: ko ? ['돌아가기', '기본 문서 앱에서 열기'] : ['Go back', 'Open in default document app'],
+        message: ko ? '이 프로젝트의 승인 DOCX 원본을 Windows에서 열까요?' : 'Open the approved project DOCX in Windows?',
+        detail: [s.fleet, s.profile, s.board, before.tenant ?? (ko ? '(기본 테넌트)' : '(default tenant)'), s.taskId].join(' / ') +
+          '\n' + (ko ? '저장 영수증  #' : 'Save receipt  #') + before.saved + '\n' + native + '\nSHA-256  ' + before.sha256 })
+      if (answer.response !== 1) { return { state: 'canceled' } }
+      const current = await selectedTarget(userData)
+      if ('state' in current || targetScope(current) !== s.scope) { return { state: 'target_changed' } }
+      // Recheck the same signed receipt and mount mapping after the user-facing dialog.
+      const latest = await invoke('document-inspect')
+      if (latest.state !== 'available' || latest.copy !== 'match') { return latest }
+      if (latest.saved !== before.saved || latest.uri !== before.uri || latest.sha256 !== before.sha256 ||
+          latest.tenant !== before.tenant || latest.review !== before.review) { return { state: 'unconfirmed' } }
+      if (await documentWindowsPath(current, latest.uri) !== native) { return { ...latest, open: 'unmapped' } }
+      const finalTarget = await selectedTarget(userData)
+      if ('state' in finalTarget || targetScope(finalTarget) !== s.scope) { return { state: 'target_changed' } }
+      windowFor()
+      const open = await openSignedDocx(native, latest.sha256)
+      return { ...latest, open, windowsPath: native }
+    }
     if (action === 'inspect' || before.state !== 'available' || before.saved !== null) { return before }
     const choice = await dialog.showMessageBox(windowFor(), { type: 'question', defaultId: 0, cancelId: 0,
       buttons: ko ? ['돌아가기', '승인된 위치에 저장'] : ['Go back', 'Save to approved destination'],
