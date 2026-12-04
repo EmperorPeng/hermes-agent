@@ -3592,7 +3592,7 @@ def request_review(
                 )
             from hermes_cli.kanban_document_review import DOCUMENT_CONTRACTS, document_versions
             if trow["completion_contract"] in DOCUMENT_CONTRACTS:
-                versions = document_versions(conn, task_id, metadata, trow["completion_contract"])
+                versions = document_versions(conn, task_id, metadata, trow["completion_contract"], new_submission=True)
                 metadata = {**metadata, "document_versions": versions}
                 # Document review names board attachment IDs. Free-form paths are not reviewed files.
                 metadata.pop("artifacts", None)

@@ -377,6 +377,13 @@ within the signed customer and project. They distinguish identical bytes from an
 revision at that source. A zero `traceable_origins` count means the board has no recorded
 location it can use for that reference. This lookup does not contact the source service.
 
+New document reviews include a `production_recipe`. A selected DOCX or DOTX template uses
+`docx_template.py`. With other reference materials, `docx_create.py` builds the editable
+document from structured content. When the plan requires Word or LibreOffice rendering,
+the recipe records that tool and its host requirement. The production card inherits the
+signed selection. Inspect `document-status` for the planned tools and reasons and the
+separate render receipt for the submitted result.
+
 After signed completion, run `hermes kanban save-document TASK_ID DIRECTORY` to place the reviewed
 DOCX in an existing project folder under its attachment filename. Hermes reopens the board copy,
 compares it with the approved version, and checks the saved bytes before returning a JSON receipt
