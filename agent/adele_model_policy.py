@@ -20,7 +20,6 @@ _LOCAL_PROVIDERS = frozenset({
 CODEX_MODEL_BASE_URL = "https://chatgpt.com/backend-api/codex"
 _CODEX_MODEL_REQUESTS = frozenset({
     ("POST", b"/backend-api/codex/responses"),
-    ("POST", b"/backend-api/codex/responses/compact"),
     ("GET", b"/backend-api/codex/models"),
 })
 

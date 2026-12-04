@@ -1517,10 +1517,12 @@ class _CodexCompletionsAdapter:
         try:
             guard.start()
             from agent.codex_runtime import _consume_codex_event_stream
+            from agent.adele_codex_sdk_usage import open_responses_stream
             from agent.sdk_transform_bypass import bypass_sdk_request_transform
             # Keep bulk wire payload out of the SDK's GIL-holding request transform.
             stream_kwargs = bypass_sdk_request_transform({**resp_kwargs, "stream": True})
-            event_stream = self._client.responses.create(**stream_kwargs)
+            event_stream = open_responses_stream(self._client, stream_kwargs, _runtime_main_value("session_id"),
+                                                  cancelled=guard.check_cancelled)
             guard.adopt_stream(event_stream)
             # The timer may fire while responses.create() is blocked; if the cancelled attempt
             # had no stream to close then, close it now that it is attempt-owned — never the shared client.
