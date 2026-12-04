@@ -8,7 +8,7 @@ from hermes_cli import kanban_db as kb
 from hermes_cli.kanban_commitments import _due, _owner, briefing
 
 
-PRESENCE = ("available", "focus", "meeting", "away")
+PRESENCE = ("auto", "available", "focus", "meeting", "away")
 REACTIONS = ("useful", "used", "dismiss", "snooze", "poor-timing")
 MESSAGES = {
     "overdue": "마감이 지났습니다. 업무 상태와 남은 일을 확인해 주세요.",
@@ -26,8 +26,8 @@ def _future(value, now):
 
 
 def set_presence(conn, tenant, mode, until):
-    if mode not in PRESENCE or (mode == "available" and until is not None):
-        raise ValueError("Choose a supported presence mode; available has no expiry")
+    if mode not in PRESENCE or (mode == "auto" and until is not None):
+        raise ValueError("Choose a supported presence mode; auto has no expiry")
     expires = _future(until, int(time.time()))
     with kb.write_txn(conn):
         conn.execute("INSERT INTO work_attention_presence(owner,tenant,mode,until_at) VALUES(?,?,?,?) "
@@ -57,7 +57,7 @@ def _deferred_by(recorded, suggestion, mode, gap_active, now):
             return recorded["reaction"]
         if recorded["shown_stage"] == suggestion["reason"] and recorded["resume_at"] is None:
             return "already_shown"
-    if mode in ("meeting", "away"):
+    if mode in ("meeting", "away", "busy"):
         return mode
     if mode == "focus" and not (suggestion["importance"] == 3 and suggestion["reason"] in ("overdue", "insufficient_time")):
         return "focus"
@@ -65,14 +65,18 @@ def _deferred_by(recorded, suggestion, mode, gap_active, now):
 
 
 def feed(conn, tenant, hours, gap_minutes):
+    from hermes_cli.kanban_attention_calendar import calendar_presence
     now = int(time.time())
     if not 0 <= gap_minutes <= 1440:
         raise ValueError("Choose a notification interval between 0 and 1440 minutes")
     scope = (_owner(), tenant or "")
     pref = conn.execute("SELECT mode,until_at FROM work_attention_presence WHERE owner=? AND tenant=?", scope).fetchone()
-    mode = pref["mode"] if pref and (pref["until_at"] is None or pref["until_at"] > now) else "available"
+    if pref and pref["mode"] != "auto" and (pref["until_at"] is None or pref["until_at"] > now):
+        mode, origin, transition = pref["mode"], "operator", pref["until_at"]
+    else:
+        mode, origin, transition = calendar_presence(conn, scope, now)
     last = conn.execute("SELECT MAX(shown_at) FROM work_attention_responses WHERE owner=? AND tenant=?", scope).fetchone()[0]
-    changes = [pref["until_at"]] if pref and pref["until_at"] is not None else []
+    changes = [transition] if transition is not None else []
     if last is not None:
         changes.append(last + gap_minutes * 60)
     results = []
@@ -96,7 +100,7 @@ def feed(conn, tenant, hours, gap_minutes):
             suggestion["deferred_by"] = _deferred_by(recorded, suggestion, mode,
                                                      last is not None and now < last + gap_minutes * 60, now)
             results.append(suggestion)
-    return {"presence": mode, "tenant": tenant, "as_of": now, "suggestions": results,
+    return {"presence": mode, "presence_source": origin, "tenant": tenant, "as_of": now, "suggestions": results,
             "next_time_change": min((t for t in changes if t > now), default=None)}
 
 

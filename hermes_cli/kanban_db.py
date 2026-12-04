@@ -947,6 +947,11 @@ CREATE TABLE IF NOT EXISTS work_attention_presence (
     owner TEXT NOT NULL, tenant TEXT NOT NULL, mode TEXT NOT NULL, until_at INTEGER,
     PRIMARY KEY(owner, tenant)
 );
+CREATE TABLE IF NOT EXISTS work_attention_calendars (
+    owner TEXT NOT NULL, tenant TEXT NOT NULL, revision INTEGER NOT NULL,
+    mailbox_id TEXT, observed_at INTEGER, until_at INTEGER, periods TEXT,
+    PRIMARY KEY(owner, tenant)
+);
 CREATE TABLE IF NOT EXISTS work_attention_responses (
     task_id TEXT NOT NULL, owner TEXT NOT NULL, tenant TEXT NOT NULL, suggestion_key TEXT NOT NULL,
     shown_stage TEXT, shown_at INTEGER, reaction TEXT, resume_at INTEGER,

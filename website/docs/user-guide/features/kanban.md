@@ -315,8 +315,9 @@ hermes kanban work-feedback TASK_ID SUGGESTION_KEY poor-timing --tenant sales --
 The watch prints one JSON line per suggestion to the local terminal. It checks the board
 change counter and time boundaries for deadlines, available time, presence and snoozes.
 Meetings and absences defer alerts. Focus mode admits only the highest-importance tasks
-that are overdue or lack enough time. Use `work-presence available` to clear the override.
-Presence comes from your explicit setting. This mode uses no model or screen capture.
+that are overdue or lack enough time. Use `work-presence available` to explicitly allow
+alerts or `work-presence auto` to return to calendar-based presence when available.
+This mode uses no model or screen capture.
 Stop the watch with Ctrl+C. A Hermes pause or fleet stop also ends the watch.
 
 The default upcoming window is 24 hours, with a 15-minute gap between alerts. Adjust these
@@ -336,6 +337,19 @@ no event. Feedback given from a snapshot without a recorded presentation has nul
 presence. Reports count observations within the selected time window and assign no
 score to silence. Event rows store identifiers and categories without copying card titles
 or source bodies. Deleting a task also removes its attention history.
+
+To use scheduled presence, run `hermes kanban work-attention-calendar --until END
+[--tenant TENANT]` with a delegated Graph token on stdin. Supply your selected window's
+end as an ISO 8601 timestamp with a UTC offset. The command reads instances from the
+signed-in user's default Outlook calendar. Canceled or declined events are skipped.
+Out-of-office blocks take precedence over busy online meetings, then other busy time.
+Calendar evidence describes the scheduled interval. The feed displays its source as
+`outlook`, `operator` or `default`, and an explicit operator override takes precedence.
+The local watch uses the imported intervals through the selected end time. Refresh to pick
+up Outlook changes. A failed refresh leaves the previous window in effect until expiry.
+The snapshot contains the mailbox identifier, its validity window and categorized intervals.
+Use `work-attention-calendar --clear` to remove it. Clearing also invalidates in-flight
+refreshes. [Microsoft Graph calendar view](https://learn.microsoft.com/en-us/graph/api/calendar-list-calendarview?view=graph-rest-1.0).
 
 ## Core concepts
 
