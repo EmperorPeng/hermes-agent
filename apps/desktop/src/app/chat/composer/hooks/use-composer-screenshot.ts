@@ -35,13 +35,16 @@ export function useComposerScreenshot({ sessionKey, focusKey, onAttachImageBlob 
     let mounted = true
     let busy = false
 
-    const offRoute = $activeGatewayRoute.listen(() => {
+    let activeRequest: string | null = null
+    const invalidate = () => {
       generation += 1
-    })
+      if (activeRequest) api.cancel?.(activeRequest)
+    }
+    const offRoute = $activeGatewayRoute.listen(invalidate)
 
     const offStatus = api.onStatus(status => {
-      if (!status.enabled) {
-        generation += 1
+      if (!status.enabled || status.state === 'screen-permission') {
+        invalidate()
       }
     })
 
@@ -60,6 +63,7 @@ export function useComposerScreenshot({ sessionKey, focusKey, onAttachImageBlob 
       const isCurrent = () => mounted && capturedGeneration === generation
       const report = (message: string) => notify({ kind: 'error', title: latest.current.copy.enabledTitle, message })
       busy = true
+      activeRequest = requestId
 
       void (async () => {
         try {
@@ -77,17 +81,17 @@ export function useComposerScreenshot({ sessionKey, focusKey, onAttachImageBlob 
             return
           }
 
-          // Reuse paste/image ingestion. Its final guard runs AFTER saving the
-          // native bytes, before adding a chip, so a session swap cannot leak it.
           const blob = new Blob([new Uint8Array(result.png)], { type: 'image/png' })
-          await attach(blob, isCurrent)
+          const attached = await attach(blob, isCurrent, () => isCurrent() ? api.accept(requestId) : '')
 
-          if (!isCurrent()) {
+          if (!isCurrent() || attached === false) {
             report(latest.current.copy.contextChanged)
           }
         } catch {
           report(latest.current.copy.captureFailed)
         } finally {
+          api.cancel?.(requestId)
+          activeRequest = null
           busy = false
         }
       })()
@@ -95,6 +99,7 @@ export function useComposerScreenshot({ sessionKey, focusKey, onAttachImageBlob 
 
     return () => {
       mounted = false
+      invalidate()
       offRoute()
       offStatus()
       offRequest()
