@@ -212,7 +212,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "record-document-draft",
-    "import-document-source",
+    "import-document-source", "import-test-evidence",
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log", "prepare-work-document",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "apply-work-source",
@@ -924,6 +924,18 @@ def _cmd_import_document_source(args: argparse.Namespace) -> int:
     _worker_run_id_for(args.task_id)
     with kbc.connect_closing() as conn:
         receipt = import_source(conn, args.task_id, args.directory, args.path, _profile_author())
+    _print_json(receipt, ascii=True)
+    return 0
+
+
+def _cmd_import_test_evidence(args):
+    from hermes_cli.kanban_document_evidence import import_evidence
+
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Select test evidence from an operator session")
+    with kbc.connect_closing() as conn:
+        receipt = import_evidence(conn, args.task_id, args.environment, args.report, args.classname,
+                                  args.case, args.capture, _profile_author(), pinned_tenant=os.environ.get("HERMES_TENANT"))
     _print_json(receipt, ascii=True)
     return 0
 
@@ -2006,6 +2018,7 @@ _HANDLERS = {
     "start-document": _cmd_start_document,
     "find-document-sources": _cmd_find_document_sources,
     "import-document-source": _cmd_import_document_source,
+    "import-test-evidence": _cmd_import_test_evidence,
     "find-drive-sources": _cmd_find_drive_sources,
     "import-drive-source": _cmd_import_drive_source,
     "find-outlook-mail": _cmd_find_outlook_mail,

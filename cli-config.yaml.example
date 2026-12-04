@@ -417,6 +417,9 @@ model:
 # Disable this only when every review is performed manually from the dashboard.
 kanban:
   review_dispatch: true
+  # Existing JUnit reports from a test runner controlled by the operator.
+  # test_evidence_directories:
+  #   - {profile: default, board: default, tenant: null, environment: qa, directory: /srv/qa/reports}
   # Optional local board tenant aliases for Microsoft 365 service health evidence.
   # service_health_organizations:
   #   example: "11111111-1111-1111-1111-111111111111"
