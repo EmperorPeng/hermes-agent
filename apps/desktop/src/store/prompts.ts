@@ -392,7 +392,7 @@ export function clearApprovalCard(request: ApprovalRequest): void {
 
 export async function receiveApprovalRequest(gateway: ApprovalGateway | null, request: ApprovalRequest): Promise<void> {
   // Nothing is parked for it, so nothing is acknowledged either.
-  if (approvalNamesNothing(request)) {
+  if ((!request.requestId?.trim() && !request.serverRequestId?.trim()) || approvalNamesNothing(request)) {
     return
   }
 
@@ -468,7 +468,15 @@ export async function replayPendingApproval(gateway: ApprovalGateway | null, ses
     return
   }
 
-  const ids = new Set(result.approvals.map(pending => pending.request_id))
+  // Only a complete list of identified requests can establish that a parked card is gone.
+  const pendingApprovals = result.approvals.filter(
+    (entry): entry is PendingApprovalPayload & { request_id: string } =>
+      typeof entry?.request_id === 'string' && entry.request_id.trim().length > 0
+  )
+  if (pendingApprovals.length !== result.approvals.length) {
+    return
+  }
+  const ids = new Set(pendingApprovals.map(pending => pending.request_id))
 
   for (const request of previous ?? EMPTY_APPROVALS) {
     if (request.requestId && !ids.has(request.requestId)) {
@@ -477,11 +485,7 @@ export async function replayPendingApproval(gateway: ApprovalGateway | null, ses
   }
 
   await Promise.all(
-    result.approvals.map(pending => {
-      if (typeof pending.request_id !== 'string') {
-        return
-      }
-
+    pendingApprovals.map(pending => {
       return receiveApprovalRequest(gateway, {
         allowPermanent: pending.allow_permanent !== false,
         choices: Array.isArray(pending.choices)
@@ -535,8 +539,10 @@ export async function answerApproval(
   )
   if (status) { return status }
 
-  if (request.serverRequestId && !request.requestId) {
-    throw new Error('Approval is no longer available on its original connection')
+  if (!request.requestId?.trim()) {
+    throw new Error(request.serverRequestId
+      ? 'Approval is no longer available on its original connection'
+      : 'Reconnect to refresh the pending approval before answering it')
   }
 
   if (!gateway) {
@@ -547,7 +553,7 @@ export async function answerApproval(
     all,
     choice,
     ...why,
-    ...(request.requestId ? { request_id: request.requestId } : {}),
+    request_id: request.requestId,
     session_id: request.sessionId ?? undefined
   }
 
@@ -562,7 +568,7 @@ export async function answerApproval(
   try {
     reply = await send()
   } catch (error) {
-    if (!request.requestId || all || !isRequestTimeoutError(error)) {
+    if (all || !isRequestTimeoutError(error)) {
       throw error
     }
     reply = await send()
