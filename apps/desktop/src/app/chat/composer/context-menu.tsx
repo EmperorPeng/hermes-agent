@@ -24,8 +24,8 @@ import { GHOST_ICON_BTN } from './controls'
 import type { ChatBarState } from './types'
 
 const SNIPPET_KEYS = ['codeReview', 'implementationPlan', 'explainThis']
-const AdeleTaskStatusPanel = lazy(() => import('@/app/settings/adele-task-status-row')
-  .then(module => ({ default: module.AdeleTaskStatusPanel })))
+const AdeleChatTaskPanel = lazy(() => import('@/app/settings/adele-task-status-row')
+  .then(module => ({ default: module.AdeleChatTaskPanel })))
 
 export function ContextMenu({
   state,
@@ -35,7 +35,10 @@ export function ContextMenu({
   onPickFiles,
   onPickFolders,
   onPickImages,
-  onReturnToDraft
+  onReturnToDraft,
+  sessionId,
+  ownerConnection,
+  ownerProfile
 }: ContextMenuProps) {
   const { t, locale } = useI18n()
   const c = t.composer
@@ -136,7 +139,7 @@ export function ContextMenu({
               'Enter the board and task ID for the Adele fleet configured on this PC.'}</DialogDescription>
           </DialogHeader>
           <Suspense fallback={<p role="status">{korean ? '불러오는 중…' : 'Loading…'}</p>}>
-            <AdeleTaskStatusPanel />
+            <AdeleChatTaskPanel sessionId={sessionId} ownerConnection={ownerConnection} ownerProfile={ownerProfile} />
           </Suspense>
         </DialogContent>
       </Dialog>}
@@ -215,6 +218,9 @@ interface ContextMenuProps {
   onPickFolders?: () => void
   onPickImages?: () => void
   onReturnToDraft?: () => void
+  sessionId?: string | null
+  ownerConnection?: string | null
+  ownerProfile?: string | null
   state: ChatBarState
 }
 

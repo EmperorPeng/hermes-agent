@@ -1,8 +1,11 @@
-import { useState, type FormEvent } from 'react'
+import { useStore } from '@nanostores/react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useI18n } from '@/i18n'
+import { $activeConnectionId } from '@/store/connections'
+import { $activeGatewayProfile } from '@/store/profile'
 import type { AdeleTaskStatus } from '../../../electron/adele-fleet-status'
 import { AdeleRunHistory } from './adele-run-history'
 import { ListRow } from './primitives'
@@ -10,6 +13,7 @@ import { ListRow } from './primitives'
 const words = {
   en: {
     title: 'Adele task status', board: 'Board slug', task: 'Task ID', read: 'Look up task', loading: 'Checking…',
+    recent: 'Recently checked in this chat', target_changed: 'The Windows fleet target changed. Enter the board and task again.',
     setup: 'Configure the WSL target in', invalid_target: 'The WSL target is invalid.',
     invalid_task_target: 'Enter a valid board slug and a separate task ID.',
     gateway_unconfirmed: 'The Gateway could not be reached or identified.',
@@ -33,6 +37,7 @@ const words = {
   },
   ko: {
     title: '아델 작업 카드 상태', board: '보드 식별자', task: '작업 ID', read: '카드 조회', loading: '조회 중…',
+    recent: '이 대화에서 최근 조회한 카드', target_changed: 'Windows 플릿 대상이 바뀌었습니다. 보드와 작업 ID를 다시 입력하세요.',
     setup: 'WSL 대상 설정 파일', invalid_target: 'WSL 대상 설정을 확인해 주세요.',
     invalid_task_target: '올바른 보드 식별자와 작업 ID를 각각 입력해 주세요.',
     gateway_unconfirmed: 'Gateway 연결 또는 대상을 확인할 수 없습니다.',
@@ -62,7 +67,25 @@ export function AdeleTaskStatusRow() {
   return <ListRow title={words[locale.startsWith('ko') ? 'ko' : 'en'].title} wide below={<AdeleTaskStatusPanel operatorControls />} />
 }
 
-export function AdeleTaskStatusPanel({ operatorControls = false }: { operatorControls?: boolean }) {
+interface RecentCard { chat: string; target: string; board: string; taskId: string }
+// Ephemeral to this renderer. Keep only IDs explicitly looked up by the user, never returned neighbors or card text.
+let recentCards: RecentCard[] = []
+function cardsFor(chat: string, target: string) {
+  return recentCards.filter(card => card.chat === chat && card.target === target).slice(0, 5)
+}
+
+export function AdeleChatTaskPanel({ sessionId, ownerConnection, ownerProfile }: {
+  sessionId?: string | null; ownerConnection?: string | null; ownerProfile?: string | null
+}) {
+  const activeConnection = useStore($activeConnectionId)
+  const activeProfile = useStore($activeGatewayProfile)
+  const connection = ownerConnection ?? activeConnection
+  const profile = ownerProfile ?? activeProfile
+  const identity = JSON.stringify([connection, profile, sessionId])
+  return <AdeleTaskStatusPanel key={identity} chat={connection && profile && sessionId ? identity : undefined} />
+}
+
+function AdeleTaskStatusPanel({ operatorControls = false, chat }: { operatorControls?: boolean; chat?: string }) {
   const { locale } = useI18n()
   const copy = words[locale.startsWith('ko') ? 'ko' : 'en']
   const read = window.hermesDesktop?.readAdeleTaskStatus
@@ -72,14 +95,41 @@ export function AdeleTaskStatusPanel({ operatorControls = false }: { operatorCon
   const [checking, setChecking] = useState(false)
   const [runBusy, setRunBusy] = useState(false)
   const [result, setResult] = useState<AdeleTaskStatus | null>(null)
+  const [recent, setRecent] = useState<RecentCard[]>([])
+  const queryStarted = useRef(false)
+  useEffect(() => {
+    if (!chat || !recentCards.some(card => card.chat === chat)) { return }
+    let live = true
+    void window.hermesDesktop?.currentAdeleTaskScope?.().then(target => {
+      if (live && target && !queryStarted.current) { setRecent(cardsFor(chat, target)) }
+    }).catch(() => {})
+    return () => { live = false }
+  }, [chat])
   if (!read) { return null }
-  const query = async (checkFile: boolean) => {
+  const query = async (checkFile: boolean, candidate?: RecentCard) => {
     if (checking || runBusy) { return }
+    queryStarted.current = true
     setChecking(true)
     setResult(null)
     try {
-      const next = checkFile && compare ? await compare(board, taskId) : await read(board, taskId)
+      const next = checkFile && compare ? await compare(board, taskId) :
+        await read(candidate?.board ?? board, candidate?.taskId ?? taskId, candidate?.target)
       if (next.state !== 'canceled') { setResult(next) }
+      if (chat && (next.state === 'available' || next.state === 'not_found') && next.targetScope) {
+        const target = next.targetScope
+        recentCards = recentCards.filter(card => !(card.chat === chat && card.target === target &&
+          card.board === next.board && card.taskId === next.taskId))
+        if (next.state === 'available') {
+          const sameTarget = cardsFor(chat, target).slice(0, 4)
+          recentCards = [{ chat, target, board: next.board, taskId: next.taskId }, ...sameTarget,
+            ...recentCards.filter(card => card.chat !== chat || card.target !== target)].slice(0, 32)
+        }
+        setRecent(cardsFor(chat, target))
+        if (candidate) { setBoard(next.board); setTaskId(next.taskId) }
+      } else if (chat) {
+        setRecent([])
+        if (candidate) { setBoard(''); setTaskId('') }
+      }
     } catch {
       setResult({ state: 'unconfirmed', code: 'gateway_unconfirmed' })
     } finally {
@@ -109,6 +159,11 @@ export function AdeleTaskStatusPanel({ operatorControls = false }: { operatorCon
     detail = fields.join(' · ')
   }
   return <form className="mt-2 grid gap-2" onSubmit={submit}>
+      {recent.length > 0 && <fieldset className="flex flex-wrap gap-2" disabled={checking || runBusy}>
+        <legend>{copy.recent}</legend>
+        {recent.map(card => <Button type="button" size="sm" variant="text" key={JSON.stringify([card.board, card.taskId])}
+          onClick={() => void query(false, card)}>{card.board} / {card.taskId}</Button>)}
+      </fieldset>}
       <label>{copy.board}<Input required disabled={checking || runBusy} value={board} placeholder="default"
         onChange={e => { setBoard(e.target.value); setResult(null) }} /></label>
       <label>{copy.task}<Input required disabled={checking || runBusy} value={taskId} placeholder="t_12345678"
