@@ -548,8 +548,7 @@ def _export_flat(kind, args, collect):
 
 
 def _export_trace(store, args, filters):
-    """Claude Code JSONL trace export — local file or HF upload. Redaction is ON by default (traces
-    leave the machine with --upload); --no-redact opts out."""
+    """Export Claude Code JSONL with mandatory storage and upload filtering."""
     session_id = args.session_id
     if not session_id and not filters:  # "the last thing I did"
         from persistence.conversation.sessions import SessionOrder, SessionQuery, SessionWindow
@@ -558,7 +557,10 @@ def _export_trace(store, args, filters):
         if not session_id:
             print("No session found to export. Pass --session-id.")
             return 1
-    from agent.trace_upload import TraceRedactionError, build_trace_jsonl, upload_session_trace
+    from agent.trace_upload import (
+        TraceRedactionError, build_trace_jsonl, prepare_trace_export, trace_export_id, upload_session_trace,
+    )
+    from utils.files import atomic_write_text
     redact_trace = not getattr(args, "no_redact", False)
     if getattr(args, "upload", False):
         if not session_id:
@@ -583,15 +585,20 @@ def _export_trace(store, args, filters):
         if not messages:
             return None
         model = (meta.model if meta else None) or ""
-        return build_trace_jsonl(messages, session_id=sid, model=model, cwd="", redact=redact_trace)
+        rendered = build_trace_jsonl(messages, session_id=sid, model=model, cwd="", redact=redact_trace)
+        return prepare_trace_export(rendered)
     try:
         if len(ids) == 1:
             jsonl = _render_trace(ids[0])
             if not jsonl:
-                print(f"No transcript to export for session '{ids[0]}'.")
+                print(f"No transcript to export for session '{trace_export_id(ids[0])}'.")
                 return 1
-            args.output = _output_file_in_dir(args.output, f"{ids[0]}.trace.jsonl")
-            _write_output(args.output, jsonl, f"Exported 1 session trace to {args.output}")
+            args.output = _output_file_in_dir(args.output, f"{trace_export_id(ids[0])}.trace.jsonl")
+            if not args.output or args.output == "-":
+                sys.stdout.write(jsonl)
+            else:
+                atomic_write_text(args.output, jsonl, mode=0o600)
+                print(f"Exported 1 session trace to {args.output}")
         else:
             out_dir = _export_dir(args.output)
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -599,7 +606,7 @@ def _export_trace(store, args, filters):
             for sid in ids:
                 jsonl = _render_trace(sid)
                 if jsonl:
-                    (out_dir / f"{sid}.trace.jsonl").write_text(jsonl, encoding="utf-8")
+                    atomic_write_text(out_dir / f"{trace_export_id(sid)}.trace.jsonl", jsonl, mode=0o600)
                     exported += 1
             print(f"Exported {exported} session trace(s) to {out_dir}")
     except TraceRedactionError:

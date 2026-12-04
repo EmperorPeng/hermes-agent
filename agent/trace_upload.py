@@ -1,16 +1,18 @@
 """Upload a Hermes session transcript to Hugging Face as an agent trace, re-emitted in the **Claude Code
 JSONL** shape the HF Agent Trace Viewer auto-detects (https://huggingface.co/docs/hub/agent-traces).
 Deterministic, zero LLM turns. Private by default: traces can carry prompts, tool output, local paths and
-secrets, so the dataset is created private and every text body passes the secret redactor (``force=True``)
-unless ``redact=False``. :func:`upload_session_trace` never raises (returns a user-facing status string);
+secrets. Optional masking is applied in the converter. File and upload boundaries always filter
+credentials and recognized attachments. :func:`upload_session_trace` returns a user-facing status string;
 programmatic callers use :func:`build_trace_jsonl` + :func:`_do_upload`."""
 
 from __future__ import annotations
 
 from pm import install_hint
+import hashlib
 import json
 import logging
 import os
+import re
 import uuid
 from datetime import datetime, timezone, UTC
 from typing import Any, Dict, List, Optional, Tuple
@@ -21,11 +23,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_DATASET_NAME = "hermes-traces"
 _HERMES_VERSION = "hermes-agent"
-_REDACTION_BLOCKED_MESSAGE = (
-    "Trace upload blocked: secret redaction failed, so the transcript may "
-    "still contain credentials or other sensitive data. Fix the redactor or "
-    "rerun with --no-redact only after manually reviewing the transcript."
-)
+_REDACTION_BLOCKED_MESSAGE = "Trace upload blocked: the transcript could not be prepared for safe export."
 _NO_TOKEN_MESSAGE = (
     "Can't upload — no Hugging Face token is available. To set it up:\n"
     "\n"
@@ -56,7 +54,7 @@ def _redact(text: Any, enabled: bool) -> Any:
         from agent.redact import redact_sensitive_text
         return redact_sensitive_text(text, force=True)
     except Exception as exc:
-        logger.warning("Trace upload redaction failed; refusing upload", exc_info=True)
+        logger.warning("Trace upload redaction failed (%s)", type(exc).__name__)
         raise TraceRedactionError(_REDACTION_BLOCKED_MESSAGE) from exc
 
 
@@ -103,7 +101,7 @@ def _tool_calls_to_blocks(tool_calls: Any, redact: bool) -> list[dict[str, Any]]
                 from agent.redact_structured import redact_structured
                 parsed = redact_structured(parsed)
             except Exception as exc:
-                logger.warning("Trace upload structured redaction failed; refusing upload", exc_info=True)
+                logger.warning("Trace upload structured redaction failed (%s)", type(exc).__name__)
                 raise TraceRedactionError(_REDACTION_BLOCKED_MESSAGE) from exc
         blocks.append({"type": "tool_use", "id": tc.get("id") or f"toolu_{uuid.uuid4().hex[:16]}",
                        "name": fn.get("name") or tc.get("name") or "tool", "input": parsed})
@@ -170,6 +168,41 @@ def build_trace_jsonl(messages: list[dict[str, Any]], *, session_id: str, model:
 
 # --- Upload ---
 
+def trace_export_id(session_id: str) -> str:
+    """Keep ordinary session names stable. A protected ID gets a single path-safe identifier."""
+    from agent.redaction.transcript import transcript_value
+    reserved = re.fullmatch(r"CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³]", session_id, re.IGNORECASE)
+    if (not reserved and re.fullmatch(r"[\w-]{1,96}", session_id)
+            and transcript_value(session_id, keep_phone_numbers=False) == session_id):
+        return session_id
+    digest = hashlib.sha256(session_id.encode("utf-8", errors="surrogatepass")).hexdigest()
+    return f"session-{digest[:24]}"
+
+
+def prepare_trace_export(jsonl: str) -> str:
+    """Apply the mandatory policy to every complete record before file output or transport."""
+    from agent.redaction.diagnostic import diagnostic_payload
+    from agent.redaction.transcript import transcript_value, unique_json_object
+
+    lines = []
+    try:
+        for line in jsonl.split("\n"):
+            if not line.strip():
+                continue
+            entry = json.loads(line, object_pairs_hook=unique_json_object)
+            if not isinstance(entry, dict):
+                raise ValueError("Expected a trace record")
+            if "sessionId" in entry:
+                entry["sessionId"] = trace_export_id(entry["sessionId"])
+            projected, _ = diagnostic_payload(entry)
+            safe = transcript_value(projected)
+            serialized = json.dumps(safe, ensure_ascii=False, allow_nan=False)
+            lines.append(serialized.encode("utf-8", "backslashreplace").decode("utf-8"))
+    except Exception as exc:
+        raise TraceRedactionError(_REDACTION_BLOCKED_MESSAGE) from exc
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
 def _resolve_hf_token() -> Optional[str]:
     """Return the user's Hugging Face token from the usual env vars."""
     return next((val for var in _TOKEN_ENV_VARS if (val := (os.getenv(var) or "").strip())), None)
@@ -188,6 +221,17 @@ def _do_upload(
 
     Returns a user-facing status string. Never raises.
     """
+    from agent.redaction.transcript import transcript_value
+    try:
+        jsonl = prepare_trace_export(jsonl)
+        session_id = trace_export_id(session_id)
+        if (transcript_value(dataset_name) != dataset_name
+                or (token and any(token in value for value in (jsonl, dataset_name, session_id)))):
+            return _REDACTION_BLOCKED_MESSAGE
+    except TraceRedactionError:
+        return _REDACTION_BLOCKED_MESSAGE
+    if not jsonl:
+        return "No transcript content to upload for this session."
     try:
         import pm
         pm.ensure_import("trace-upload")
@@ -204,7 +248,7 @@ def _do_upload(
     try:
         who = api.whoami()
     except Exception as e:
-        logger.warning("HF whoami failed: %s", e)
+        logger.warning("HF whoami failed (%s)", type(e).__name__)
         return "Your Hugging Face token was rejected (whoami failed). Make sure it has WRITE access and isn't expired."
     user = who.get("name") if isinstance(who, dict) else None
     if not user:
@@ -213,15 +257,15 @@ def _do_upload(
     try:
         api.create_repo(repo_id=repo_id, repo_type="dataset", private=private, exist_ok=True)
     except Exception as e:
-        logger.warning("HF create_repo failed for %s: %s", repo_id, e)
-        return f"Could not create/access dataset {repo_id}: {e}"
+        logger.warning("HF create_repo failed (%s)", type(e).__name__)
+        return f"Could not create/access dataset {repo_id}."
     path_in_repo = f"sessions/{session_id}.jsonl"
     try:
         api.upload_file(path_or_fileobj=jsonl.encode("utf-8"), path_in_repo=path_in_repo, repo_id=repo_id,
                         repo_type="dataset", commit_message=f"add session trace {session_id}")
     except Exception as e:
-        logger.warning("HF upload_file failed for %s: %s", repo_id, e)
-        return f"Upload to Hugging Face failed: {e}"
+        logger.warning("HF upload_file failed (%s)", type(e).__name__)
+        return "Upload to Hugging Face failed."
     return (f"Uploaded -> https://huggingface.co/datasets/{repo_id}/blob/main/{path_in_repo}\n"
             f"View in the trace viewer: https://huggingface.co/datasets/{repo_id}")
 
@@ -256,8 +300,8 @@ def upload_session_trace(
     try:
         messages, meta = load_session_messages(session_id, db_path=db_path)
     except Exception as e:
-        logger.warning("Failed to load session %s for trace upload: %s", session_id, e)
-        return f"Could not load session {session_id}: {e}"
+        logger.warning("Failed to load session for trace upload (%s)", type(e).__name__)
+        return "Could not load the requested session."
     if not messages:
         return "No transcript to upload for this session yet."
     try:

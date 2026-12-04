@@ -126,7 +126,7 @@ def build_sessions_parser(subparsers, *, cmd_sessions: Callable) -> None:
     _flag(sessions_export, "--public",
         help="trace --upload only: create/update a public dataset instead of private")
     _flag(sessions_export, "--no-redact",
-        help=("trace only: skip the forced secret redaction; only use after manual review"))
+        help="trace only: skip optional text masking. Credential and attachment filtering still applies")
     sessions_export.add_argument("--only", choices=["user-prompts"],
         help="Export only a filtered view (user-prompts: one prompt record "
             "per line for jsonl, headed sections for md)")

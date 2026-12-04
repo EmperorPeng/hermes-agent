@@ -483,7 +483,7 @@ hermes sessions export --format trace --session-id 20250305_091523_a1b2c3d4 trac
 hermes sessions export --format trace --session-id 20250305_091523_a1b2c3d4 --upload
 ```
 
-Trace exports are secret-redacted by default (they're meant to leave the machine); `--no-redact` opts out after manual review. `--upload` is private unless `--public`. Bulk trace export with filters writes one `<id>.trace.jsonl` per session.
+Trace exports filter recognized credentials and omit recognized attachment payloads before writing a file, printing JSONL, or uploading it. `--no-redact` skips optional masking such as phone numbers in conversation text. Uploaded datasets default to private. Bulk trace export writes one `<id>.trace.jsonl` per session and substitutes a stable identifier when the session ID contains sensitive text or path separators.
 
 #### Markdown / QMD
 
