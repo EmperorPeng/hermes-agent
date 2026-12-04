@@ -164,7 +164,7 @@ export async function currentAdeleTaskScope(userData: string): Promise<string | 
 
 type ReadAction = 'status' | 'stop-receipt' | 'task-status' | 'task-runs' | 'presence-status' | 'work-measurements' | 'card-project-records' | 'card-meeting-candidates'
   | 'card-approval-history'
-type ControlAction = ReadAction | 'presence-set' | 'task-cancel-prepare' | 'task-stop-prepare' |
+type ControlAction = ReadAction | 'stop' | 'presence-set' | 'task-cancel-prepare' | 'task-stop-prepare' |
   'task-cancel' | 'task-stop-check' | 'document-inspect' | 'document-publish' | 'work-document-brief' | 'work-document-prepare' | 'document-passages'
 
 export async function invokeAdeleControl(target: Target, action: ControlAction, args: string[], requestId: string, signed?: string) {
@@ -393,18 +393,24 @@ export async function readAdeleFleetStatus(userData: string): Promise<AdeleFleet
   }
 }
 
+export async function readSignedStop(file: string, fleet: string) {
+  const original = await readSignedFields(file, ['fleet_id', 'key_id', 'reason', 'request_id', 'signature'])
+  if (original.fleet_id !== fleet || ![original.request_id, original.key_id].every(id =>
+    targetName(id) && !/[\p{C}\p{Zl}\p{Zp}]/u.test(id)) || [...original.reason].length > 1024) {
+    throw new Error('Invalid stop file')
+  }
+  return { original, digest: createHash('sha256').update(original.reason, 'utf8').digest('hex') }
+}
+
 export async function readAdeleStopReceipt(userData: string, file: string): Promise<AdeleStopReceipt> {
   const target = await selectedTarget(userData)
   if ('state' in target) { return target }
   let stopRequestId: string, keyId: string, digest: string
   try {
-    const original = await readSignedFields(file, ['fleet_id', 'key_id', 'reason', 'request_id', 'signature'])
-    if (original.fleet_id !== target.fleet_id ||
-        !targetName(original.request_id) || !targetName(original.key_id) || typeof original.reason !== 'string' ||
-        [...original.reason].length > 1024) { throw new Error('Invalid stop file') }
-    stopRequestId = original.request_id
-    keyId = original.key_id
-    digest = createHash('sha256').update(original.reason, 'utf8').digest('hex')
+    const stop = await readSignedStop(file, target.fleet_id)
+    stopRequestId = stop.original.request_id
+    keyId = stop.original.key_id
+    digest = stop.digest
   } catch {
     return { state: 'unconfirmed', code: 'invalid_stop_file' }
   }
