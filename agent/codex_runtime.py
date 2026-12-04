@@ -88,12 +88,12 @@ def _codex_request_failure_details(error: BaseException) -> tuple[int | None, st
 def _prune_zero_event_retry_payload(api_kwargs: dict, attempt: int, attempts: int) -> dict:
     """#95429 criterion 3: a reconnect after an attempt that produced no stream event must not resend
     a pathological payload unchanged. Inline ``function_call_output`` strings over the per-result
-    threshold (results that escaped commit-time persistence) are spilled through the standard
-    policy -- bounded preview + recoverable ``<persisted-output>`` reference -- and ONE log line
+    threshold are shortened inline for screen or unidentified tools. Other results use the
+    standard bounded preview and recoverable ``<persisted-output>`` reference. One log line
     records the size delta. When nothing is prunable the resend is logged as unchanged. The
     caller's kwargs are never mutated; only the retried wire payload changes."""
-    from tools.results import DEFAULT_BUDGET
-    from tools.results import maybe_persist_tool_result
+    from agent.redaction.computer_use import is_computer_use_function
+    from tools.results import DEFAULT_BUDGET, maybe_persist_tool_result, truncate_head_tail
 
     items = api_kwargs.get("input")
     if not isinstance(items, list):
@@ -101,13 +101,24 @@ def _prune_zero_event_retry_payload(api_kwargs: dict, attempt: int, attempts: in
     before = len(json.dumps(items, default=str).encode("utf-8"))
     if before <= DEFAULT_BUDGET.turn_budget:
         return api_kwargs
+    # Outputs only carry a call ID. Resolve the tool before choosing a disk spill policy.
+    # A request can continue a previous response without including the original call.
+    spill_tools = {
+        item["call_id"]: "computer_use" if is_computer_use_function(item) else "codex_zero_event_retry"
+        for item in items if isinstance(item, dict) and item.get("type") == "function_call"
+        and isinstance(item.get("call_id"), str) and item.get("name")
+    }
     pruned_items, pruned = [], 0
     for item in items:
         output = item.get("output") if isinstance(item, dict) and item.get("type") == "function_call_output" else None
-        if isinstance(output, str):
-            replaced = maybe_persist_tool_result(content=output, tool_name="codex_zero_event_retry",
-                                                 tool_use_id=str(item.get("call_id") or "call"),
-                                                 config=DEFAULT_BUDGET, threshold=DEFAULT_BUDGET.default_result_size)
+        call_id = item.get("call_id") if isinstance(item, dict) else None
+        if isinstance(output, str) and len(output) > DEFAULT_BUDGET.default_result_size:
+            if isinstance(call_id, str) and call_id in spill_tools:
+                replaced = maybe_persist_tool_result(content=output, tool_name=spill_tools[call_id],
+                                                     tool_use_id=call_id, config=DEFAULT_BUDGET,
+                                                     threshold=DEFAULT_BUDGET.default_result_size)
+            else:
+                replaced = truncate_head_tail(output, DEFAULT_BUDGET.preview_size)
             if replaced != output:
                 item, pruned = {**item, "output": replaced}, pruned + 1
         pruned_items.append(item)
@@ -116,7 +127,7 @@ def _prune_zero_event_retry_payload(api_kwargs: dict, attempt: int, attempts: in
                        "unchanged (serialized_input_bytes=%s, model=%s)", attempt, attempts, before, api_kwargs.get("model"))
         return api_kwargs
     after = len(json.dumps(pruned_items, default=str).encode("utf-8"))
-    logger.warning("Codex zero-event retry (attempt %s/%s): spilled %d oversized tool output(s) before reconnect, "
+    logger.warning("Codex zero-event retry (attempt %s/%s): shortened %d oversized tool output(s) before reconnect, "
                    "serialized_input_bytes=%s -> %s (model=%s)", attempt, attempts, pruned, before, after,
                    api_kwargs.get("model"))
     return {**api_kwargs, "input": pruned_items}

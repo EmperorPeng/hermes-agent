@@ -7,7 +7,8 @@ from typing import Any
 _OBSERVATION_NOTICE = "Screen details omitted from history. Observe current state before further input."
 
 
-def _screen_function(function: Any) -> bool:
+def is_computer_use_function(function: Any) -> bool:
+    """Recognize a direct screen tool or a deferred tool_call containing it."""
     from session_rules.turns import _tc_field
 
     name = _tc_field(function, "name")
@@ -40,10 +41,10 @@ def has_computer_use_context(messages: Any) -> bool:
             continue
         if row.get("role") == "tool" and "computer_use" in (row.get("name"), row.get("tool_name")):
             return True
-        if row.get("type") == "function_call" and _screen_function(row):
+        if row.get("type") == "function_call" and is_computer_use_function(row):
             return True
         if row.get("role") == "assistant" and any(
-            _screen_function(_tc_field(call, "function")) for call in row.get("tool_calls") or ()
+            is_computer_use_function(_tc_field(call, "function")) for call in row.get("tool_calls") or ()
         ):
             return True
     return False
@@ -118,7 +119,7 @@ def computer_use_history_view(messages: list[dict[str, Any]], start: int = 0,
         if role == "assistant":
             screen_ids = {
                 key for call in message.get("tool_calls") or ()
-                if _screen_function(_tc_field(call, "function"))
+                if is_computer_use_function(_tc_field(call, "function"))
                 for key in tool_call_id_variants(call)
             }
         elif role == "tool" and index >= start:
