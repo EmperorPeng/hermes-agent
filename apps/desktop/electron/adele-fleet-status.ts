@@ -63,9 +63,14 @@ function taskDependencies(value: any): Dependencies {
   return { state: 'available', parents: group(value.parents), children: group(value.children) }
 }
 type AttemptState = 'in_progress' | 'waiting' | 'completed' | 'failed' | 'stopped' | 'unknown'
+export interface AdeleRun {
+  id: number; current: boolean; workState: AttemptState
+  startedAt: number; endedAt: number | null; lastHeartbeatAt: number | null
+}
 type RunProgress = { state: 'unsupported' | 'unconfirmed' } |
-  { state: 'available'; count: number; run: null | { id: number; current: boolean; workState: AttemptState;
-    startedAt: number; endedAt: number | null; lastHeartbeatAt: number | null } }
+  { state: 'available'; count: number; run: AdeleRun | null }
+export type AdeleRunHistory = { state: 'unconfirmed' | 'not_found' } |
+  { state: 'available'; runs: AdeleRun[]; next: string | null }
 
 export function instant(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000
@@ -76,12 +81,17 @@ function runProgress(wire: any): RunProgress {
   if (wire?.state !== 'available' || !Number.isSafeInteger(wire.count) || wire.count < 0) { return { state: 'unconfirmed' } }
   const run = wire.run
   if (!wire.count && run === null) { return { state: 'available', count: 0, run: null } }
-  if (!wire.count || !run || !Number.isSafeInteger(run.id) || run.id < 1 || typeof run.current !== 'boolean' ||
+  const parsed = parseRun(run)
+  return parsed && wire.count ? { state: 'available', count: wire.count, run: parsed } : { state: 'unconfirmed' }
+}
+
+function parseRun(run: any): AdeleRun | null {
+  if (!run || !Number.isSafeInteger(run.id) || run.id < 1 || typeof run.current !== 'boolean' ||
       !['in_progress', 'waiting', 'completed', 'failed', 'stopped', 'unknown'].includes(run.work_state) ||
       !instant(run.started_at) || !(run.ended_at === null || instant(run.ended_at)) ||
-      !(run.last_heartbeat_at === null || instant(run.last_heartbeat_at))) { return { state: 'unconfirmed' } }
-  return { state: 'available', count: wire.count, run: { id: run.id, current: run.current, workState: run.work_state,
-    startedAt: run.started_at, endedAt: run.ended_at, lastHeartbeatAt: run.last_heartbeat_at } }
+      !(run.last_heartbeat_at === null || instant(run.last_heartbeat_at))) { return null }
+  return { id: run.id, current: run.current, workState: run.work_state,
+    startedAt: run.started_at, endedAt: run.ended_at, lastHeartbeatAt: run.last_heartbeat_at }
 }
 export type AdeleTaskStatus =
   | { state: 'unconfigured'; configPath: string }
@@ -141,7 +151,7 @@ export async function selectedTarget(userData: string): Promise<Target | Extract
   }
 }
 
-type ControlAction = 'status' | 'stop-receipt' | 'task-status' | 'task-cancel-prepare' | 'task-stop-prepare' |
+type ControlAction = 'status' | 'stop-receipt' | 'task-status' | 'task-runs' | 'task-cancel-prepare' | 'task-stop-prepare' |
   'task-cancel' | 'task-stop-check'
 
 export async function invokeAdeleControl(target: Target, action: ControlAction, args: string[], requestId: string, signed?: string) {
@@ -165,7 +175,7 @@ export async function invokeAdeleControl(target: Target, action: ControlAction, 
   return { code, envelope }
 }
 
-async function readControl(target: Target, action: 'status' | 'stop-receipt' | 'task-status', args: string[]) {
+async function readControl(target: Target, action: 'status' | 'stop-receipt' | 'task-status' | 'task-runs', args: string[]) {
   const requestId = randomUUID()
   const { code, envelope } = await invokeAdeleControl(target, action, args, requestId)
   if (envelope.outcome !== (code === 0 ? 'available' : 'unconfirmed')) { throw new Error('Unconfirmed response') }
@@ -205,6 +215,35 @@ export function signedDigest(decision: Record<string, string>): string {
   const ascii = JSON.stringify(decision, Object.keys(decision).sort()).replace(/[\u007f-\uffff]/g,
     unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'))
   return createHash('sha256').update(ascii, 'ascii').digest('hex')
+}
+
+export async function readAdeleRunHistory(userData: string, fleet: unknown, board: unknown, taskId: unknown, cursor: unknown): Promise<AdeleRunHistory> {
+  const token = /^[1-9][0-9]{0,18}\.[a-f0-9]{64}$/
+  if (typeof board !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(board) || !targetName(taskId) ||
+      /[\p{C}\p{Z}]/u.test(taskId.replaceAll(' ', '')) || typeof cursor !== 'string' ||
+      !(cursor === 'start' || token.test(cursor))) { return { state: 'unconfirmed' } }
+  const target = await selectedTarget(userData)
+  if ('state' in target || target.fleet_id !== fleet) { return { state: 'unconfirmed' } }
+  try {
+    const { outcome, result } = await readControl(target, 'task-runs', [`--board=${board}`, `--task-id=${taskId}`, `--cursor=${cursor}`])
+    if (outcome !== 'available' || result.board !== board || result.task_id !== taskId || result.cursor !== cursor) {
+      return { state: 'unconfirmed' }
+    }
+    if (result.history === null) { return { state: 'not_found' } }
+    const { items, next_cursor: next } = result.history
+    if (!Array.isArray(items) || items.length > 8) { return { state: 'unconfirmed' } }
+    const runs: AdeleRun[] = []
+    let previous = cursor === 'start' ? Infinity : Number(cursor.split('.')[0])
+    for (const item of items) {
+      const run = parseRun(item)
+      if (!run || run.id >= previous) { return { state: 'unconfirmed' } }
+      runs.push(run)
+      previous = run.id
+    }
+    if (next !== null && !(runs.length === 8 && typeof next === 'string' && token.test(next) &&
+        next.startsWith(previous + '.'))) { return { state: 'unconfirmed' } }
+    return { state: 'available', runs, next }
+  } catch { return { state: 'unconfirmed' } }
 }
 
 export async function readAdeleTaskStatus(userData: string, board: unknown, taskId: unknown, decisionFile?: string): Promise<AdeleTaskStatus> {

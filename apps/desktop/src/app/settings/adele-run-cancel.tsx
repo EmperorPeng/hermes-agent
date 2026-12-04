@@ -8,6 +8,8 @@ import type { RunAction, RunControlResult, RunSelection } from '../../../electro
 const words = {
   en: {
     title: 'Cancellation for run', key: 'Operator key ID', request: 'Cancellation request ID',
+    inspect: 'Cancellation receipt for run', prepareInspect: 'Save receipt inspection proposal',
+    preparedInspect: 'Sign the inspect envelope and save its params with the Base64 signature as a JSON file.',
     prepare: 'Save signing proposals', submit: 'Choose signed cancellation…', check: 'Check with signed inspection…',
     prepared: 'Sign the cancel and inspect envelopes separately. Save each params object with its Base64 signature as a JSON file.',
     accepted: 'Request accepted', returned: 'Worker turn returned', pending: 'Worker turn return unconfirmed',
@@ -20,6 +22,8 @@ const words = {
   },
   ko: {
     title: '카드 실행 취소', key: '운영자 키 ID', request: '취소 요청 ID',
+    inspect: '실행별 취소 영수증', prepareInspect: '영수증 조회 서명안 저장',
+    preparedInspect: 'inspect를 서명하고 params에 Base64 서명을 signature로 추가해 JSON 파일로 저장하세요.',
     prepare: '서명안 저장', submit: '서명한 취소 파일 선택…', check: '서명한 조회 파일로 재조회…',
     prepared: 'cancel과 inspect를 각각 서명한 뒤 각 params에 Base64 서명을 signature로 추가해 JSON 파일로 저장하세요.',
     accepted: '취소 요청 접수', returned: '워커 턴 반환 확인', pending: '워커 턴 반환 미확인',
@@ -60,12 +64,13 @@ export function AdeleRunCancel({ fleet, board, taskId, runId, active, busy, onBu
   }
   const stamp = (epoch: number) => new Date(epoch * 1000).toLocaleString(locale)
   return <fieldset className="mt-2 grid gap-2" disabled={busy}>
-    <legend>{copy.title} #{runId}</legend>
+    <legend>{active ? copy.title : copy.inspect} #{runId}</legend>
     <label>{copy.key}<Input value={keyId} onChange={e => { setKey(e.target.value); setResult(null); setReceipt(null) }} /></label>
     <label>{copy.request}<Input placeholder={board + '.…'} value={requestId}
       onChange={e => { setRequest(e.target.value); setResult(null); setReceipt(null) }} /></label>
     <div className="flex flex-wrap gap-2">
-      <Button type="button" size="sm" variant="text" disabled={!keyId} onClick={() => void act('prepare')}>{copy.prepare}</Button>
+      <Button type="button" size="sm" variant="text" disabled={!keyId || (!active && !requestId)}
+        onClick={() => void act(active ? 'prepare' : 'prepare-inspection')}>{active ? copy.prepare : copy.prepareInspect}</Button>
       {active && <Button type="button" size="sm" variant="textStrong" disabled={!keyId || !requestId}
         onClick={() => void act('submit')}>{copy.submit}</Button>}
       <Button type="button" size="sm" variant="text" disabled={!keyId || !requestId} onClick={() => void act('check')}>{copy.check}</Button>
@@ -74,7 +79,7 @@ export function AdeleRunCancel({ fleet, board, taskId, runId, active, busy, onBu
       {receipt && <p>{copy.accepted} {stamp(receipt.acceptedAt)} · {receipt.returnedAt === null ? copy.pending :
         copy.returned + ' ' + stamp(receipt.returnedAt)}</p>}
       {result?.state === 'failed' && <p>{copy[result.code]}</p>}
-      {result?.state === 'prepared' && <p>{copy.prepared}</p>}
+      {result?.state === 'prepared' && <p>{active ? copy.prepared : copy.preparedInspect}</p>}
     </div>
   </fieldset>
 }
