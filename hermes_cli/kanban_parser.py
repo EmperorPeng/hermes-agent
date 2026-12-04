@@ -474,6 +474,7 @@ _SPECS = [
          _arg("--versioned", action="store_true", help="With --saved-directory, inspect the versioned final copy"),
          _arg("--source-directory", help="Compare imported originals inside this local project directory and list dependent outputs"),
          _arg("--check-test-sources", action="store_true", help="Compare recorded JUnit reports and captures in their configured environment"),
+         _arg("--check-research-sources", action="store_true", help="Recheck official Learn revisions captured for upcoming work"),
          _arg("--check-drive-sources", action="store_true", help="Compare Microsoft 365 item eTags using a delegated Graph token on stdin"),
          _arg("--check-outlook-sources", action="store_true", help="Compare Outlook change keys using a delegated Graph token on stdin")],
          help="Reopen a reviewed DOCX and compare the saved attachments with the recorded versions (JSON)"),

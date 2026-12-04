@@ -522,6 +522,11 @@ research. To process the next eligible topic locally, use
 `hermes kanban attach-work-research WORK_ID PLAN_ID --tenant TENANT --topic-id TOPIC_ID --revision REVISION`
 attaches the selected findings as a source for plan approval. Removing the topic from config
 stops new requests and removes it from subsequent work briefings.
+Board garbage collection removes revoked topics and briefs with no upcoming matching work.
+The research cache and its pending requests are omitted from transferred boards. Research
+already attached to a signed document remains a versioned source. Use
+`document-status TASK_ID --check-research-sources` to compare the selected articles with
+their published revisions and identify document outputs affected by changed sources.
 
 `hermes kanban work-brief --tenant TENANT` includes a `document_suggestion` on eligible
 commitments whose titles explicitly call for drafting a report, proposal or meeting minutes
