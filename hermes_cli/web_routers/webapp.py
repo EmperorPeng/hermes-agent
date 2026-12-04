@@ -226,9 +226,10 @@ SOCKET_TICKETS: dict[str, tuple[str, bool]] = {
 
 
 @router.get("/api/webapp/personal-work-brief")
-async def personal_work_brief(request: Request, profile: str, session_id: str, view: str):
+async def personal_work_brief(request: Request, profile: str, session_id: str, view: str,
+                             task_id: str | None = None, observed_at: str | None = None):
     from hermes_cli.webapp_work_brief import read_for_chat
-    return await read_for_chat(request, profile, session_id, view)
+    return await read_for_chat(request, profile, session_id, view, task_id, observed_at)
 
 
 @router.post("/api/webapp/socket-ticket")
