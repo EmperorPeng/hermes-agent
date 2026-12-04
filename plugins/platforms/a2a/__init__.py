@@ -114,3 +114,6 @@ def register(ctx) -> None:
         )
     except Exception:
         logger.warning("A2A: failed to register platform adapter", exc_info=True)
+    from .security import prune_exchange_audit
+    ctx.register_idle_task("exchange-audit-retention", prune_exchange_audit, interval_hours=24,
+                           min_idle_hours=0, first_run="immediate")

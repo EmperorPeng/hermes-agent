@@ -19,18 +19,22 @@ def audit_file_lock(path):
     return _file_lock(path.with_suffix(".lock"), _holder, 30, "Audit ledger is busy")
 
 
-def _expired(line, cutoff, recognize):
+def _iso_timestamp(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _expired(line, cutoff, recognize, parse_timestamp):
     try:
         record = json.loads(line)
         if not isinstance(record, dict) or not recognize(record):
             return False
-        stamp = datetime.fromisoformat(record["ts"].replace("Z", "+00:00"))
+        stamp = parse_timestamp(record["ts"])
         return stamp.utcoffset() is not None and stamp < cutoff
-    except (KeyError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+    except (KeyError, ValueError, TypeError, AttributeError, OSError, OverflowError, RecursionError):
         return False
 
 
-def sweep_audit_files(base, recognize, *, backups=0, temp_prefix):
+def sweep_audit_files(base, recognize, *, backups=0, temp_prefix, parse_timestamp=_iso_timestamp):
     if base.parent.resolve() != base.parent or base.with_suffix(".lock").is_symlink():
         return
     unlink_files_older_than(base.parent, temp_prefix + "*.tmp", 24 * 3600)
@@ -39,12 +43,12 @@ def sweep_audit_files(base, recognize, *, backups=0, temp_prefix):
         path = base.with_name(f"{base.name}.{index}") if index else base
         if path.is_file() and not path.is_symlink():
             try:
-                _sweep_one(path, base, cutoff, recognize, temp_prefix)
+                _sweep_one(path, base, cutoff, recognize, temp_prefix, parse_timestamp)
             except FileNotFoundError:
                 continue  # rotation or removal since discovery; retry at the next sweep
 
 
-def _sweep_one(path, base, cutoff, recognize, temp_prefix):
+def _sweep_one(path, base, cutoff, recognize, temp_prefix, parse_timestamp):
     temp = None
     staged = None
     try:
@@ -57,7 +61,7 @@ def _sweep_one(path, base, cutoff, recognize, temp_prefix):
                 line = source.readline(snapshot.st_size - position)
                 if not line:
                     return
-                if _expired(line, cutoff, recognize):
+                if _expired(line, cutoff, recognize, parse_timestamp):
                     if staged is None:
                         staged = tempfile.NamedTemporaryFile(dir=path.parent, prefix=temp_prefix, suffix=".tmp", delete=False)
                         temp = Path(staged.name)
