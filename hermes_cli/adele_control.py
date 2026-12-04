@@ -1,0 +1,217 @@
+"""Machine-readable operator transport to the Adele authority in WSL."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path, PurePosixPath
+import subprocess
+import sys
+from typing import Any
+
+_PROTOCOL = "adele-control-v1"
+_VERBS = {
+    "status": "adele-stop-status",
+    "stop": "adele-emergency-stop",
+    "review": "adele-recovery-review",
+    "rearm": "adele-rearm",
+}
+_MAX_REQUEST = 16 * 1024
+_MAX_REPLY = 512 * 1024
+_EXIT_STATUS = {"available": 0, "accepted": 0, "rejected": 1, "unconfirmed": 1, "invalid_request": 2}
+
+
+def _identifier(value) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= 256
+
+
+def _absolute_linux_path(value) -> bool:
+    return (isinstance(value, str) and value.startswith("/") and not value.startswith("//")
+            and "\0" not in value and ".." not in PurePosixPath(value).parts)
+
+
+def _json_object(items):
+    result = {}
+    for field, value in items:
+        if field in result:
+            raise ValueError("duplicate Adele request field")
+        result[field] = value
+    return result
+
+
+def _read_signed_request(fleet_id: str) -> dict[str, Any]:
+    if sys.stdin.isatty():
+        raise ValueError("Adele mutations require a signed JSON object on stdin")
+    raw = sys.stdin.buffer.read(_MAX_REQUEST + 1)
+    if len(raw) > _MAX_REQUEST:
+        raise ValueError("signed Adele request exceeds its size limit")
+    params = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_json_object)
+    if (not isinstance(params, dict) or params.get("fleet_id") != fleet_id
+            or not _identifier(params.get("request_id"))):
+        raise ValueError("signed Adele request must identify the selected fleet and request")
+    return params
+
+
+def _response(args, params, outcome: str, *, code: str | None = None, result: dict | None = None) -> dict:
+    body = {"protocol": _PROTOCOL, "action": args.action, "fleet_id": args.fleet_id,
+            "request_id": params.get("request_id"), "outcome": outcome}
+    if code is not None:
+        body["code"] = code
+    if result is not None:
+        body["result"] = result
+    return body
+
+
+def _query_private_gateway(home: Path, verb: str, params: dict) -> dict | None:
+    from gateway.control_socket import CONTROL_PROTOCOL_VERSION, _read_response_line
+    from hermes_cli.gateway_runtime_discovery import connect_private
+    import time
+
+    timeout = 2.0
+    payload = {"protocol": CONTROL_PROTOCOL_VERSION, "id": 1, "verb": verb, "params": params}
+    with connect_private(home, timeout) as peer:
+        peer.sendall(json.dumps(payload, separators=(",", ":")).encode("ascii") + b"\n")
+        raw = _read_response_line(lambda: peer.recv(65536), time.monotonic() + timeout)
+    reply = json.loads(raw) if raw and len(raw) <= _MAX_REPLY else None
+    if (not isinstance(reply, dict) or reply.get("ok") is not True
+            or reply.get("id") != 1 or reply.get("protocol") != CONTROL_PROTOCOL_VERSION):
+        return None
+    result = reply.get("result")
+    return result if isinstance(result, dict) else None
+
+
+def _local_request(args, params) -> dict:
+    try:
+        result = _query_private_gateway(Path(args.gateway_home).resolve(strict=True), _VERBS[args.action], params)
+    except (OSError, ValueError, RecursionError):
+        result = None
+    if result is None:
+        return _response(args, params, "unconfirmed", code="gateway_unconfirmed")
+    code = result.get("code")
+    if args.action != "status" and result.get("status") == "rejected":
+        if code == "invalid_signed_request":
+            return _response(args, params, "rejected", code=code)
+        if code == "operator_not_authorized" and result.get("request_id") == params["request_id"]:
+            return _response(args, params, "rejected", code=code)
+    if result.get("fleet_id") != args.fleet_id:
+        return _response(args, params, "unconfirmed", code="fleet_unverified")
+    if args.action == "status" and result.get("state") == "available":
+        return _response(args, params, "available", result=result)
+    if args.action != "status" and result.get("request_id") == params["request_id"]:
+        if result.get("status") == "accepted":
+            return _response(args, params, "accepted", result=result)
+        if result.get("status") == "rejected" and code == "control_conflict":
+            return _response(args, params, "rejected", code=code, result=result)
+    return _response(args, params, "unconfirmed", code="stop_state_unavailable")
+
+
+def _wsl_executable() -> Path:
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(32768)
+    size = ctypes.WinDLL("kernel32", use_last_error=True).GetWindowsDirectoryW(buffer, len(buffer))
+    if not 0 < size < len(buffer):
+        raise OSError("Unable to locate the Windows system directory")
+    for directory in ("Sysnative", "System32"):
+        candidate = Path(buffer.value) / directory / "wsl.exe"
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError("WSL executable unavailable")
+
+
+def _valid_wsl_response(args, params, value, returncode: int) -> bool:
+    if not isinstance(value, dict):
+        return False
+    outcome = value.get("outcome")
+    if (value.get("protocol") != _PROTOCOL or value.get("action") != args.action
+            or value.get("fleet_id") != args.fleet_id or value.get("request_id") != params.get("request_id")
+            or not isinstance(outcome, str) or _EXIT_STATUS.get(outcome) != returncode):
+        return False
+    if outcome in {"accepted", "available"}:
+        result = value.get("result")
+        if not isinstance(result, dict) or result.get("fleet_id") != args.fleet_id:
+            return False
+        if args.action == "status":
+            return outcome == "available" and result.get("state") == "available"
+        return (outcome == "accepted" and result.get("status") == "accepted"
+                and result.get("request_id") == params["request_id"])
+    return True
+
+
+def _forward_to_wsl(args, params) -> dict:
+    try:
+        command = [
+            str(_wsl_executable()), "--distribution", args.wsl_distro, "--user", args.wsl_user,
+            "--cd", "/", "--exec", args.wsl_python, "-I", "-m", "hermes_cli.adele_control",
+            args.action, f"--fleet-id={args.fleet_id}", f"--gateway-home={args.gateway_home}",
+        ]
+        body = b"" if args.action == "status" else json.dumps(
+            params, ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8", errors="backslashreplace")
+        environment = {key: value for key, value in os.environ.items() if key.upper() != "WSLENV"}
+        completed = subprocess.run(
+            command, input=body, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20,
+            env=environment, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        reply = json.loads(completed.stdout) if len(completed.stdout) <= _MAX_REPLY + 4096 else None
+    except subprocess.TimeoutExpired:
+        return _response(args, params, "unconfirmed", code="wsl_timeout")
+    except OSError:
+        return _response(args, params, "unconfirmed", code="wsl_unavailable")
+    except (ValueError, RecursionError):
+        return _response(args, params, "unconfirmed", code="wsl_reply_unconfirmed")
+    if _valid_wsl_response(args, params, reply, completed.returncode):
+        return reply
+    return _response(args, params, "unconfirmed", code="wsl_reply_unconfirmed")
+
+
+def _execute(args) -> dict:
+    params = {}
+    if not _identifier(args.fleet_id) or "\0" in args.fleet_id or not _absolute_linux_path(args.gateway_home):
+        return _response(args, params, "invalid_request", code="invalid_target")
+    selectors = (args.wsl_distro, args.wsl_user, args.wsl_python)
+    if os.name == "nt":
+        if (not all(_identifier(part) and not part.startswith("-") and "\0" not in part for part in selectors)
+                or args.wsl_user == "root" or not _absolute_linux_path(args.wsl_python)):
+            return _response(args, params, "invalid_request", code="missing_wsl_target")
+    elif os.name != "posix" or any(selectors) or os.geteuid() == 0:
+        return _response(args, params, "invalid_request", code="unsupported_local_target")
+    if args.action == "status":
+        params = {"fleet_id": args.fleet_id}
+    else:
+        try:
+            params = _read_signed_request(args.fleet_id)
+        except (OSError, ValueError, RecursionError):
+            return _response(args, params, "invalid_request", code="invalid_signed_request")
+    return _forward_to_wsl(args, params) if os.name == "nt" else _local_request(args, params)
+
+
+def command(args) -> int:
+    result = _execute(args)
+    print(json.dumps(result, ensure_ascii=True, separators=(",", ":")), flush=True)
+    return _EXIT_STATUS[result["outcome"]]
+
+
+def _add_arguments(parser) -> None:
+    parser.add_argument("action", choices=_VERBS, help="Signed mutations read a JSON object from stdin")
+    parser.add_argument("--fleet-id", required=True, help="Fleet identity configured by the operator")
+    parser.add_argument("--gateway-home", required=True, help="Absolute Linux home served by the target Gateway")
+    parser.add_argument("--wsl-distro", help="Explicit WSL distribution for a Windows invocation")
+    parser.add_argument("--wsl-user", help="Non-root Linux account for the WSL invocation")
+    parser.add_argument("--wsl-python", help="Absolute Linux Python path with Hermes installed")
+    parser.set_defaults(func=command)
+
+
+def build_adele_control_parser(subparsers) -> None:
+    _add_arguments(subparsers.add_parser("adele-control", help="Access the signed Adele control in WSL"))
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="hermes adele-control")
+    _add_arguments(parser)
+    return command(parser.parse_args(argv))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

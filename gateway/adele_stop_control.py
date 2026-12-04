@@ -145,24 +145,37 @@ def register_control_verbs(server, home: Path) -> None:
         return get_default_hermes_root(home=home).resolve()
 
     def status(params, _peer):
-        if params:
-            raise ValueError("Adele stop status takes no parameters")
+        if params and set(params) != {"fleet_id"}:
+            raise ValueError("Adele stop status accepts only a fleet identity")
+        identity = {}
         try:
             root = fleet_root()
+            if params:
+                policy = _trusted_policy(root)
+                if params["fleet_id"] != policy["fleet_id"]:
+                    return {"state": "unavailable", "code": "target_unverified"}
+                identity = {"fleet_id": policy["fleet_id"]}
             state = read_stop_state(root)
-        except (OSError, StopStateUnavailable):
-            return {"state": "unavailable"}
+        except (OSError, ValueError, TypeError, AttributeError, StopStateUnavailable):
+            return {"state": "unavailable", "code": "stop_state_unavailable", **identity}
         try:
             observations = read_gateway_observations(root, state) if state and state.latched else []
         except StopStateUnavailable:
             observations = None
-        return {"state": "available", "stop": asdict(state) if state else None,
+        return {"state": "available", **identity, "stop": asdict(state) if state else None,
                 "gateway_observations": observations,
                 "observations_digest": gateway_observation_digest(observations) if observations else None}
 
     def mutate(verb, params):
         root = fleet_root()
-        subject, request, policy = _authorize(root, verb, params)
+        try:
+            subject, request, policy = _authorize(root, verb, params)
+        except PermissionError:
+            return {"status": "rejected", "code": "operator_not_authorized",
+                    "request_id": params["request_id"]}
+        except ValueError:
+            return {"status": "rejected", "code": "invalid_signed_request"}
+        identity = {"fleet_id": policy["fleet_id"], "request_id": request["request_id"]}
         review_id = None
         try:
             if verb == STOP_VERB:
@@ -175,12 +188,12 @@ def register_control_verbs(server, home: Path) -> None:
                     root, subject=subject, required_homes=_required_gateways(policy),
                     trusted_reviewers=_trusted_reviewers(policy), **request)
         except StopControlConflict as exc:
-            return {"status": "rejected", "request_id": request["request_id"], "reason": str(exc)}
+            return {"status": "rejected", "code": "control_conflict", "reason": str(exc), **identity}
         except StopStateUnavailable:
-            return {"status": "unconfirmed", "request_id": request["request_id"]}
+            return {"status": "unconfirmed", "code": "stop_state_unavailable", **identity}
         # This receipt proves the local transaction. Executor confirmation and
         # external-effect reconciliation are reported separately.
-        result = {"status": "accepted", "request_id": request["request_id"],
+        result = {"status": "accepted", **identity,
                   "replayed": replayed, "stop": asdict(state)}
         if review_id is not None:
             result["review_id"] = review_id

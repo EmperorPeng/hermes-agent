@@ -18,7 +18,7 @@
 | 채팅 중지 | `gateway/run_busy.py::_busy_stop_command`, `gateway/stop_processes.py` | 해당 채팅의 세션을 중단 요청하고 스냅샷에 포함된 프로세스의 확인·미확인을 구분한다. 다른 채팅·프로필 또는 별도 실행기를 중지하는 전역 명령이 아니다. |
 | cron 작업 | `cron/cancellation.py::cancel_run`, `CancelRequest`; `cron/scheduler.py::_FireOwnership`, `_run_agent_with_watchdog`; `cron/scheduler_script.py` | 실행 ID별 취소 표식을 소유 실행기가 확인한다. 스크립트와 에이전트는 각각 기존 중단 경로를 사용한다. 취소 요청과 완료 확인은 다르며 전역 stop 세대와 연결되지 않았다. |
 | 하위 에이전트 | `agent/interrupt_control.py::interrupt`, `agent/subagents/child_run.py::_attach_child` | 부모가 보유한 자식에게 중단을 전달하고 중단 후 늦게 연결된 자식에도 신호를 전달한다. 독립 백그라운드 실행과 원격 실행기 전체의 중단 확인을 증명하지 않는다. |
-| 로컬 제어 통로 | `gateway/control_socket.py`, `gateway/control_dispatch.py`, `gateway/adele_stop_control.py` | POSIX 피어 확인에 운영자 키 서명과 명령별 권한을 추가했다. 기존 Gateway 사용자 세션은 운영자 키 권한을 물려받지 않는다. 복구 검토의 발행과 Windows 제어 통로는 구현이 남아 있다. |
+| 로컬 제어 통로 | `gateway/control_socket.py`, `gateway/control_dispatch.py`, `gateway/adele_stop_control.py`, `hermes_cli/adele_control.py` | POSIX 피어 확인에 운영자 서명과 명령별 권한을 추가했다. Windows에서 지정된 WSL Gateway로 상태·중지·복구 검토·재가동 요청을 전달하는 CLI를 구현했다. 앱 화면과 실제 Windows 실행기의 취소 확인이 남아 있다. |
 | 브라우저·Windows·외부 서비스 | 각 실행기와 외부 서비스 | 공통 stop 세대와 실행기별 확인 경로가 아직 연결되지 않았다. 전달되지 않은 요청, 응답 지연, 이미 확정된 효과는 미확인 또는 외부 완료로 남겨야 한다. |
 
 ## 다음 구현과 검증 순서
@@ -55,4 +55,16 @@ WSL의 비루트 Gateway에서 `hermes pause --fleet-status`로 상태를 읽는
 - 서명 바이트는 `signature`를 제외한 객체를 `params`로 넣은 `{"protocol":"adele-stop-v1","verb":"<명령>","params":{...}}`의 ASCII JSON이다. 모든 객체 키를 정렬하고 비ASCII 문자를 이스케이프하며 구분자 주변 공백을 생략한다. Gateway에는 공개 키만 배치한다.
 - 복구 검토는 재가동 객체에서 `review_id`를 빼고 `observations_digest`와 `evidence_ref`를 넣는다. `observations_digest`는 운영자가 확인한 상태 조회 값이다. `evidence_ref`는 원인 해소, 외부 실행기 및 효과 확인을 마친 복구 담당자가 사용하는 근거 식별자다. 서버는 로컬 Gateway 관측을 대조하며 외부 근거의 내용은 직접 판독하지 않는다.
 
-이 계약은 WSL의 로컬 운영자 명령을 위한 첫 연결이다. 실제 설치에서 운영자 서명 키와 Gateway 데이터에 에이전트 실행기가 접근하지 못하도록 OS 권한을 분리해야 한다. 전체 실행기 중단과 외부 효과 대조가 연결될 때까지 배포 수락 기준은 미충족이다.
+### Windows에서 WSL 제어 호출
+
+Windows의 `hermes adele-control`은 설치된 WSL 배포판, 비루트 계정, Hermes가 설치된 Linux Python, Gateway 홈 및 플릿 ID를 명시적으로 지정한다. `wsl.exe`는 셸을 호출하지 않고 WSL에서 `hermes_cli.adele_control` 모듈을 실행한다. WSL 내부에서 직접 호출할 때는 `--wsl-*` 옵션을 생략한다. 아래 경로와 이름은 설치에 맞게 바꾼다.
+
+```powershell
+hermes adele-control status --fleet-id adele-local --gateway-home /home/operator/.hermes --wsl-distro Ubuntu --wsl-user operator --wsl-python /home/operator/hermes-venv/bin/python
+```
+
+- `status`는 입력 없이 호출한다. `stop`, `review`, `rearm`에는 UTF-8로 인코딩된 서명 JSON 객체 한 개를 표준 입력으로 전달하고 입력을 닫는다. 서명 키는 호출자 측에 보관한다. 표준 입력 한도는 16 KiB다.
+- 응답은 표준 출력의 JSON 한 줄이다. `protocol`은 `adele-control-v1`이고 `action`, `fleet_id`, `request_id`, `outcome`을 반환한다. 상태 조회의 `request_id`는 `null`이다. 확인된 Gateway 응답은 `result`에 들어간다. 응답의 `fleet_id`와 서명 요청의 `request_id`가 일치해야 접수로 처리한다.
+- 종료 코드 0은 `available` 또는 `accepted`, 1은 `rejected` 또는 `unconfirmed`, 2는 입력 오류다. `unconfirmed`는 접수 여부를 확인하지 못한 상태다. 상태를 다시 조회하거나, 재전송을 결정했다면 동일한 서명 요청과 요청 ID를 유지한다.
+
+실제 설치에서는 운영자 서명 키와 Gateway 데이터에 에이전트 실행기가 접근하지 못하도록 OS 권한을 분리해야 한다. 이 호출은 운영자 제어를 전달한다. Windows 앱의 UI와 Windows에서 직접 실행하는 작업의 취소·종료 확인 및 전체 외부 효과 대조는 별도 작업이다.
