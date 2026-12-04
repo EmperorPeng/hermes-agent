@@ -221,6 +221,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "support-crm-review", "correct-support-crm",
     "apply-work-source", "record-project-entry", "project-history", "link-work-project-entry",
     "review-personal-mail", "personal-mail-drafts",
+    "review-support-inquiry",
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence", "refresh-work-research", "attach-work-research",
     "service-health-issues", "attach-service-health", "check-service-health",
     "inspect-outlook-work", "track-outlook-work", "review-outlook-work", "review-teams-work",
@@ -997,6 +998,15 @@ def _cmd_personal_mail(args):
         with kbc.connect_closing() as conn:
             conn.execute("BEGIN")
             _print_json(drafts(conn, args.task_id, args.tenant), ascii=True)
+    return 0
+
+
+def _cmd_review_support_inquiry(args):
+    from hermes_cli.kanban_support_intake import review
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Review original customer mail in an operator terminal")
+    _support_tenant(args)
+    review(_graph_file_session, kbc.connect_closing, args)
     return 0
 
 
@@ -2322,6 +2332,7 @@ _HANDLERS = {
     "check-work-sources": _cmd_check_work_sources,
     "apply-work-source": _cmd_check_work_sources,
     "support-log": _cmd_support_log,
+    "review-support-inquiry": _cmd_review_support_inquiry,
     "support-hypotheses": _cmd_support_hypotheses,
     "review-support-hypothesis": _cmd_support_hypotheses,
     "support-information": _cmd_support_information,
@@ -2453,6 +2464,12 @@ def run_slash(rest: str) -> str:
 
     if getattr(args, "kanban_action", None) == "correct-support-crm":
         return "Review the case with /kanban support-crm-review TASK_ID. Pipe the selected correction JSON into hermes kanban correct-support-crm TASK_ID in your terminal."
+
+    if getattr(args, "kanban_action", None) == "review-support-inquiry":
+        return ("연결된 고객 메일은 로컬 터미널에서 검토하세요. 로그인된 Azure CLI 예시:\n"
+                "az account get-access-token --resource-type ms-graph --query accessToken -o tsv "
+                "| hermes kanban review-support-inquiry TASK_ID MAILBOX_ID ITEM_ID --change-key CHANGE_KEY --tenant TENANT\n"
+                "접수 결과는 /kanban support-brief TASK_ID --tenant TENANT에서 확인하세요.")
 
     if getattr(args, "kanban_action", None) == "record-project-entry":
         return "Pipe the entry JSON into hermes kanban record-project-entry CUSTOMER PROJECT --tenant TENANT in a local terminal."
