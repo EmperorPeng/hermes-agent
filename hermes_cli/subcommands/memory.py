@@ -33,7 +33,7 @@ def build_memory_parser(subparsers, *, cmd_memory: Callable) -> None:
     prune.add_argument("--target", choices=["all", "memory", "user"], default="all")
     prune.add_argument("--dry-run", action="store_true", help="Count eligible entries without changing files")
     memory_sub.add_parser("off", help="Disable external provider (built-in only)")
-    manage = memory_sub.add_parser("manage", help="Review, edit or delete individual built-in memory entries")
+    manage = memory_sub.add_parser("manage", help="Add, review, edit or delete individual built-in memory entries")
     manage.add_argument("--target", choices=["memory", "user"], default="memory",
                         help="Review agent notes (memory) or the user profile (user)")
     _reset_parser = memory_sub.add_parser(

@@ -5,8 +5,8 @@ import sys
 from hermes_cli.config_backend import require_file_tooling
 
 
-def _replacement():
-    print("Enter the new text. Finish with a line containing only a period. An empty edit cancels.")
+def _entry_text():
+    print("Enter the entry text. Finish with a line containing only a period. Empty input cancels.")
     lines = []
     while True:
         line = input()
@@ -33,28 +33,31 @@ def manage_entries(target: str) -> None:
             entries = snapshot["entries"]
             if not entries:
                 print("No entries.")
-                return
             choices = {str(number): entry for number, entry in enumerate(entries, start=1)}
             for number, entry in choices.items():
                 # repr escapes terminal controls and keeps ordinary Unicode legible.
                 print(f"{number:>3}. {entry!r}")
-            words = input("edit NUMBER, delete NUMBER [NUMBER ...], refresh, or quit> ").strip().split()
+            words = input("add, edit NUMBER, delete NUMBER [NUMBER ...], refresh, or quit> ").strip().split()
             if not words or words == ["quit"]:
                 return
             if words == ["refresh"]:
                 continue
             action, numbers = words[0], words[1:]
-            if (action not in {"edit", "delete"} or not numbers or (action == "edit" and len(numbers) != 1)
-                    or any(number not in choices for number in numbers)):
-                print("Choose a displayed entry for edit, or one or more for delete.")
-                continue
-            if action == "edit":
-                replacement = _replacement()
-                if not replacement:
+            if words == ["add"]:
+                content = _entry_text()
+                if not content:
                     continue
-                result = store.change_reviewed_entry(target, choices[numbers[0]], replacement)
-            else:
+                result = store.add_reviewed_entry(target, content)
+            elif action == "edit" and len(numbers) == 1 and numbers[0] in choices:
+                content = _entry_text()
+                if not content:
+                    continue
+                result = store.change_reviewed_entry(target, choices[numbers[0]], content)
+            elif action == "delete" and numbers and all(number in choices for number in numbers):
                 result = store.remove_reviewed_entries(target, [choices[number] for number in numbers])
+            else:
+                print("Type add, or select displayed entry numbers for edit or delete.")
+                continue
             if result["success"]:
                 print(result["message"])
             else:

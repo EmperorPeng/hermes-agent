@@ -134,9 +134,12 @@ writes staged for approval before this change still apply as staged.
 
 Run `hermes -p work memory manage` in a local terminal to see the individual notes in the
 `work` profile's `memories/MEMORY.md`. Add `--target user` to manage its `memories/USER.md`.
+Type `add` to write a note directly, including the first entry in an empty profile.
+The selected store's size limit, content checks and five-year retention policy apply.
+An exact duplicate keeps its original first-write date.
 Hermes displays the complete entries with line breaks escaped as `\n`. Type `edit 2` to replace
 the second entry, or `delete 2` to remove it. Use `delete 2 4` to remove both displayed entries
-in one write. Finish a multiline edit with a period on a line
+in one write. Finish adding or editing with a period on a line
 by itself. To enter a line starting with a period, add an extra period at its start.
 
 The numbers apply to the list on screen. If another session changes the selected text,

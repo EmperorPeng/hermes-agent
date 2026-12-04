@@ -528,6 +528,17 @@ class MemoryStore:
         return self._mutate(target, lambda entries, _: {"success": True, "entries": list(entries)},
                             skip_drift=True)
 
+    def add_reviewed_entry(self, target: str, content: str) -> dict[str, Any]:
+        """Append one entry typed by the operator in the local memory manager."""
+        from tools.memory_tool import _memory_target_error
+
+        error = _memory_target_error(self, target)
+        if error is not None:
+            return error
+        if ENTRY_DELIMITER.strip() in content.splitlines():
+            return _error("Enter one memory entry at a time.", "invalid_content")
+        return self.add(target, content)
+
     def change_reviewed_entry(self, target: str, entry: str, replacement: Optional[str]) -> dict[str, Any]:
         """Edit the exact entry displayed by the local memory manager."""
         if replacement is not None:
