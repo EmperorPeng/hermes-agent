@@ -128,7 +128,10 @@ def aux_probe_mode():
         _aux_probe_state.active = prev
 
 
-from agent.adele_model_policy import ModelRouteDenied, model_http_boundary, require_auxiliary_client
+from agent.adele_model_policy import (
+    ModelRouteDenied, local_model_scope, local_models_required, model_http_boundary,
+    require_auxiliary_client, require_primary_route,
+)
 from agent.credential_pool import load_pool
 from agent.credential_pool_model_cooldowns import pool_failure_reason
 from agent.credential_pool_plugin import external_process_client_credentials, main_pool_row
@@ -2502,7 +2505,9 @@ def _relay_aux_call_scope(args: tuple, kwargs: dict):
         "api_mode": "chat_completions",
     })
     try:
-        yield
+        # These requests originate from an MCP server or automatic memory retrieval.
+        with local_model_scope() if task in ("mcp", "memory_query_rewrite") else contextlib.nullcontext():
+            yield
     except BaseException as exc:
         _fail_relay_auxiliary_call(exc)
         raise
@@ -7189,6 +7194,8 @@ def _resolve_call_client(
             task=task)
         effective_provider = _effective_provider_for_client(client, resolved_provider)
         if client is None:
+            if local_models_required():
+                raise AuxiliaryClientUnavailable(f"The configured local model is unavailable for {task or 'this call'}")
             # Explicit provider with no credentials: honor the task fallback_chain before
             # raising (fallback entries may use OAuth / credential-pool auth).
             _explicit = (resolved_provider or "").strip().lower()
@@ -7234,6 +7241,30 @@ class _PreparedAuxRequest(NamedTuple):
     base_info: str
 
 
+def _local_auxiliary_route(provider, model, base_url, api_key, api_mode, main_runtime):
+    """Select a concrete local chat endpoint before any automatic credential or provider discovery."""
+    if provider == "auto" and not base_url:
+        if main_runtime:
+            provider, base_url = main_runtime.get("provider"), main_runtime.get("base_url")
+            model = model or main_runtime.get("model")
+            api_mode = api_mode or main_runtime.get("api_mode")
+        else:
+            provider, base_url = _read_main_provider(), _read_main_base_url()
+            model = model or _read_main_model()
+    from agent.auxiliary_local_runtime import bare_llamacpp_endpoint
+    managed = bare_llamacpp_endpoint(provider, base_url, api_key)
+    if managed is not None:
+        base_url, api_key = managed
+    if api_mode not in (None, "", "chat_completions") or not model:
+        raise ModelRouteDenied("Adèle automatic calls require a configured local chat-completions model")
+    require_primary_route(provider, base_url, "chat_completions")
+    if provider in _LOCAL_SERVER_ALIASES and not urlparse(base_url).path.strip("/"):
+        base_url = base_url.rstrip("/") + "/v1"
+    # Pin the OpenAI-compatible transport; named provider overrides must not replace the endpoint.
+    key = api_key or _read_main_api_key_if_same_origin(base_url) or "no-key-required"
+    return "custom", model, base_url, key, "chat_completions"
+
+
 def _prepare_aux_request(
     task: Optional[str], *, provider: Optional[str], model: Optional[str], base_url: Optional[str],
     api_key: Optional[str], main_runtime: dict[str, Any], messages: list,
@@ -7249,6 +7280,9 @@ def _prepare_aux_request(
         task, provider, model, base_url, api_key)
     if api_mode:
         resolved_api_mode = api_mode
+    if local_models_required():
+        resolved_provider, resolved_model, resolved_base_url, resolved_api_key, resolved_api_mode = _local_auxiliary_route(
+            resolved_provider, resolved_model, resolved_base_url, resolved_api_key, resolved_api_mode, main_runtime)
     effective_extra_body = _get_task_extra_body(task)
     effective_extra_body.update(extra_body or {})
     client, final_model, resolved_provider, effective_provider = _resolve_call_client(
@@ -7257,6 +7291,12 @@ def _prepare_aux_request(
         resolved_base_url=resolved_base_url, resolved_api_key=resolved_api_key,
         resolved_api_mode=resolved_api_mode, main_runtime=main_runtime, async_mode=async_mode,
     )
+    if local_models_required():
+        boundary = model_http_boundary(resolved_base_url)
+        http = getattr(client, "_client", None)
+        if (boundary is None or not boundary.loopback or getattr(http, "_adele_model_boundary", None) != boundary
+                or model_http_boundary(str(getattr(client, "base_url", ""))) != boundary):
+            raise ModelRouteDenied("Adèle could not bind the automatic request to the configured local HTTP origin")
     effective_timeout = _effective_aux_timeout(task, timeout)
     # Codex-Responses-only: real SDK clients reject an unrecognized ``no_progress_timeout``
     # kwarg, so only resolve/forward it when the route is actually a Codex stream (#108104).
@@ -7922,6 +7962,11 @@ def _should_retry_same_provider(task: Optional[str], failure: aux_errors.Failure
 
 
 def _primary_failure(req: _PreparedAuxRequest, exc: Exception) -> aux_errors.Failure:
+    if local_models_required():
+        # Local timeouts and errors return to the task's own non-model fallback.
+        if isinstance(exc, _ClassifiedAttempt):
+            raise exc.failure.error
+        raise exc
     return _classify_failure(exc, req.resolved_provider, req.client, req.final_model,
                              req.base_info or req.resolved_base_url)
 

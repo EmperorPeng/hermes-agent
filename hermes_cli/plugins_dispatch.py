@@ -16,9 +16,11 @@ import re
 import threading
 import time
 import types
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Union
 
+from agent.adele_model_policy import local_model_scope
 from hermes_cli.middleware import OBSERVER_SCHEMA_VERSION
 
 logger = logging.getLogger("hermes_cli.plugins")
@@ -290,7 +292,11 @@ class PluginDispatchMixin:
         # unrelated adapter payloads into one monolithic compatibility contract.
         if hook_name != "gateway_platform_event":
             kwargs.setdefault("telemetry_schema_version", OBSERVER_SCHEMA_VERSION)
-        return self._run_hook_callbacks(hook_name, self._hooks.get(hook_name, []), kwargs)
+        lifecycle = hook_name in {
+            "on_session_start", "on_session_open", "on_session_end", "on_session_finalize", "on_session_reset",
+        }
+        with local_model_scope() if lifecycle else nullcontext():
+            return self._run_hook_callbacks(hook_name, self._hooks.get(hook_name, []), kwargs)
 
     def _run_hook_callbacks(self, hook_name: str, callbacks: Any, kwargs: dict[str, Any],
                             failed: Optional[list] = None) -> list[Any]:

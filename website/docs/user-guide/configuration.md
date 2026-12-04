@@ -1684,6 +1684,14 @@ If you do not want Hermes to auto-generate titles after the first exchange, set
 `auxiliary.title_generation.enabled: false`. Manual titles still work through
 `/title` and `hermes sessions rename`.
 
+In the Adèle fork, automatic title upgrades, MCP sampling, memory query rewriting and
+host-managed auxiliary calls from session lifecycle hooks use a local Chat Completions
+endpoint. Set the task's `provider` to `custom`, its `base_url` to a loopback URL
+such as `http://127.0.0.1:8080/v1`, and its `model` to the model served there.
+Automatic routing can also inherit a configured local main model. A local failure
+returns to the caller. Automatic titles keep their derived text, memory lookup can
+use the original query, and MCP sampling reports the error to the requesting server.
+
 To keep the instant derived title (the first line of your opening message) but never
 spend a model call upgrading it, set `auxiliary.title_generation.model_upgrade_enabled: false`.
 No background `auto-title` thread starts and no automatic title-model request is sent; the
