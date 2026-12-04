@@ -105,7 +105,7 @@ def track_external_task(conn, provider, user_id, container_id, task, evidence, *
                         "disposition": disposition, "task_id": link})
 
 
-def track(conn, data, *, board=None):
+def track(conn, data, *, board=None, allow_nested=False):
     if not isinstance(data, dict) or data.get("disposition") not in DISPOSITIONS:
         raise ValueError("Classify ownership as mine, unclear, mention, or other-owner")
     if data.keys() - {"disposition", "source", "evidence", "category", "title", "task_id", "tenant", "importance",
@@ -121,7 +121,7 @@ def track(conn, data, *, board=None):
     owner = _owner()
     tenant = _identity(data["tenant"], "tenant") if data.get("tenant") is not None else ""
     link = data.get("task_id")
-    with kb.write_txn(conn):
+    with kb.write_txn(conn, allow_nested=allow_nested):
         identity, revision = _source(conn, data.get("source"), tenant, board)
         key = (owner, tenant, *identity)
         existing = conn.execute("SELECT task_id, revision FROM task_commitment_sources WHERE " + _SOURCE_KEY,

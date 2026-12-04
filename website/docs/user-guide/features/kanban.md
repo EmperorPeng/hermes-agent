@@ -170,13 +170,38 @@ They also coexist inside one run. A kanban task executes in an isolated managed 
 
 Choose a message with `find-outlook-mail` or a calendar occurrence with
 `find-outlook-meetings`. To read that selection locally, pipe the same user's delegated
-Graph token into `hermes kanban inspect-outlook-work mail|meeting MAILBOX_ID ITEM_ID
---change-key CHANGE_KEY [--tenant TENANT]`. It returns the subject and numbered,
-redacted body passages from that exact version. Reading an item does not register a task.
+Graph token into `hermes kanban inspect-outlook-work mail MAILBOX_ID ITEM_ID
+--change-key CHANGE_KEY [--tenant TENANT]`. Use `meeting` for a calendar occurrence.
+It returns the sender or organizer, the subject and numbered, redacted body passages
+from that exact version. Reading an item does not register a task.
 Body access requires delegated `Mail.Read` or `Calendars.Read`, plus `User.Read`
 for identity. A tenant-scoped board checks the Graph organization GUID. Configure
 `kanban.outlook_work_organizations` for local aliases; unscoped intake checks the
 signed-in mailbox without claiming an organization.
+
+Copy the returned `selection_id` into a local JSON file and select a quote from
+each passage that identifies an action. Use line 0 for the subject. For example:
+
+```json
+{
+  "selection_id": "SELECTION_ID",
+  "actions": [
+    {"action_key":"send-schedule","line":2,"quote":"I will send the schedule","title":"Send the schedule","disposition":"mine"},
+    {"action_key":"check-capacity","line":4,"quote":"Can someone check capacity?","disposition":"unclear"}
+  ]
+}
+```
+
+Pipe the delegated token to `hermes kanban track-outlook-work` with the same source
+arguments and `--actions-file PATH`. Each quote must match the specified redacted
+passage when the command rereads the same mailbox item and revision. Use a stable
+key for each distinct promise. `mine` creates a card, or links an existing personal
+card through the action's `task_id`. `unclear` requests clarification. `mention`
+and `other-owner` are ignored. A cancelled occurrence is flagged during inspection;
+the operator decides which promises still apply. The file can specify the same
+planning fields as `track-work`. The batch commits together, and replaying the
+same source action returns its existing card. Only selected quotes become local
+source evidence. Outlook receives read requests for the selected item.
 
 Use `hermes kanban planner-tasks [--limit N]` to list basic Microsoft Planner tasks
 assigned to the signed-in work or school account. Pipe a delegated Microsoft Graph token

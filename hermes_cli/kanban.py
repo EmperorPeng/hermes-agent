@@ -218,6 +218,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "apply-work-source",
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence",
     "service-health-issues", "attach-service-health", "check-service-health",
+    "inspect-outlook-work", "track-outlook-work",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
 })
 
@@ -1014,6 +1015,18 @@ def _cmd_inspect_outlook_work(args):
     if os.environ.get("HERMES_KANBAN_TASK"):
         raise ValueError("Select the Outlook source in an operator session")
     _print_json(inspect_selection(_graph_file_session(), args), ascii=True)
+    return 0
+
+
+def _cmd_track_outlook_work(args):
+    from hermes_cli.kanban_outlook_work import inspect_selection, read_actions, track_actions
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Personal Outlook intake requires an operator session")
+    request = read_actions(args.actions_file)
+    selected = inspect_selection(_graph_file_session(), args)
+    with kbc.connect_closing() as conn:
+        receipt = track_actions(conn, selected, request)
+    _print_json(receipt, ascii=True)
     return 0
 
 
@@ -1973,6 +1986,7 @@ _HANDLERS = {
     "import-drive-source": _cmd_import_drive_source,
     "find-outlook-mail": _cmd_find_outlook_mail,
     "inspect-outlook-work": _cmd_inspect_outlook_work,
+    "track-outlook-work": _cmd_track_outlook_work,
     "todo-lists": _cmd_todo_lists,
     "todo-tasks": _cmd_todo_tasks,
     "planner-tasks": _cmd_planner_tasks,
