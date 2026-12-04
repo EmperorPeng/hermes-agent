@@ -947,6 +947,24 @@ CREATE TABLE IF NOT EXISTS work_attention_presence (
     owner TEXT NOT NULL, tenant TEXT NOT NULL, mode TEXT NOT NULL, until_at INTEGER,
     PRIMARY KEY(owner, tenant)
 );
+CREATE TABLE IF NOT EXISTS work_presence_revisions (
+    owner TEXT NOT NULL, tenant TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY(owner, tenant)
+);
+CREATE TRIGGER IF NOT EXISTS work_presence_insert_revision AFTER INSERT ON work_attention_presence BEGIN
+    INSERT INTO work_presence_revisions VALUES (NEW.owner,NEW.tenant,lower(hex(randomblob(16))))
+        ON CONFLICT(owner,tenant) DO UPDATE SET revision=excluded.revision;
+END;
+CREATE TRIGGER IF NOT EXISTS work_presence_update_revision AFTER UPDATE ON work_attention_presence BEGIN
+    INSERT INTO work_presence_revisions VALUES (NEW.owner,NEW.tenant,lower(hex(randomblob(16))))
+        ON CONFLICT(owner,tenant) DO UPDATE SET revision=excluded.revision;
+END;
+CREATE TRIGGER IF NOT EXISTS work_presence_delete_revision AFTER DELETE ON work_attention_presence BEGIN
+    INSERT INTO work_presence_revisions VALUES (OLD.owner,OLD.tenant,lower(hex(randomblob(16))))
+        ON CONFLICT(owner,tenant) DO UPDATE SET revision=excluded.revision;
+END;
+CREATE TABLE IF NOT EXISTS work_presence_decisions (
+    request_id TEXT PRIMARY KEY, decision_sha256 TEXT NOT NULL, applied_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS work_attention_calendars (
     owner TEXT NOT NULL, tenant TEXT NOT NULL, revision INTEGER NOT NULL,
     mailbox_id TEXT, observed_at INTEGER, until_at INTEGER, periods TEXT,

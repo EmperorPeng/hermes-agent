@@ -21,6 +21,7 @@ _VERBS = {
     "task-status": "adele-task-status",
     "task-runs": "adele-task-runs",
     "presence-status": "adele-personal-presence",
+    "presence-set": "adele-personal-presence-set",
     "task-stop-check": "adele-kanban-run-stop-inspect",
     "task-cancel": "adele-kanban-run-cancel",
     "task-review": "adele-task-review",
@@ -260,7 +261,7 @@ def _local_request(args, params) -> dict:
             return _response(args, params, "accepted", result=result)
         if result.get("status") == "rejected" and code == "control_conflict":
             return _response(args, params, "rejected", code=code, result=result)
-    unavailable_codes = ("codex_usage_unavailable", "tool_journal_unavailable", "task_receipt_unavailable")
+    unavailable_codes = ("codex_usage_unavailable", "tool_journal_unavailable", "task_receipt_unavailable", "presence_unavailable")
     unavailable = code if code in unavailable_codes else "stop_state_unavailable"
     return _response(args, params, "unconfirmed", code=unavailable)
 
@@ -370,6 +371,12 @@ def _matches_stop_receipt(action, params, result) -> bool:
 
 
 def _matches_receipt(action, params, result) -> bool:
+    if action == "presence-set":
+        from hermes_cli.kanban_operator_review import review_digest
+        from hermes_cli.kanban_presence_control import valid
+        applied = result.get("applied_at")
+        return (valid(params) and type(applied) is int and int(params["issued_at"]) <= applied < int(params["valid_until"])
+                and type(result.get("replayed")) is bool and result.get("decision_sha256") == review_digest(params))
     if action == "task-cancel":
         from hermes_cli.kanban_operator_review import review_digest
         receipt = result.get("cancellation")
