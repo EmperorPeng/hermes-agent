@@ -328,6 +328,9 @@ def redact_tool_args_for_display(tool_name: str, args: dict | None) -> dict | No
     """Return a copy of tool args safe for logs/progress UI (masks typed browser secrets)."""
     if not isinstance(args, dict):
         return args
+    from agent.redaction.computer_use import is_screen_call
+    if is_screen_call(tool_name, args):
+        return {"screen_details": "omitted"}
     if tool_name == "browser_type" and isinstance(args.get("text"), str):
         return {**args, "text": redact_sensitive_text(args["text"], force=True)}
     if tool_name == "browser_exec" and isinstance(args.get("code"), str):
@@ -1323,6 +1326,9 @@ def _bridge_row_suffixes(rows: int, result: Any, call_suffix: str) -> list[str]:
 
 
 def _get_cute_tool_message(tool_name: str, args: dict, duration: float, result: str | None = None) -> str:
+    from agent.redaction.computer_use import is_screen_call, screen_action_receipt
+    if is_screen_call(tool_name, args):
+        result = screen_action_receipt(result)
     args = redact_tool_args_for_display(tool_name, args) or args
     is_failure, failure_suffix = _detect_tool_failure(tool_name, result)
     render = _CUTE_LINES.get(tool_name)
