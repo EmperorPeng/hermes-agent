@@ -13,6 +13,11 @@ const words = {
     invalid_task_target: 'Enter a valid board slug and a separate task ID.',
     gateway_unconfirmed: 'The Gateway could not be reached or identified.',
     task_status_unavailable: 'The selected board or task state could not be verified.',
+    compare: 'Compare signed approval', matched: 'Matches the selected signed decision',
+    invalid_approval_file: 'Select the signed approval for this fleet, board and task.',
+    task_receipt_unavailable: 'The card completion receipt is unavailable.',
+    approval_not_observed: 'No completion approval is recorded for this card.',
+    approval_receipt_mismatch: 'The recorded approval differs from the selected decision.',
     absent: 'No matching card on this board', required: 'Signed closure required', ordinary: 'Ordinary closure',
     recorded: 'Signed completion recorded', not_recorded: 'No completion receipt recorded',
     unsupported: 'Gateway does not report completion receipts', checked: 'Checked',
@@ -25,6 +30,11 @@ const words = {
     invalid_task_target: '올바른 보드 식별자와 작업 ID를 각각 입력해 주세요.',
     gateway_unconfirmed: 'Gateway 연결 또는 대상을 확인할 수 없습니다.',
     task_status_unavailable: '지정한 보드 또는 카드 상태를 확인할 수 없습니다.',
+    compare: '서명 승인 파일 대조', matched: '선택한 서명 결정과 일치함',
+    invalid_approval_file: '이 플릿·보드·카드의 서명 완료 승인 파일을 선택해 주세요.',
+    task_receipt_unavailable: '이 카드의 완료 승인 영수증을 조회할 수 없습니다.',
+    approval_not_observed: '이 카드에는 아직 완료 승인이 기록되지 않았습니다.',
+    approval_receipt_mismatch: '기록된 완료 승인과 선택한 서명 결정이 다릅니다.',
     absent: '이 보드에 해당 카드 없음', required: '서명 완료 승인 대상', ordinary: '일반 완료 대상',
     recorded: '서명 완료 승인 기록 있음', not_recorded: '완료 승인 영수증 기록 없음',
     unsupported: 'Gateway에서 완료 영수증을 제공하지 않음', checked: '조회 시각',
@@ -37,24 +47,26 @@ export function AdeleTaskStatusRow() {
   const { locale } = useI18n()
   const copy = words[locale.startsWith('ko') ? 'ko' : 'en']
   const read = window.hermesDesktop?.readAdeleTaskStatus
+  const compare = window.hermesDesktop?.compareAdeleTaskApproval
   const [board, setBoard] = useState('')
   const [taskId, setTaskId] = useState('')
   const [checking, setChecking] = useState(false)
   const [result, setResult] = useState<AdeleTaskStatus | null>(null)
   if (!read) { return null }
-  const submit = async (event: FormEvent) => {
-    event.preventDefault()
+  const query = async (checkFile: boolean) => {
     if (checking) { return }
     setChecking(true)
     setResult(null)
     try {
-      setResult(await read(board, taskId))
+      const next = checkFile && compare ? await compare(board, taskId) : await read(board, taskId)
+      if (next.state !== 'canceled') { setResult(next) }
     } catch {
       setResult({ state: 'unconfirmed', code: 'gateway_unconfirmed' })
     } finally {
       setChecking(false)
     }
   }
+  const submit = (event: FormEvent) => { event.preventDefault(); void query(false) }
   let detail = ''
   if (result?.state === 'unconfigured') {
     detail = `${copy.setup} ${result.configPath}`
@@ -67,6 +79,7 @@ export function AdeleTaskStatusRow() {
     } else {
       fields.push(`${copy[result.workState]} (${result.status})`, result.operatorReview ? copy.required : copy.ordinary,
         result.approvalEvent ? `${copy.recorded} (#${result.approvalEvent})` : copy[result.approval])
+      if (result.matchedDecision) { fields.push(copy.matched) }
     }
     fields.push(`${copy.checked} ${new Date(result.checkedAt).toLocaleString(locale)}`)
     detail = fields.join(' · ')
@@ -77,8 +90,12 @@ export function AdeleTaskStatusRow() {
         onChange={e => { setBoard(e.target.value); setResult(null) }} /></label>
       <label>{copy.task}<Input required disabled={checking} value={taskId} placeholder="t_12345678"
         onChange={e => { setTaskId(e.target.value); setResult(null) }} /></label>
-      <Button type="submit" size="sm" variant="textStrong" className="justify-self-start"
-        disabled={checking || !board || !taskId}>{checking ? copy.loading : copy.read}</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" size="sm" variant="textStrong"
+          disabled={checking || !board || !taskId}>{checking ? copy.loading : copy.read}</Button>
+        {compare && <Button type="button" size="sm" variant="text" disabled={checking || !board || !taskId}
+          onClick={() => void query(true)}>{copy.compare}</Button>}
+      </div>
       <span role="status">{detail}</span>
     </form>
   } />

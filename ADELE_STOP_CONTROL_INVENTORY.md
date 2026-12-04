@@ -83,6 +83,8 @@ Windows에서 `hermes adele-control task-status --board default --task-id t_1234
 
 ### 운영자 완료 승인안 조회
 
+Desktop 진단의 **아델 작업 카드 상태**에서 같은 보드와 작업 ID를 입력한 뒤 **서명 승인 파일 대조**를 누르고 원래 결정 JSON을 선택한다. 앱은 파일의 플릿·보드·카드를 대조하고 Gateway의 `task-status`를 새로 읽는다. 카드의 마지막 완료 승인 영수증에 담긴 원래 요청 ID·검토 해시·서명 결정 전체의 SHA-256이 일치할 때만 **선택한 서명 결정과 일치함**을 표시한다. 서명 원본과 계산한 해시는 Windows 기본 프로세스에 남는다. 과거 거래 조회이므로 현재 시각이 결정의 제출 유효시각을 지났어도 영수증을 대조할 수 있다.
+
 `task-review --board <보드> --task-id <카드> --key-id <운영자 키 ID>`에 플릿과 Gateway 대상 옵션을 지정한다. `--request-id`로 화면의 조회 요청을 구분할 수 있다. 응답의 `result.proposal.review`에는 검토 대상 카드·제출 요약·첨부 목록·댓글이, `result.proposal.sign`에는 운영자가 확인한 뒤 서명할 객체가 들어 있다. 앱은 조회 요청 ID와 서명할 결정의 요청 ID를 별도로 보관한다. 승인을 기다리는 동안 카드를 편집했거나 15분의 유효기간이 지났으면 승인안을 다시 조회한다.
 
 확인한 승인안을 제출하려면 `result.proposal.sign` 객체를 기존 Ed25519 규칙으로 서명한다. `sign.params`에 Base64 `signature`를 추가한 JSON을 `hermes adele-control approve-task`의 표준 입력에 전달한다. 대상 옵션은 조회와 같다. 보드와 카드 ID는 서명된 객체에 포함되어 있다. `accepted` 응답의 `result.completion_receipt`에는 보드에 기록된 승인 이벤트 번호와 서명 결정의 해시가 들어간다. WSL과 Windows가 이 해시를 각각 대조한다. 시간 초과 또는 `unconfirmed` 응답 후에는 `task-status`로 결과를 조회한다. 다시 제출할 때는 원래 서명 결정을 사용한다.
