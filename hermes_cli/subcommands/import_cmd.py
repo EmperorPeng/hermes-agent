@@ -13,6 +13,8 @@ def build_import_cmd_parser(subparsers, *, cmd_import: Callable) -> None:
         "Hermes home directory, restoring configuration, skills, "
         "sessions, and data")
     import_parser.add_argument("zipfile", help="Path to the backup zip file")
+    import_parser.add_argument("--identity", metavar="KEY_FILE",
+        help="Decrypt an age-encrypted selected backup with this identity file (requires the age CLI)")
     import_parser.add_argument(
         "--force", "-f", action="store_true", help="Overwrite existing files without confirmation")
     import_parser.add_argument(

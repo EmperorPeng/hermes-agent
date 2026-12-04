@@ -30,6 +30,8 @@ def build_backup_parser(subparsers, *, cmd_backup: Callable) -> None:
     from hermes_cli.backup_selection import SECTIONS
     modes.add_argument("--include", action="append", choices=sorted(SECTIONS),
         help="Back up this data group in the active profile. Repeat to combine groups.")
+    backup_parser.add_argument("--recipient", metavar="AGE_PUBLIC_KEY",
+        help="With --include, encrypt the ZIP to this native age recipient (requires the age CLI)")
     backup_parser.add_argument(
         "-l", "--label", help="Label for the snapshot (only used with --quick)")
     backup_parser.add_argument(

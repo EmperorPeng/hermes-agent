@@ -23,7 +23,18 @@ When restoring `state.db` over an existing profile, Hermes carries forward the d
 
 `hermes -p work backup --include memory --include persona -o work-notes.zip` archives the selected profile's available `MEMORY.md` and `USER.md` files (including legacy root locations) and its `SOUL.md`. Use `--include session-store` for the whole profile `state.db`, including all sessions and other records in that database. A selected group must contain at least one file. If a requested file cannot be read, the command leaves any previous output archive in place.
 
-Restore with `hermes -p work import work-notes.zip`. The import checks every member against the declared groups and prompts before replacing selected files. Automatically named archives use a separate retention series for each profile and combination of groups. These ZIP files are unencrypted.
+Restore with `hermes -p work import work-notes.zip`. The import checks every member against the declared groups and prompts before replacing selected files. Automatically named archives use a separate retention series for each profile and combination of groups. These ZIP files are unencrypted unless you supply an age recipient.
+
+### Encrypt a selected backup
+
+Install the `age` CLI on the backup and recovery machines. To create a native X25519 identity, use `age-keygen -o hermes-identity.txt`. Keep the identity file in a separate secure location and use its public `age1…` recipient on the backup machine. [Official age manual](https://github.com/FiloSottile/age/blob/main/doc/age.1.ronn)
+
+```sh
+hermes -p work backup --include memory --include session-store --recipient "$AGE_RECIPIENT" -o work.zip.age
+hermes -p work import work.zip.age --identity /path/to/hermes-identity.txt
+```
+
+Hermes streams the ZIP into age and publishes the encrypted file after age finishes successfully. When backing up `state.db`, a private staging directory under the operating system's temporary directory holds the plaintext SQLite snapshot. During restore a temporary file holds the decrypted ZIP until the import finishes. Set the system temporary directory to a private local volume with space for these files. Restore begins after age verifies the complete ciphertext. Automatically named encrypted backups rotate separately for each recipient.
 
 ## Transfer to Hermes Cloud
 

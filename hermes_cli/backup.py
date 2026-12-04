@@ -9,7 +9,7 @@ import sys
 import time
 import zipfile
 import zlib
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -377,6 +377,8 @@ def _discard_failed_zip_members(zf: zipfile.ZipFile, filelist_len: int) -> None:
     """
     if len(zf.filelist) <= filelist_len:
         return
+    if not zf._seekable:
+        raise OSError("Source read failed while streaming the ZIP; discarding the incomplete backup.")
     offset = zf.filelist[filelist_len].header_offset
     zf.fp.seek(offset)
     zf.fp.truncate()
@@ -454,12 +456,14 @@ def _print_capped(header: str, lines: list[str], indent: str) -> None:
 _RUN_BACKUP_PREFIX = "hermes-backup-"
 
 
-def _resolve_backup_output_path(output: Optional[str], *, prefix: str = _RUN_BACKUP_PREFIX) -> Path:
+def _resolve_backup_output_path(output: Optional[str], *, prefix: str = _RUN_BACKUP_PREFIX,
+                                encrypted: bool = False) -> Path:
     """Turn ``--output`` (file, directory, or None) into a ``.zip`` path whose parent exists;
     an unwritable path exits with a one-line error, not a traceback."""
     out_path = None
     stamp_format = "%Y-%m-%d-%H%M%S" if prefix == _RUN_BACKUP_PREFIX else "%Y-%m-%d-%H%M%S-%f"
-    default_name = f"{prefix}{datetime.now().strftime(stamp_format)}.zip"
+    extension = ".zip.age" if encrypted else ".zip"
+    default_name = f"{prefix}{datetime.now().strftime(stamp_format)}{extension}"
     try:
         if output:
             out_path = Path(output).expanduser().resolve()
@@ -467,7 +471,9 @@ def _resolve_backup_output_path(output: Optional[str], *, prefix: str = _RUN_BAC
                 out_path = out_path / default_name
         else:
             out_path = Path.home() / default_name
-        if out_path.suffix.lower() != ".zip":
+        if encrypted and out_path.suffix.lower() != ".age":
+            out_path = Path(str(out_path) + (".age" if out_path.suffix.lower() == ".zip" else extension))
+        elif not encrypted and out_path.suffix.lower() != ".zip":
             out_path = out_path.with_suffix(out_path.suffix + ".zip")
         out_path.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -504,6 +510,9 @@ def run_backup(args) -> bool:
     archive that is missing state.db. Hard failures keep raising ``SystemExit``.
     """
     require_file_tooling("`hermes backup`")
+    if getattr(args, "recipient", None) is not None and not getattr(args, "include", None):
+        print("Error: --recipient requires at least one --include group.")
+        return False
     hermes_root = get_default_hermes_root()
 
     if not hermes_root.is_dir():
@@ -531,13 +540,20 @@ def _selected_profile_path(home: Path, member: str) -> Path:
 
 def _backup_selected_profile(args) -> bool:
     import hashlib
+    import tempfile
+    from hermes_cli.backup_age import encrypting_stream
     from hermes_cli.backup_selection import SECTIONS, selection_comment
 
     home = get_hermes_home()
     sections = sorted(set(args.include))
     profile_tag = hashlib.sha256(os.fsencode(home.resolve())).hexdigest()[:12]
     prefix = "hermes-selected-" + profile_tag + "-" + "+".join(sections) + "-"
-    output = _resolve_backup_output_path(args.output, prefix=prefix)
+    recipient = getattr(args, "recipient", None)
+    encrypted = recipient is not None
+    if encrypted:
+        key_tag = hashlib.sha256(recipient.encode("utf-8")).hexdigest()[:12]
+        prefix += f"age-{key_tag}-"
+    output = _resolve_backup_output_path(args.output, prefix=prefix, encrypted=encrypted)
     files = []
     try:
         for section in sections:
@@ -561,18 +577,20 @@ def _backup_selected_profile(args) -> bool:
         def failed_file(member, error):
             raise OSError(f"Could not archive {member}: {error}") from error
 
-        with _atomic_output_path(output) as staged, zipfile.ZipFile(
-                staged, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-            archive.comment = selection_comment(sections)
-            _write_zip_entries(archive, files, output, on_db_failure=failed_db,
-                               on_error=failed_file, on_progress=lambda _: None, track_bytes=False)
+        with _atomic_output_path(output) as staged:
+            destination = encrypting_stream(staged, recipient) if encrypted else nullcontext(staged)
+            snapshot_dir = Path(tempfile.gettempdir()) if encrypted else output.parent
+            with destination as stream, zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+                archive.comment = selection_comment(sections)
+                _write_zip_entries(archive, files, snapshot_dir / output.name, on_db_failure=failed_db,
+                                   on_error=failed_file, on_progress=lambda _: None, track_bytes=False)
     except (OSError, ValueError) as exc:
         print(f"Selected backup failed: {exc}")
         return False
     print(f"Backed up {len(files)} files from {home} to {output}")
     keep = getattr(args, "keep", 0)
     if keep and output.name.startswith(prefix):
-        _prune_prefixed_zips(output.parent, prefix, keep, "selected backup")
+        _prune_prefixed_zips(output.parent, prefix, keep, "selected backup", extension=".age" if encrypted else ".zip")
     return True
 
 
@@ -706,15 +724,31 @@ def run_import(args) -> Optional[int]:
         print(f"Error: File not found: {zip_path}")
         sys.exit(1)
 
-    if not zipfile.is_zipfile(zip_path):
-        print(f"Error: Not a valid zip file: {zip_path}")
+    identity = getattr(args, "identity", None)
+    if identity is not None:
+        from hermes_cli.backup_age import decrypted_archive
+        try:
+            with decrypted_archive(zip_path, Path(identity).expanduser().resolve()) as plaintext:
+                return _import_zip(args, plaintext, encrypted=True)
+        except OSError as exc:
+            print(f"Encrypted backup import failed: {exc}")
+            return 1
+    if zip_path.suffix.lower() == ".age":
+        print("Error: supply --identity KEY_FILE to restore an age-encrypted backup.")
+        return 1
+    return _import_zip(args, zip_path)
+
+
+def _import_zip(args, source, *, encrypted=False) -> Optional[int]:
+    if not zipfile.is_zipfile(source):
+        print("Error: the backup does not contain a valid ZIP archive.")
         sys.exit(1)
 
     # The home this command operates under (the "Target:" display_hermes_home() prints):
     # get_default_hermes_root() would map a profile home back to <root> and restore the live root.
     hermes_root = get_hermes_home()
 
-    with zipfile.ZipFile(zip_path, "r") as zf:
+    with zipfile.ZipFile(source, "r") as zf:
         # Validate
         ok, reason = _validate_backup_zip(zf)
         if not ok:
@@ -726,6 +760,9 @@ def run_import(args) -> Optional[int]:
         file_count = len(members)
         from hermes_cli.backup_selection import archive_selection
         selected = archive_selection(zf)
+        if encrypted and not selected:
+            print("Error: expected an encrypted Hermes selected-profile archive.")
+            return 1
         selection_overwrites = False
         if selected:
             if getattr(args, "keep_host", False) or getattr(args, "messaging_off", False):
@@ -1140,13 +1177,13 @@ _PRE_MIGRATION_DEFAULT_KEEP = 5
 _INCOMPLETE_ZIP_SUFFIX = ".incomplete.zip"
 
 
-def _prune_prefixed_zips(backup_dir: Path, prefix: str, keep: int, what: str) -> int:
+def _prune_prefixed_zips(backup_dir: Path, prefix: str, keep: int, what: str, *, extension: str = ".zip") -> int:
     """Remove oldest ``<prefix>*.zip`` in *backup_dir* beyond *keep*; return count deleted.
 
     Only prefix-matched files are touched, so hand-made zips or other backup kinds survive.
     """
     backups = _newest_first(backup_dir, lambda p: p.is_file() and p.name.startswith(prefix)
-                            and p.suffix.lower() == ".zip"
+                            and p.suffix.lower() == extension
                             and not p.name.lower().endswith(_INCOMPLETE_ZIP_SUFFIX))
     return _prune_oldest(backups, keep, Path.unlink, what)
 

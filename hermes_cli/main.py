@@ -1973,6 +1973,9 @@ def cmd_backup(args):
     """Back up Hermes home directory to a zip file."""
     from hermes_cli import backup
 
+    if getattr(args, "recipient", None) is not None and not getattr(args, "include", None):
+        print("Error: --recipient requires at least one --include group.")
+        raise SystemExit(2)
     if getattr(args, "quick", False):
         backup.run_quick_backup(args)
     elif not backup.run_backup(args):
