@@ -20,6 +20,7 @@ from persistence.authority.adele_stop import (
     StopStateUnavailable,
     gateway_observation_digest,
     gateway_work_observation,
+    read_emergency_stop_receipt,
     read_stop_snapshot,
     record_emergency_stop,
     record_rearm,
@@ -27,6 +28,7 @@ from persistence.authority.adele_stop import (
 )
 
 STATUS_VERB = "adele-stop-status"
+STOP_RECEIPT_VERB = "adele-stop-receipt"
 TASK_STATUS_VERB = "adele-task-status"
 TASK_REVIEW_VERB = "adele-task-review"
 STOP_VERB = "adele-emergency-stop"
@@ -199,6 +201,29 @@ def register_control_verbs(server, home: Path) -> None:
                 "gateway_work": asdict(gateway_work_observation(state, observations, required_homes)),
                 "observations_digest": gateway_observation_digest(observations) if observations else None}
 
+    def stop_receipt(params, _peer):
+        from hermes_cli.adele_control import valid_receipt_query
+
+        if not valid_receipt_query(params):
+            raise ValueError("Invalid emergency stop receipt query")
+        root = fleet_root()
+        policy = _trusted_policy(root)
+        if params["fleet_id"] != policy["fleet_id"]:
+            return {"state": "unavailable", "code": "target_unverified"}
+        entry = policy["keys"].get(params["key_id"])
+        if not isinstance(entry, dict) or entry.get(STOP_VERB) is not True:
+            return {"state": "unavailable", "code": "review_key_unavailable", **params}
+        subject = _subject(_decode(entry.get("public_key"), 32))
+        try:
+            receipt = read_emergency_stop_receipt(root, subject, params["stop_request_id"], params["reason_sha256"])
+        except StopControlConflict:
+            return {"state": "unavailable", "code": "stop_receipt_mismatch", **params}
+        except StopStateUnavailable:
+            return {"state": "unavailable", "code": "stop_receipt_unavailable", **params}
+        if receipt is None:
+            return {"state": "unavailable", "code": "stop_not_observed", **params}
+        return {"state": "available", "recorded_stop": asdict(receipt), **params}
+
     def task_query(params, *, review=False):
         from hermes_cli.adele_control import valid_status_request_id, valid_task_target
         from hermes_cli.kanban_operator_review import read_completion_proposal, read_task_status
@@ -305,6 +330,7 @@ def register_control_verbs(server, home: Path) -> None:
 
     server.private_handlers.update({
         STATUS_VERB: status,
+        STOP_RECEIPT_VERB: stop_receipt,
         TASK_STATUS_VERB: lambda params, _peer: task_query(params),
         TASK_REVIEW_VERB: lambda params, _peer: task_query(params, review=True),
         KANBAN_APPROVE_VERB: lambda params, _peer: mutate(KANBAN_APPROVE_VERB, params),

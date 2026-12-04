@@ -347,6 +347,26 @@ def _save_receipt(
     )
 
 
+def read_emergency_stop_receipt(root: Path, subject: str, request_id: str, meaning: str) -> StopState | None:
+    """Read the original latch transaction, including from a first-generation stop-only store."""
+    try:
+        path = _database(root)
+        if path is None:
+            return None
+        with transaction(_existing_database(path, read_only=True)) as conn:
+            row = conn.execute("SELECT * FROM stop_requests WHERE subject=? AND request_id=?",
+                               (subject, request_id)).fetchone()
+            if row is None:
+                return None
+            if row["meaning"] != meaning or ("command" in row.keys() and row["command"] != "stop"):
+                raise StopControlConflict("Recorded request does not match this emergency stop")
+            if "latched" in row.keys() and row["latched"] != 1:
+                raise StopStateUnavailable("Recorded emergency stop has an invalid latch state")
+            return StopState(row["authority_epoch"], row["generation"], row["state_revision"], True, row["engaged_at"])
+    except (OSError, sqlite3.Error) as exc:
+        raise StopStateUnavailable("Unable to read Adele emergency stop receipt") from exc
+
+
 def _validate_identifier(value: str) -> None:
     if not isinstance(value, str) or not value.strip() or len(value) > 256:
         raise ValueError("Adele control identifiers must be nonempty and bounded")
