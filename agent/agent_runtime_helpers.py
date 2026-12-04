@@ -1050,17 +1050,22 @@ def extract_reasoning(agent, assistant_message) -> Optional[str]:
     return "\n\n".join(parts) if parts else None
 
 
-def _api_error_debug_info(error: Exception) -> dict[str, Any]:
-    info: dict[str, Any] = {"type": type(error).__name__, "message": str(error)}
+def _api_error_debug_info(error: Exception, *, omit_body: bool = False) -> dict[str, Any]:
+    info: dict[str, Any] = {"type": type(error).__name__}
+    if not omit_body:
+        info["message"] = str(error)
     info.update({
-        k: v for k in ("status_code", "request_id", "code", "param", "type", "body")
+        k: v for k in ("status_code", "request_id", "code", "param", "type")
         if (v := getattr(error, k, None)) is not None
     })
+    if not omit_body and getattr(error, "body", None) is not None:
+        info["body"] = error.body
     response_obj = getattr(error, "response", None)
     if response_obj is not None:
         try:
             info["response_status"] = getattr(response_obj, "status_code", None)
-            info["response_text"] = response_obj.text
+            if not omit_body:
+                info["response_text"] = response_obj.text
         except Exception as e:
             _ra().logger.debug("Could not extract error response details: %s", e)
     return info
@@ -1071,7 +1076,10 @@ def dump_api_request_debug(
 ) -> Optional[Path]:
     """Dump the request body from api_kwargs (minus transport keys) for debugging provider 4xx failures."""
     try:
-        body = {k: v for k, v in copy.deepcopy(api_kwargs).items() if v is not None and k != "timeout"}
+        from agent.redaction.diagnostic import diagnostic_payload
+        body, attachments_omitted = diagnostic_payload({
+            k: v for k, v in api_kwargs.items() if v is not None and k != "timeout"
+        })
         endpoint = {"codex_responses": "/responses", "anthropic_messages": "/messages"}.get(
             agent.api_mode, "/chat/completions"
         )
@@ -1087,7 +1095,7 @@ def dump_api_request_debug(
             },
         }
         if error is not None:
-            dump_payload["error"] = _api_error_debug_info(error)
+            dump_payload["error"], _ = diagnostic_payload(_api_error_debug_info(error, omit_body=attachments_omitted))
         # Sanitize the session ID (may come from an untrusted X-Hermes-Session-Id header) so a
         # "../"-shaped ID cannot write outside logs_dir.
         from agent.session_persistence import _safe_session_filename_component

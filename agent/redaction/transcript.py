@@ -27,7 +27,8 @@ class _DuplicateKey(ValueError):
     pass
 
 
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+def unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject ambiguous objects when projecting serialized content for storage."""
     obj = dict(pairs)
     if len(obj) != len(pairs):
         raise _DuplicateKey
@@ -60,7 +61,7 @@ def transcript_value(value: Any, *, keep_phone_numbers: bool = True, _depth: int
         return value
     if value.lstrip().startswith(("{", "[")):
         try:
-            parsed = json.loads(value, object_pairs_hook=_unique_object)
+            parsed = json.loads(value, object_pairs_hook=unique_json_object)
         except (_DuplicateKey, RecursionError):
             # A normal decode could silently discard the credential-bearing occurrence.
             return "null"
