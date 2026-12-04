@@ -83,6 +83,18 @@ hermes adele-control status --fleet-id adele-local --gateway-home /home/operator
 
 Gateway는 키의 공개키 서명과 플릿·조회 ID·보드·카드·실행 ID를 대조한 후 지정한 보드에서 한 번 읽는다. `selected_current`는 카드가 해당 실행을 현재 배정한 상태, `no_longer_current`는 해당 배정이 바뀌었으나 그 실행의 종료 기록이 없는 상태, `recorded_ended`는 해당 실행 원장에 종료 시각이 있는 상태, `not_found`는 보드에서 카드·실행 쌍을 찾을 수 없는 상태다. 동일 서명 조회를 다시 보내도 실행 상태를 바꾸지 않는다. 이 관측만으로 운영자의 중지 요청 전달, 프로세스 종료 또는 외부 효과의 종료를 확정할 수 없다. 플릿 중지 키와 카드 완료 승인 키의 기존 권한은 이 조회 권한을 부여하지 않는다.
 
+#### 실행 중인 카드 한 건 취소
+
+운영자는 `task-cancel-prepare`에 플릿, Gateway 홈, 보드, 카드 ID, 실행 ID와 키 ID를 지정한다. 조회안과 같은 형식의 `result.sign`을 받으며 취소 서명의 verb는 `adele-kanban-run-cancel`이다. 요청 ID를 생략하면 `보드.UUID`가 생성된다. 직접 지정할 때도 보드 이름 뒤에 점과 고유 ID를 붙인다. 서명한 params를 `hermes adele-control task-cancel`의 표준 입력에 주고 해당 플릿·Gateway·WSL 옵션을 지정한다. 시스템 관리자가 키에 허용할 실행을 명시한 예시는 다음과 같다.
+
+```json
+{"adele-kanban-run-cancel":true,"kanban_cancel_targets":{"default":{"t_12345678":["42"]}}}
+```
+
+`accepted`와 `cancellation.accepted_at`은 요청이 접수된 시점이다. Gateway는 현재 카드와 실행이 같은 유효한 claim을 보유하고 취소를 지원하는 관리 워커가 배정된 상태에서만 새 요청을 기록한다. 같은 서명을 재전송하면 기존 영수증을 돌려준다. 한 실행에 두 번째 취소를 제출하거나 요청 ID를 다른 대상에 재사용하면 거부한다.
+
+배정된 워커는 서명과 현재 실행을 재확인하고 자기 모델 턴에 중단을 요청한다. 해당 턴이 반환한 뒤에도 같은 배정이 유효하면 카드가 `blocked/needs_input`, 실행이 `cancelled`가 된다. 조회 권한이 있는 동일 키로 원래 요청 ID와 대상을 사용해 `task-stop-prepare` → `task-stop-check`를 하면 `observation.cancellation.worker_turn_returned_at`을 확인할 수 있다. 값이 없으면 접수 후 턴 반환이 확인되지 않은 상태다. 반환 시각은 관리 워커의 해당 턴에 한정되며 외부 서비스의 효과 또는 운영체제 프로세스 종료를 보증하지 않는다.
+
 #### 카드 상태와 의존 관계
 
 **같은 테넌트의 직접 의존 관계**를 펼치면 동일 보드·테넌트 안의 직접 선행 카드와 후속 카드에 대해 전체 수와 미종료 수를 표시한다. 완료·보관 카드는 의존성 검사에서 종료된 것으로 집계한다. 목록은 방향별 최대 8건이며 미종료 카드부터 ID와 공통 상태를 표시한다. 전체 수가 더 크면 표시 건수와 전체 건수를 함께 보여 준다. 제목·본문·작업자 정보는 전송하지 않는다. 이 집계는 선택한 테넌트 안의 연결만 보여주므로 플릿 전체 스케줄러의 실행 가능 판정과 범위가 다르다.

@@ -65,7 +65,7 @@ def _operator_run_progress(conn, task_id, current_run):
             "last_heartbeat_at": last_heartbeat}}
 
 
-def read_run_stop_observation(root, board, task_id, run_id):
+def read_run_stop_observation(root, board, task_id, run_id, inspection=None):
     """Inspect precisely the signed run. A closed board row is not an executor exit receipt."""
     from session_rules.work_state import run_work_state
 
@@ -84,7 +84,13 @@ def read_run_stop_observation(root, board, task_id, run_id):
             phase = "selected_current"
         else:
             phase = "no_longer_current"
-        return {"phase": phase, "work_state": run_work_state(status, outcome), "ended_at": ended_at}
+        observation = {"phase": phase, "work_state": run_work_state(status, outcome), "ended_at": ended_at}
+        if inspection:
+            from hermes_cli.kanban_run_cancel import receipt
+            cancellation = receipt(conn, inspection)
+            if cancellation:
+                observation["cancellation"] = cancellation
+        return observation
 
 
 def _operator_dependencies(conn, task_id, task_columns):
