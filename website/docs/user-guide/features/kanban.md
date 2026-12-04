@@ -324,6 +324,17 @@ current Microsoft notice's `isResolved` flag. Authentication failures, access de
 missing or inaccessible issues and mismatched organizations leave the current resolution
 unconfirmed. The card and its pinned observations remain unchanged.
 
+The provider's resolution, the customer's inbound reply, and a recovery check in the
+affected environment have separate fields. Use `support-log` with `kind: customer-reply`
+or `kind: field-recovery-check` to record an observation. Both require a unique entry
+`key`, `summary`, the notice's `issue_evidence_key`, a local source `reference`, and an
+ISO 8601 `observed_at` with UTC offset. For a recovery check, supply `outcome` as
+`restored`, `still_affected`, or `inconclusive`. Local references are never sent to Graph.
+Outbound sent-mail receipts establish that support replied; a customer's response requires
+its own observation. The support brief and closure review show the latest operator-recorded
+observations for the current episode. Reopening a case starts a fresh follow-up assessment.
+The provider check, customer reply and field check do not themselves close the customer card.
+
 Run `hermes kanban find-learn-docs "PUBLIC SEARCH TERMS"` from the operator session.
 With the Hermes `mcp` extra installed, the command discovers the documentation search
 tool on Microsoft's public Learn MCP server. Only the search terms are supplied to

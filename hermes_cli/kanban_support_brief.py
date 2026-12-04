@@ -4,6 +4,7 @@ from hermes_cli.kanban_support import DOCUMENTED_PRECEDENCE, customer_case, hist
 
 
 def prepare_brief(conn, task_id, tenant, evidence_keys):
+    from hermes_cli.kanban_service_health_followup import case_followups
     case = customer_case(conn, task_id, tenant)
     entries = history(conn, task_id)
     start = max((index for index, row in enumerate(entries) if row["kind"] == "reopen"), default=0)
@@ -49,6 +50,7 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
         "task_id": task_id, "title": case["title"], "card_status": case["status"],
         "inquiry": next((row["summary"] for row in reversed(entries) if row["kind"] == "inquiry"), None),
         "investigation": investigation(episode),
+        "service_health_followup": list(case_followups(entries).values()),
         "hypotheses": [row["summary"] for row in episode if row["kind"] == "hypothesis"],
         "evidence_by_claim": [{"claim": claim, "sources": rows} for claim, rows in by_claim.items()],
         "latest_learn_reviews": latest_reviews,

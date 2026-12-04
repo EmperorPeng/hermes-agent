@@ -11,7 +11,7 @@ from hermes_cli.kanban_commitments import _identity, _text, detail
 SOURCES = ("microsoft", "internal", "test", "community", "customer-environment", "past-case")
 DOCUMENTED_PRECEDENCE = {"microsoft": 1, "internal": 2, "test": 3}
 KINDS = ("inquiry", "hypothesis", "evidence", "attempt", "missing-information", "risk",
-         "resume", "resolution", "reopen", "reply-draft")
+         "resume", "resolution", "reopen", "reply-draft", "customer-reply", "field-recovery-check")
 
 
 def customer_case(conn, task_id, tenant, *, writable=False):
@@ -43,6 +43,18 @@ def _payload(data):
         payload.update(source_type=data["source_type"], reference=_identity(data.get("reference"), "source reference"))
         if "claim" in data:
             payload["claim"] = _identity(data["claim"], "claim key")
+    elif kind in ("customer-reply", "field-recovery-check"):
+        allowed.update(("issue_evidence_key", "reference", "observed_at"))
+        observed = _instant(data.get("observed_at"))
+        if observed > int(time.time()):
+            raise ValueError("Supply the time of an observation already made")
+        payload.update(issue_evidence_key=_identity(data.get("issue_evidence_key"), "linked service issue evidence key"),
+                       reference=_identity(data.get("reference"), "local evidence reference"), observed_at=observed)
+        if kind == "field-recovery-check":
+            allowed.add("outcome")
+            if data.get("outcome") not in ("restored", "still_affected", "inconclusive"):
+                raise ValueError("Record the observed field outcome as restored, still_affected or inconclusive")
+            payload["outcome"] = data["outcome"]
     elif kind == "reply-draft" and "evidence_keys" in data:
         allowed.add("evidence_keys")
         if not isinstance(data["evidence_keys"], list):
@@ -90,6 +102,11 @@ def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_revie
         if case["status"] in ("done", "archived"):
             raise ValueError("This support case is closed")
         entries = history(conn, task_id)
+        if "issue_evidence_key" in payload and not any(
+            row["key"] == payload["issue_evidence_key"] and row["kind"] == "evidence" and row.get("service_health_issue")
+            for row in entries
+        ):
+            raise ValueError("Choose a service health notice already pinned to this support case")
         if learn_review is not None:
             evidence_key = learn_review["evidence_key"]
             evidence = next((row for row in entries if row["key"] == evidence_key and row["kind"] == "evidence"), None)
@@ -159,8 +176,10 @@ def support_status(conn, task_id, tenant):
                          "documented_precedence": DOCUMENTED_PRECEDENCE.get(row["source_type"])}
                         for row in rows] for claim, rows in groups.items()}
     from hermes_cli.kanban_support_crm import crm_status
+    from hermes_cli.kanban_service_health_followup import case_followups
     return {"task_id": task_id, "tenant": tenant, "card_status": case["status"], "sources": case["sources"],
             "crm": crm_status(conn, task_id),
+            "service_health_followup": list(case_followups(entries).values()),
             "investigation": investigation(entries), "entries": entries, "evidence_by_claim": evidence}
 
 
@@ -181,6 +200,10 @@ def closure_snapshot(conn, task_id):
               "investigation_seconds": state["investigation_seconds"], "method_count": len(state["distinct_methods"]),
               "entry_count": len(entries), "latest_entry": entries[-1] if entries else None,
               "history_sha256": review_digest(entries)}
+    from hermes_cli.kanban_service_health_followup import case_followups
+    followups = list(case_followups(entries).values())
+    if followups:
+        review["service_health_followup"] = followups
     if crm is not None:
         updates = crm.pop("updates")
         sent = crm.pop("sent_replies")

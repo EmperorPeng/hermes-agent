@@ -57,8 +57,9 @@ class ServiceHealth:
         directory = self._read(GRAPH + "/organization?$select=id")
         organizations = directory.get("value")
         if (directory.get("@odata.nextLink") or not isinstance(organizations, list)
-                or len(organizations) != 1 or not isinstance(organizations[0], dict)
-                or directory_id(organizations[0].get("id")) != self.organization):
+                or len(organizations) != 1 or not isinstance(organizations[0], dict)):
+            raise ValueError("Microsoft Graph did not confirm a single organization identity")
+        if directory_id(organizations[0].get("id")) != self.organization:
             raise DifferentOrganization("The delegated account is not operating in the selected organization")
 
     def _read(self, url):
