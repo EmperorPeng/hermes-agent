@@ -341,6 +341,35 @@ for the source evidence. Pipe a partial JSON object to `update-work TASK_ID` to 
 fields or record `awaiting_reply_from`. Send `{"awaiting_reply_from":null}` when the reply arrives.
 Use the corresponding `--tenant` when reading or updating a tenant-scoped commitment.
 
+### Project requirements, issues and decisions
+
+Use `hermes kanban project-history CUSTOMER PROJECT --tenant TENANT` to read
+the selected board's project history. Filter with `--kind decision`, look up
+one record with `--key KEY`, or use `--current` for the latest records in each
+revision chain. Use the returned `next_before` as `--before` to continue.
+
+Pipe a JSON object to `hermes kanban record-project-entry CUSTOMER PROJECT --tenant TENANT`
+from the operator terminal. Each entry has a stable `key`, a `kind` of
+`requirement`, `issue` or `decision`, a `summary`, and the `basis` for recording
+it. Decisions also identify the decision-maker with `decided_by`. The board
+records the submitting Hermes profile and time separately. For example, once
+requirement `R-1` and the original decision `D-1` exist in the project:
+
+```json
+{"key":"D-2","kind":"decision","summary":"Deliver the pilot in two phases","basis":"The revised acceptance criteria require a separate access review","decided_by":"Project owner","related":["R-1"],"supersedes":"D-1"}
+```
+
+The original decision remains visible with a link to its successor. Repeating
+the same submission returns its existing ID. Revising an entry requires a new
+key and the current predecessor of the same kind.
+
+For a task reference, provide its `task_id`. The task must belong to the same
+tenant and carry the selected canonical project ID. On its first reference,
+set `bind_task` to `true` to confirm its customer classification. For a signed
+document, select the handoff in `find-project-documents` and provide `document`
+with its `task_id`, `approval_event_id`, output `attachment_id` and `sha256`.
+The entry keeps the version reference and filename without copying the document.
+
 If a routine item becomes customer work, update its `category` to `customer` or
 `important-project` to turn on signed closure. To correct a source, read its source key and
 revision with `work-detail`, then pipe a JSON object to `correct-work-source OLD_TASK_ID`.
