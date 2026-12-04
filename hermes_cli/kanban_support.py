@@ -55,8 +55,12 @@ def _payload(data):
     return payload
 
 
-def record_entry(conn, task_id, tenant, data):
+def record_entry(conn, task_id, tenant, data, *, learn_article=None):
     payload = _payload(data)
+    if learn_article is not None:
+        if payload.get("source_type") != "microsoft" or payload["reference"] != learn_article["canonical_url"]:
+            raise ValueError("The pinned Learn article must match the Microsoft evidence reference")
+        payload["learn_article"] = kb.redact_review_value(learn_article)
     key = _identity(data.get("key"), "entry key")
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     with kb.write_txn(conn):

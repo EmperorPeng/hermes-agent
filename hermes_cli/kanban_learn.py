@@ -84,10 +84,17 @@ async def search(query, limit):
                     await session.initialize()
                     listing = await _paginate_full_list(session.list_tools, "tools", "microsoft-learn")
                     tool = next((t for t in listing if t.name == "microsoft_docs_search"), None)
-                    if not tool or "query" not in (mcp_field(tool, "input_schema", "inputSchema") or {}).get("properties", {}):
+                    schema = mcp_field(tool, "input_schema", "inputSchema") if tool else {}
+                    properties = (schema or {}).get("properties", {})
+                    required = (schema or {}).get("required", [])
+                    # Learn has exposed both spellings. Use only an advertised string
+                    # parameter and never populate a newly required context field.
+                    key = next((name for name in ("query", "question") if properties.get(name, {}).get("type") == "string"
+                                and set(required) <= {name}), None)
+                    if not key:
                         failure = "Microsoft Learn did not advertise its documentation search query"
                         raise ValueError(failure)
-                    result = await session.call_tool(tool.name, arguments={"query": query.strip()})
+                    result = await session.call_tool(tool.name, arguments={key: query.strip()})
     except Exception:
         raise ValueError(failure) from None
     return _matches(result, limit)
