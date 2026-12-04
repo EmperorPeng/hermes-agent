@@ -58,6 +58,7 @@ All helpers live in the skill's `scripts/` directory. Run them with the
 | "Page X of Y" footer fields | `docx_edit.py page-numbers f.docx` |
 | Fill `{{tokens}}` | `docx_template.py tpl.docx values.json out.docx --strict` |
 | Create a document from a macro-free Word template | `docx_template.py company.dotx values.json out.docx --strict` |
+| Fill named Word plain-text controls | `docx_template.py company.dotx values.json out.docx --content-controls tags.json` |
 | List revisions (id/author/date/text) | `docx_revisions.py list f.docx` |
 | Accept / reject all revisions | `docx_revisions.py accept-all f.docx -o out.docx` (or `reject-all`) |
 | Accept / reject one revision | `docx_revisions.py accept f.docx --id 3 -o out.docx` |

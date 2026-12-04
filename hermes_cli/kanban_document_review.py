@@ -200,6 +200,8 @@ def start_document(conn, plan_id: str, *, assignee: str | None, author: str) -> 
         if form_policy.get("kind") == "official":
             body += (
                 f" Use the company template (attachment {template_id}) as the base for this official DOCX. "
+                "For editable Word plain-text controls, use docx_template.py --content-controls with "
+                "a JSON mapping of field tags to their intended values. "
                 "Preserve the required Word form elements listed in the approved plan's document-status: "
                 + json.dumps(form_policy["required_elements"], ensure_ascii=False) + "."
             )
