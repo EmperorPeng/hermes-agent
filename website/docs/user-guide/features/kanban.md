@@ -244,6 +244,24 @@ threshold after both ten minutes and five distinct approaches. Use `missing-info
 or `risk` for immediate escalation, `resume` to continue, and `reopen` to start a new
 investigation episode after resolution. Final card closure still requires the operator's signature.
 
+Link the incoming message to this customer commitment as an `outlook-mail` source first.
+Pipe the following fields to `hermes kanban support-estimate TASK_ID [--tenant TENANT]`:
+
+```json
+{"mailbox_id":"MAILBOX_ID","inquiry_id":"IMMUTABLE_MESSAGE_ID","summary":"Customer support summary","estimated_human_minutes":"42.5","basis":"15 minutes triage and 27.5 minutes analysis"}
+```
+
+Enter the cumulative effort a human would need for the case. The CRM value rounds half
+minutes up and has a 30-minute minimum. A later estimate replaces the previous total.
+The case stays in `awaiting_sent_reply` until the operator runs
+`hermes kanban support-sync-replies TASK_ID [--tenant TENANT] [--reply-id ID]`
+with a delegated Graph token on stdin. The command checks the signed-in mailbox's Sent
+Items, sender, customer address and the original Message-ID in the In-Reply-To header.
+It covers direct replies sent from the signed-in user's primary address or sign-in name.
+Each newly observed sent item queues one CRM update. Repeating a sync keeps the same
+operation ID. Changed estimates or summaries after a verified reply queue a new version
+for the same CRM case. Use `support-status` to inspect pending registrations.
+
 ## Core concepts
 
 - **Board** — a standalone queue of tasks with its own SQLite DB, workspaces

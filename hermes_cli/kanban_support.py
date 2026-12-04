@@ -126,5 +126,7 @@ def support_status(conn, task_id, tenant):
     evidence = {claim: [{"entry_id": row["id"], "source_type": row["source_type"],
                          "documented_precedence": precedence.get(row["source_type"])}
                         for row in rows] for claim, rows in groups.items()}
+    from hermes_cli.kanban_support_crm import crm_status
     return {"task_id": task_id, "tenant": tenant, "card_status": case["status"], "sources": case["sources"],
+            "crm": crm_status(conn, task_id),
             "investigation": investigation(entries), "entries": entries, "evidence_by_claim": evidence}

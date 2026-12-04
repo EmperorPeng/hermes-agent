@@ -173,3 +173,54 @@ class OutlookSources:
         return {"status": "match" if origin["change_key"] == item["changeKey"] else "changed",
                 "expected_change_key": origin["change_key"], "observed_change_key": item["changeKey"],
                 "last_modified": item.get("lastModifiedDateTime")}
+
+    def sent_replies(self, mailbox, inquiry_id, reply_id=None):
+        """Yield evidence for a directly addressed reply to this specific incoming message."""
+        url, _ = self._addresses("mail", mailbox, inquiry_id)
+        fields = "id,isDraft,parentFolderId,internetMessageId,conversationId,receivedDateTime,from,replyTo"
+        inquiry = self.graph._json(url + "?$select=" + fields, prefer=_PREFER)
+        sent_folder = self.graph._json(GRAPH + "/me/mailFolders/sentitems?$select=id", prefer=_PREFER).get("id")
+        me = self.graph._json(GRAPH + "/me?$select=id,mail,userPrincipalName")
+        if (me.get("id") != mailbox or not sent_folder or inquiry.get("id") != inquiry_id
+                or inquiry.get("isDraft") is not False or inquiry.get("parentFolderId") == sent_folder
+                or not inquiry.get("internetMessageId") or not inquiry.get("conversationId")):
+            raise ValueError("Could not identify an incoming customer inquiry in this mailbox")
+        received = _timestamp(inquiry["receivedDateTime"]).astimezone(timezone.utc)
+
+        def addresses(recipients):
+            return {address.strip().casefold() for person in recipients
+                    if (address := ((person or {}).get("emailAddress") or {}).get("address"))}
+
+        customer = addresses(inquiry.get("replyTo") or [inquiry.get("from")])
+        own = {value.strip().casefold() for value in (me.get("mail"), me.get("userPrincipalName")) if value}
+        if not customer or not own or not customer - own:
+            raise ValueError("Could not distinguish the customer reply address from this mailbox")
+        if reply_id:
+            candidates = (reply_id,)
+        else:
+            params = {"$select": "id,conversationId", "$filter": "sentDateTime ge " + received.isoformat(),
+                      "$top": 100, "$orderby": "sentDateTime asc"}
+            candidates = (row["id"] for row in self._rows("mailFolders/sentitems/messages", params)
+                          if row.get("conversationId") == inquiry["conversationId"])
+        fields = "id,parentFolderId,isDraft,sentDateTime,internetMessageId,internetMessageHeaders,toRecipients,ccRecipients,from"
+        for candidate in candidates:
+            reply_url, _ = self._addresses("mail", mailbox, candidate)
+            row = self.graph._json(reply_url + "?$select=" + fields, prefer=_PREFER)
+            references = {token for header in row.get("internetMessageHeaders") or []
+                          if header.get("name", "").casefold() == "in-reply-to"
+                          for token in re.findall(r"<[^<>\s]+>", header.get("value", ""))}
+            recipients = addresses((row.get("toRecipients") or []) + (row.get("ccRecipients") or []))
+            if (row.get("id") != candidate or candidate == inquiry_id or row.get("parentFolderId") != sent_folder
+                    or row.get("isDraft") is not False or not row.get("internetMessageId") or not row.get("sentDateTime")
+                    or inquiry["internetMessageId"] not in references or not (customer - own) & recipients
+                    or not own & addresses([row.get("from")])):
+                if reply_id:
+                    raise ValueError("The selected message does not establish a sent reply to the customer inquiry")
+                continue
+            sent = _timestamp(row["sentDateTime"]).astimezone(timezone.utc)
+            if sent < received:
+                if reply_id:
+                    raise ValueError("The reply predates the inquiry")
+                continue
+            yield {"mailbox_id": mailbox, "inquiry_id": inquiry_id, "reply_id": candidate,
+                   "sent_at": sent.isoformat(), "internet_message_id": row["internetMessageId"]}

@@ -924,6 +924,21 @@ CREATE TABLE IF NOT EXISTS task_support_entries (
     recorded_at INTEGER NOT NULL,
     UNIQUE(task_id, entry_key)
 );
+CREATE TABLE IF NOT EXISTS task_support_crm (
+    task_id TEXT PRIMARY KEY, case_key TEXT NOT NULL UNIQUE, mailbox_id TEXT NOT NULL,
+    inquiry_id TEXT NOT NULL, estimate TEXT NOT NULL, estimate_minutes INTEGER NOT NULL,
+    basis TEXT NOT NULL, summary TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS task_support_replies (
+    task_id TEXT NOT NULL, mailbox_id TEXT NOT NULL, reply_id TEXT NOT NULL, proof TEXT NOT NULL,
+    PRIMARY KEY(mailbox_id, reply_id)
+);
+CREATE INDEX IF NOT EXISTS idx_support_replies_task ON task_support_replies(task_id);
+CREATE TABLE IF NOT EXISTS task_support_crm_updates (
+    task_id TEXT NOT NULL, version INTEGER NOT NULL, operation_id TEXT NOT NULL UNIQUE,
+    payload TEXT NOT NULL, state TEXT NOT NULL, remote_record TEXT, receipt TEXT,
+    PRIMARY KEY(task_id, version)
+);
 CREATE INDEX IF NOT EXISTS idx_commitments_owner ON task_commitments(owner, due_at);
 
 CREATE TABLE IF NOT EXISTS task_links (
@@ -4038,7 +4053,8 @@ def _delete_task_relations(conn: sqlite3.Connection, task_id: str) -> None:
     """Delete every row referencing ``task_id`` (schema has no ON DELETE CASCADE)."""
     conn.execute("DELETE FROM task_links WHERE parent_id = ? OR child_id = ?", (task_id, task_id))
     for table in ("task_comments", "task_events", "task_runs", "kanban_notify_subs",
-                  "task_commitments", "task_commitment_sources", "task_support_entries"):
+                  "task_commitments", "task_commitment_sources", "task_support_entries",
+                  "task_support_crm", "task_support_replies", "task_support_crm_updates"):
         conn.execute(f"DELETE FROM {table} WHERE task_id = ?", (task_id,))
 
 

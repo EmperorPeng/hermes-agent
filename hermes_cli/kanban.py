@@ -212,6 +212,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "import-document-source",
     "import-drive-source", "import-outlook-source", "track-work", "update-work", "correct-work-source", "support-log",
+    "support-estimate", "support-sync-replies",
     "gc",
 })
 
@@ -1030,6 +1031,31 @@ def _cmd_support_log(args):
     return 0
 
 
+def _cmd_support_estimate(args):
+    from hermes_cli.kanban_support_crm import configure
+    _worker_run_id_for(args.task_id)
+    data = _work_input()
+    with kbc.connect_closing() as conn:
+        _print_json(configure(conn, args.task_id, args.tenant, data), ascii=True)
+    return 0
+
+
+def _cmd_support_sync_replies(args):
+    from hermes_cli.kanban_outlook_sources import OutlookSources
+    from hermes_cli.kanban_support import customer_case
+    from hermes_cli.kanban_support_crm import _configuration, _require_source, accept_reply
+    _worker_run_id_for(args.task_id)
+    with kbc.connect_closing() as conn:
+        case = customer_case(conn, args.task_id, args.tenant)
+        config = _configuration(conn, args.task_id)
+        _require_source(case, config["mailbox_id"], config["inquiry_id"])
+        outlook = OutlookSources(_graph_file_session())
+        updates = [accept_reply(conn, args.task_id, args.tenant, proof) for proof in
+                   outlook.sent_replies(config["mailbox_id"], config["inquiry_id"], args.reply_id)]
+    _print_json({"task_id": args.task_id, "results": updates}, ascii=True)
+    return 0
+
+
 def _cmd_support_status(args):
     from hermes_cli.kanban_support import support_status
     with kbc.connect_closing() as conn:
@@ -1602,6 +1628,8 @@ _HANDLERS = {
     "work-detail": _cmd_work_detail,
     "support-log": _cmd_support_log,
     "support-status": _cmd_support_status,
+    "support-estimate": _cmd_support_estimate,
+    "support-sync-replies": _cmd_support_sync_replies,
     "update-work": _cmd_update_work,
     "correct-work-source": _cmd_correct_work_source,
     "save-document": _cmd_save_document,
