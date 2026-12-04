@@ -82,6 +82,8 @@ _TASK_ID = _arg("task_id")
 _TASK_IDS = _arg("task_ids", nargs="+")
 _SLUG = _arg("slug")
 _TENANT = _arg("--tenant", help="Tenant namespace")
+_OUTLOOK_WORK = (_arg("kind", choices=("mail", "meeting")), _arg("mailbox_id"), _arg("item_id"),
+                 _arg("--change-key", required=True, help="Exact changeKey from the selected Outlook result"), _TENANT)
 _TRACK_EXTERNAL = (
     _arg("--revision", required=True, help="Exact revision returned by the selected task listing"),
     _arg("--disposition", required=True, choices=("mine", "unclear", "mention", "other-owner")),
@@ -349,6 +351,9 @@ _SPECS = [
          _arg("--versioned", action="store_true", help="Keep a final copy named by review event and content hash")],
          help="Save the signed DOCX to a project folder and return its receipt (JSON)"),
     _cmd("track-work", help="Register an identified personal commitment from JSON on stdin"),
+    _cmd("inspect-outlook-work", _OUTLOOK_WORK, help="Inspect redacted passages of a selected personal-work source"),
+    _cmd("track-outlook-work", [*_OUTLOOK_WORK, _arg("--actions-file", required=True, help="Local JSON action selections")],
+         help="Verify the Outlook revision and register or link the operator's selected commitments"),
     _cmd("todo-lists", [_arg("--limit", type=int, default=30)],
          help="List the signed-in user's Microsoft To Do lists (delegated Graph token on stdin)"),
     _cmd("planner-tasks", [_arg("--limit", type=int, default=30)],

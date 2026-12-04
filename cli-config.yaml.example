@@ -420,6 +420,8 @@ kanban:
   # Optional local board tenant aliases for Microsoft 365 service health evidence.
   # service_health_organizations:
   #   example: "11111111-1111-1111-1111-111111111111"
+  # outlook_work_organizations:
+  #   example: "11111111-1111-1111-1111-111111111111"
   # Optional trusted CRM bridge for verified customer replies (one route per tenant).
   # support_crm_routes:
   #   - tenant: "example"
