@@ -1144,6 +1144,23 @@ def _cmd_support_status(args):
     return 0
 
 
+def _cmd_support_brief(args):
+    from hermes_cli.kanban_support_brief import prepare_brief
+
+    with kbc.connect_closing() as conn:
+        conn.execute("BEGIN")
+        report = prepare_brief(conn, args.task_id, args.tenant, args.evidence)
+    if args.reply_only:
+        body = report["reply"]["body"]
+        if not body:
+            raise ValueError("Record a reply-draft or select customer-facing evidence with --evidence KEY")
+        from utils.text import sanitize_display_text
+        print(sanitize_display_text(body))
+    else:
+        _print_json(report)
+    return 0
+
+
 def _cmd_work_detail(args):
     from hermes_cli.kanban_commitments import detail
     with kbc.connect_closing() as conn:
@@ -1770,6 +1787,7 @@ _HANDLERS = {
     "work-detail": _cmd_work_detail,
     "support-log": _cmd_support_log,
     "support-status": _cmd_support_status,
+    "support-brief": _cmd_support_brief,
     "support-estimate": _cmd_support_estimate,
     "support-sync-replies": _cmd_support_sync_replies,
     "support-crm-deliver": _cmd_support_crm_deliver,

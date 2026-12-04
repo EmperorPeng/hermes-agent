@@ -244,6 +244,19 @@ threshold after both ten minutes and five distinct approaches. Use `missing-info
 or `risk` for immediate escalation, `resume` to continue, and `reopen` to start a new
 investigation episode after resolution. Final card closure still requires the operator's signature.
 
+Run `hermes kanban support-brief TASK_ID [--tenant TENANT]` before replying. The operator
+report shows the latest inquiry, the current episode's hypotheses, evidence with its references
+and documented source precedence, investigation methods and outcomes, and recorded decisions.
+After reopening a case, the brief starts a new episode. Its reply section identifies the latest
+draft in that episode and lists entries recorded since the draft so the operator can review changes.
+
+Use `--reply-only` to copy the local customer text. By default this uses the recorded
+`reply-draft`. Repeat `--evidence KEY` to append specific observations from the same case,
+in the selected order. Without a recorded draft, selected observations form the initial reply.
+Read each selected summary for suitability before sharing it. Internal references and other notes
+stay in the operator report. Preparing a brief makes no mailbox or CRM request. After the reply
+is sent, use the sent-item synchronization below to establish the evidence for CRM registration.
+
 Link the incoming message to this customer commitment as an `outlook-mail` source first.
 Pipe the following fields to `hermes kanban support-estimate TASK_ID [--tenant TENANT]`:
 
