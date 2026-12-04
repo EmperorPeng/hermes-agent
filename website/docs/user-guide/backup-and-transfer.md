@@ -17,6 +17,8 @@ On a Webapp that Hermes Cloud itself serves, the section is called **Backup** an
 
 **Back up** runs [`hermes backup`](../reference/cli-commands.md#hermes-backup) on the agent Settings is showing, then asks where to save the zip. The zip holds the whole Hermes home: every profile, memory, persona, skills, conversations, scheduled jobs, settings, and your keys and logins (`.env`, `auth.json`). Keep it private. To restore it, run `hermes import <zip>`.
 
+When restoring `state.db` over an existing profile, Hermes carries forward the destination database's permanent session deletion records. It removes matching sessions owned by that profile and their messages from a staging copy before publishing the database. Restore stops if a matching session has unsettled work, the snapshot cannot apply the deletion, or ownership is ambiguous. The original backup stays available. A fresh profile has no later deletion history to apply. Separate files in a whole-home backup have their own restore paths.
+
 ## Transfer to Hermes Cloud
 
 1. Sign in to Nous Portal if the section asks you to. It then lists your Hermes Cloud agents.

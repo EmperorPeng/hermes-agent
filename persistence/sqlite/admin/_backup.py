@@ -20,7 +20,7 @@ from hermes_cli.sqlite_safe_read import connect_tracked, read_header_bytes_preop
 
 from .._backend import translated
 
-from . import _recovery
+from . import _recovery, _restore_retirement
 from ._base import AdminFile
 
 logger = logging.getLogger("hermes_cli.backup_restore")
@@ -393,8 +393,8 @@ def _restore_destination_epoch(dst: Path) -> int:
 
 
 @contextmanager
-def _restore_epoch_source(src: Path, dst: Path):
-    """Stage an epoch floor into the image BEFORE publishing it atomically.
+def _restore_epoch_source(src: Path, dst: Path, retirements=None):
+    """Stage the epoch floor and destination's permanent session retirements before publication.
 
     Updating the destination after backup() would leave a crash window that
     reuses an older worker epoch. Never modify the user's source snapshot.
@@ -407,26 +407,34 @@ def _restore_epoch_source(src: Path, dst: Path):
         yield src
         return
     floor = _restore_destination_epoch(dst)
-    if floor <= _restore_epoch(src):
+    raise_floor = floor > _restore_epoch(src)
+    if not raise_floor and not retirements:
         yield src
         return
     with tempfile.TemporaryDirectory(prefix='.restore-epoch-', dir=dst.parent) as work:
         prepared = Path(work) / 'state.db'
         if not _safe_copy_db(src, prepared):
-            raise OSError('Unable to stage a restore with a safe runtime epoch')
+            raise OSError('Unable to stage the session database for restore')
         with closing(sqlite3.connect(prepared)) as conn:  # health: allow HX015 -- private staging copy in a temp dir
-            conn.execute("""CREATE TABLE IF NOT EXISTS runtime_epoch (
-                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                epoch INTEGER NOT NULL CHECK (epoch > 0), instance_id TEXT NOT NULL)""")
-            conn.execute("""INSERT INTO runtime_epoch VALUES(1,?, 'offline-restore')
-                ON CONFLICT(singleton) DO UPDATE SET epoch=excluded.epoch,
-                instance_id=excluded.instance_id""", (floor,))
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("BEGIN IMMEDIATE")
+            if raise_floor:
+                conn.execute("""CREATE TABLE IF NOT EXISTS runtime_epoch (
+                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                    epoch INTEGER NOT NULL CHECK (epoch > 0), instance_id TEXT NOT NULL)""")
+                conn.execute("""INSERT INTO runtime_epoch VALUES(1,?, 'offline-restore')
+                    ON CONFLICT(singleton) DO UPDATE SET epoch=excluded.epoch,
+                    instance_id=excluded.instance_id""", (floor,))
+            if retirements:
+                _restore_retirement.apply_retirements(conn, retirements, dst.parent)
             conn.commit()
         prepared.chmod(src.stat().st_mode)
         yield prepared
 
 
-def _restore_db_pages(src: Path, dst: Path, before_publish: Optional[Callable[[], None]] = None) -> bool:
+def _restore_db_pages(src: Path, dst: Path, before_publish: Optional[Callable[[], None]] = None,
+                      *, expected_retirements=None) -> bool:
     """Restore a SQLite database from snapshot *src* into live *dst*.
 
     Uses SQLite's backup() API to write snapshot pages into the live
@@ -452,10 +460,31 @@ def _restore_db_pages(src: Path, dst: Path, before_publish: Optional[Callable[[]
     """
     from hermes_cli.sqlite_safe_read import connect_tracked
 
+    def check_retirements(current):
+        if current != expected_retirements:
+            raise _PrePublishFailed("Session deletion records changed while preparing the restore; retry")
+
+    def check_then_publish():
+        check_retirements(_restore_retirement.destination_retirements(dst))
+        if before_publish is not None:
+            before_publish()
+
     dst_conn: Optional[sqlite3.Connection] = None
     try:
         dst_conn = connect_tracked(str(dst), tracking_path=dst)
-        if before_publish is None:
+        publish = before_publish
+        if expected_retirements is not None:
+            if dst_conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal":
+                # A WAL reader sees the last committed ledger while backup holds the writer lock.
+                publish = check_then_publish
+            else:
+                # Rollback journals block a second reader during backup. Retain this connection's
+                # exclusive lock across the ledger read and backup, after ending its SQL transaction.
+                dst_conn.execute("PRAGMA locking_mode=EXCLUSIVE")
+                dst_conn.execute("BEGIN EXCLUSIVE")
+                dst_conn.commit()
+                check_retirements(_restore_retirement.read_retirements(dst_conn))
+        if publish is None:
             try:
                 # Force a WAL checkpoint so the backup starts from a clean
                 # state rather than writing on top of a deep WAL.
@@ -465,10 +494,10 @@ def _restore_db_pages(src: Path, dst: Path, before_publish: Optional[Callable[[]
                 logger.debug("Pre-restore WAL checkpoint of %s skipped: %s", dst, exc)
         src_conn = sqlite3.connect(read_only_db_uri(src), uri=True)  # health: allow HX015 -- the backup being restored, not a live store
         try:
-            if before_publish is None:
+            if publish is None:
                 src_conn.backup(dst_conn)
             else:
-                _backup_with_writers_held_off(src_conn, dst_conn, before_publish)
+                _backup_with_writers_held_off(src_conn, dst_conn, publish)
         finally:
             src_conn.close()
         dst_conn.close()
@@ -494,6 +523,11 @@ def _restore_db_pages(src: Path, dst: Path, before_publish: Optional[Callable[[]
                 dst_conn.close()
             except sqlite3.Error as close_exc:
                 logger.debug("Closing %s before the fallback restore failed: %s", dst, close_exc)
+        if expected_retirements is not None and dst.exists():
+            # An unlink/swap would release the database lock between checking the ledger and
+            # publishing. A deletion committed in that gap would disappear with the old inode.
+            logger.error("Session database restore requires in-place SQLite publication; destination retained")
+            return False
         return _replace_db_file(src, dst, before_publish)
 
 
@@ -686,8 +720,10 @@ class BackupAdmin(AdminFile):
             return False
         try:
             with exclusive_maintenance([dst.absolute().parent, dst.resolve().parent]):
-                with _restore_epoch_source(src, dst) as prepared:
-                    return _restore_db_pages(prepared, dst, before_publish)
+                canonical = dst.name == "state.db" or dst.resolve().name == "state.db"
+                records = _restore_retirement.destination_retirements(dst) if canonical else None
+                with _restore_epoch_source(src, dst, records) as prepared:
+                    return _restore_db_pages(prepared, dst, before_publish, expected_retirements=records)
         except (OwnershipConflict, OSError, sqlite3.Error) as exc:
             logger.error("%s", exc)
             return False
