@@ -382,7 +382,20 @@ identify the approval, attachment, filename, SHA-256 and one-based paragraph num
 All words must appear in the same paragraph. Each matching card returns up to five excerpts.
 Use `--before` with the returned `next_before` value for the next page. The search covers
 completed cards and their approved source plans and reports unavailable or changed inputs.
-It reads local board copies on demand and creates no separate text index.
+By default it reads local board copies on demand.
+
+Run `hermes kanban prepare-project-search CUSTOMER PROJECT --tenant TENANT` to prepare
+that project's signed Word files for repeated substring searches. The command processes one
+page of existing approvals. Pass the returned `next_before` as `--before` for the next page.
+Future document approvals in that project also prepare their own Word attachments.
+Preparation stores a salted bitmap of three-character sequences for each file revision.
+It can skip files that cannot contain a query. A possible match still requires reading the
+current file and checking its signed hash before showing any text. Short searches and files
+outside the preparation limits use the ordinary search path.
+
+Removing an attachment or archiving, reopening or deleting its card clears its prepared data.
+Use `prepare-project-search CUSTOMER PROJECT --tenant TENANT --forget` to clear the project's
+filters and turn off automatic preparation. Its signed documents remain available for ordinary search.
 
 To find other signed handoffs that may need updating, run
 `hermes kanban document-dependents PRODUCTION_ID --tenant sales`. It matches cited source

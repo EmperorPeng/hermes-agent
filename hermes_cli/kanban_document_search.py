@@ -7,16 +7,25 @@ from hermes_cli.kanban_document_library import cited_files, project_reviews
 from hermes_cli.kanban_document_review import PLAN_CONTRACT, _approved_review, _attachment_version, _read_docx, _task_directory
 
 
-def _passages(conn, task_id, version, terms):
+def _paragraphs(conn, task_id, version):
     current, size, data = _attachment_version(conn, _task_directory(conn, task_id), version["attachment_id"], output=False)
     if (size != current["size"] or any(current[key] != version[key] for key in ("size", "sha256", "filename"))):
-        return "changed", []
+        raise ChangedDocument
     body, ns = _read_docx(data)
-    hits = []
     for number, paragraph in enumerate(body.iter(ns + "p"), 1):
         content = "".join((node.text or "") if node.tag == ns + "t" else " " for node in paragraph.iter()
                           if node.tag in (ns + "t", ns + "tab", ns + "br", ns + "cr"))
         text = kb.redact_review_value(" ".join(content.split()))
+        yield number, text
+
+
+class ChangedDocument(ValueError):
+    pass
+
+
+def _passages(conn, task_id, version, terms):
+    hits = []
+    for number, text in _paragraphs(conn, task_id, version):
         folded = text.casefold()
         if not all(term in folded for term in terms):
             continue
@@ -42,6 +51,8 @@ def search_body(conn, tenant, customer, project, document_type, query, limit, be
             or not 1 <= limit <= 100 or (before is not None and (type(before) is not int or before < 1))):
         raise ValueError("Choose a search phrase up to 512 characters, 1–100 results and a positive approval cursor")
     terms = query.casefold().split()
+    from hermes_cli.kanban_document_search_index import index_reader
+    excludes = index_reader(conn, tenant, customer, project, terms)
     matches, cache, skipped = [], {}, {}
     for card, versions in project_reviews(conn, tenant, customer, project):
         if (before is not None and card["approval_event_id"] >= before
@@ -66,8 +77,14 @@ def search_body(conn, tenant, customer, project, document_type, query, limit, be
                 continue
             key = (task_id, file["attachment_id"], file["sha256"], file["filename"], file["size"])
             if key not in cache:
+                approval = plan["approval_event_id"] if plan and role != "output" else card["approval_event_id"]
+                if excludes(task_id, file, approval):
+                    cache[key] = ("match", [])
+                    continue
                 try:
                     cache[key] = _passages(conn, task_id, file, terms)
+                except ChangedDocument:
+                    cache[key] = ("changed", [])
                 except (ValueError, OSError, RuntimeError):
                     cache[key] = ("unavailable", [])
             state, hits = cache[key]

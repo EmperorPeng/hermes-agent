@@ -1098,6 +1098,20 @@ CREATE TABLE IF NOT EXISTS task_attachments (
     created_at   INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS document_search_scopes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant TEXT NOT NULL, customer TEXT NOT NULL, project TEXT NOT NULL,
+    UNIQUE(tenant,customer,project)
+);
+CREATE TABLE IF NOT EXISTS document_search_filters (
+    attachment_id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, scope_id INTEGER NOT NULL,
+    approval_id INTEGER NOT NULL, revision TEXT NOT NULL, format INTEGER NOT NULL,
+    salt BLOB NOT NULL, bits BLOB NOT NULL, checksum BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS document_search_filter_scope ON document_search_filters(scope_id);
+CREATE INDEX IF NOT EXISTS document_search_filter_task ON document_search_filters(task_id);
+
+
 -- Subscription from a gateway source (platform + chat + thread) to a
 -- task. The gateway's kanban-notifier watcher tails task_events and
 -- pushes ``completed`` / ``blocked`` / ``spawn_auto_blocked`` events to
@@ -3018,6 +3032,13 @@ def complete_task(
     _done_task = get_task(conn, task_id)
     if fire_lifecycle_hook:
         _fire_task_hook("kanban_task_completed", _done_task, task_id, run_id, summary=handoff_summary)
+    if reviewed and review["card"]["completion_contract"] in DOCUMENT_CONTRACTS:
+        from hermes_cli.kanban_document_search_index import refresh_card
+        try:
+            refresh_card(conn, task_id)
+        except (sqlite3.Error, OSError, RuntimeError, ValueError) as exc:
+            # The approval has already committed. Search can read the signed file directly.
+            _log.warning("Document search preparation deferred for %s (%s)", task_id, type(exc).__name__)
     return True
 
 
