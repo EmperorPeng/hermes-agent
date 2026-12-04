@@ -1105,6 +1105,9 @@ export function ChatBar({
       onPickFolders={onPickFolders}
       onPickImages={onPickImages}
       onReturnToDraft={focusInput}
+      sessionId={sessionId}
+      ownerConnection={scope.connectionId}
+      ownerProfile={scope.profile ?? profile}
       state={state}
     />
   )

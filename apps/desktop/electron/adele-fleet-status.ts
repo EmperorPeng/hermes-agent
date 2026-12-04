@@ -31,6 +31,7 @@ interface TaskIdentity {
   board: string
   taskId: string
   checkedAt: number
+  targetScope?: string
 }
 
 const cardStates = ['planned', 'in_progress', 'waiting', 'awaiting_approval', 'completed', 'archived', 'unknown'] as const
@@ -96,7 +97,7 @@ function parseRun(run: any): AdeleRun | null {
 export type AdeleTaskStatus =
   | { state: 'unconfigured'; configPath: string }
   | { state: 'unconfirmed'; code: 'invalid_target' | 'gateway_unconfirmed' | 'invalid_task_target' | 'task_status_unavailable' |
-      'invalid_approval_file' | 'task_receipt_unavailable' | 'approval_not_observed' | 'approval_receipt_mismatch' }
+      'invalid_approval_file' | 'task_receipt_unavailable' | 'approval_not_observed' | 'approval_receipt_mismatch' | 'target_changed' }
   | ({ state: 'not_found' } & TaskIdentity)
   | ({ state: 'available'; status: string; workState: CardState; operatorReview: boolean; progress: RunProgress; dependencies: Dependencies;
        approval: 'recorded' | 'not_recorded' | 'unsupported'; approvalEvent?: number; matchedDecision?: true } & TaskIdentity)
@@ -149,6 +150,15 @@ export async function selectedTarget(userData: string): Promise<Target | Extract
     return (err as NodeJS.ErrnoException).code === 'ENOENT'
       ? { state: 'unconfigured', configPath: file } : { state: 'unconfirmed', code: 'invalid_target' }
   }
+}
+
+function targetScope(target: Target) {
+  return createHash('sha256').update(JSON.stringify(target)).digest('hex')
+}
+
+export async function currentAdeleTaskScope(userData: string): Promise<string | null> {
+  const target = await selectedTarget(userData)
+  return 'state' in target ? null : targetScope(target)
 }
 
 type ControlAction = 'status' | 'stop-receipt' | 'task-status' | 'task-runs' | 'task-cancel-prepare' | 'task-stop-prepare' |
@@ -246,7 +256,8 @@ export async function readAdeleRunHistory(userData: string, fleet: unknown, boar
   } catch { return { state: 'unconfirmed' } }
 }
 
-export async function readAdeleTaskStatus(userData: string, board: unknown, taskId: unknown, decisionFile?: string): Promise<AdeleTaskStatus> {
+export async function readAdeleTaskStatus(userData: string, board: unknown, taskId: unknown, decisionFile?: string,
+  expectedScope?: unknown): Promise<AdeleTaskStatus> {
   if (typeof board !== 'string' || board.length > 64 || !/^[a-z0-9]/.test(board) || /[^a-z0-9_-]/.test(board) ||
       typeof taskId !== 'string' || !taskId.trim() || [...taskId].length > 256 ||
       /[\p{C}\p{Z}]/u.test(taskId.replaceAll(' ', ''))) {
@@ -254,6 +265,8 @@ export async function readAdeleTaskStatus(userData: string, board: unknown, task
   }
   const target = await selectedTarget(userData)
   if ('state' in target) { return target }
+  const scope = targetScope(target)
+  if (expectedScope !== undefined && expectedScope !== scope) { return { state: 'unconfirmed', code: 'target_changed' } }
   let decision: Awaited<ReturnType<typeof completionDecision>> | undefined
   if (decisionFile) {
     try {
@@ -268,7 +281,7 @@ export async function readAdeleTaskStatus(userData: string, board: unknown, task
       return { state: 'unconfirmed', code: code === 'task_status_unavailable' ? code : 'gateway_unconfirmed' }
     }
     if (result.board !== board || result.task_id !== taskId) { throw new Error('Task identity mismatch') }
-    const identity = { fleet: target.fleet_id, board, taskId, checkedAt: Date.now() }
+    const identity = { fleet: target.fleet_id, board, taskId, checkedAt: Date.now(), targetScope: scope }
     const task = result.task
     if (task === null) {
       return decision ? { state: 'unconfirmed', code: 'task_receipt_unavailable' } : { state: 'not_found', ...identity }

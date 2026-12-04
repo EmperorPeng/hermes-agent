@@ -532,7 +532,8 @@ declare global {
       }
       revealLogs: () => Promise<{ ok: boolean; path: string; error?: string }>
       readAdeleFleetStatus?: () => Promise<AdeleFleetStatus>
-      readAdeleTaskStatus?: (board: string, taskId: string) => Promise<AdeleTaskStatus>
+      currentAdeleTaskScope?: () => Promise<string | null>
+      readAdeleTaskStatus?: (board: string, taskId: string, expectedScope?: string) => Promise<AdeleTaskStatus>
       readAdeleRunHistory?: (fleet: string, board: string, taskId: string, cursor: string) => Promise<AdeleRunHistory>
       operateAdeleRun?: (action: RunAction, selection: RunSelection) => Promise<RunControlResult>
       compareAdeleTaskApproval?: (board: string, taskId: string) => Promise<AdeleTaskStatus | { state: 'canceled' }>
