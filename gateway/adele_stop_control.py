@@ -31,6 +31,7 @@ STATUS_VERB = "adele-stop-status"
 STOP_RECEIPT_VERB = "adele-stop-receipt"
 TASK_STATUS_VERB = "adele-task-status"
 TASK_REVIEW_VERB = "adele-task-review"
+RUN_STOP_INSPECT_VERB = "adele-kanban-run-stop-inspect"
 STOP_VERB = "adele-emergency-stop"
 REARM_VERB = "adele-rearm"
 REVIEW_VERB = "adele-recovery-review"
@@ -49,6 +50,7 @@ _FIELDS = {
     TOOL_RECONCILE_VERB: {"request_id", "receipt_id", "outcome", "evidence_ref"},
     TOOL_EXIT_VERB: {"request_id", "receipt_id"},
     KANBAN_APPROVE_VERB: {"request_id", "task_id", "review_digest", "valid_until"},
+    RUN_STOP_INSPECT_VERB: {"request_id", "board", "task_id", "run_id"},
 }
 
 
@@ -252,7 +254,7 @@ def register_control_verbs(server, home: Path) -> None:
             return {"state": "unavailable", "code": "task_status_unavailable", **identity}
         return {"state": "available", "task": task, **identity}
 
-    def mutate(verb, params):
+    def signed_control(verb, params):
         root = fleet_root()
         try:
             subject, request, policy = _authorize(root, verb, params)
@@ -262,6 +264,22 @@ def register_control_verbs(server, home: Path) -> None:
         except ValueError:
             return {"status": "rejected", "code": "invalid_signed_request"}
         identity = {"fleet_id": policy["fleet_id"], "request_id": request["request_id"]}
+        if verb == RUN_STOP_INSPECT_VERB:
+            from hermes_cli.adele_control import valid_stop_inspection
+            from hermes_cli.kanban_operator_review import read_run_stop_observation
+
+            if not valid_stop_inspection(params):
+                return {"status": "rejected", "code": "invalid_signed_request", **identity}
+            targets = policy["keys"][params["key_id"]].get("kanban_stop_targets")
+            cards = targets.get(request["board"]) if isinstance(targets, dict) else None
+            if not isinstance(cards, list) or request["task_id"] not in cards:
+                return {"status": "rejected", "code": "operator_not_authorized", **identity}
+            identity.update(board=request["board"], task_id=request["task_id"], run_id=request["run_id"], key_id=params["key_id"])
+            try:
+                observation = read_run_stop_observation(root, request["board"], request["task_id"], int(request["run_id"]))
+            except (OSError, ValueError, RuntimeError, sqlite3.Error):
+                return {"state": "unavailable", "code": "task_status_unavailable", **identity}
+            return {"state": "available", "observation": observation, **identity}
         if verb == KANBAN_APPROVE_VERB:
             from hermes_cli.adele_control import valid_task_target
             from hermes_cli.kanban_operator_review import OperatorReviewRequired, submit_completion
@@ -333,11 +351,12 @@ def register_control_verbs(server, home: Path) -> None:
         STOP_RECEIPT_VERB: stop_receipt,
         TASK_STATUS_VERB: lambda params, _peer: task_query(params),
         TASK_REVIEW_VERB: lambda params, _peer: task_query(params, review=True),
-        KANBAN_APPROVE_VERB: lambda params, _peer: mutate(KANBAN_APPROVE_VERB, params),
-        STOP_VERB: lambda params, _peer: mutate(STOP_VERB, params),
-        REVIEW_VERB: lambda params, _peer: mutate(REVIEW_VERB, params),
-        REARM_VERB: lambda params, _peer: mutate(REARM_VERB, params),
-        CODEX_RECONCILE_VERB: lambda params, _peer: mutate(CODEX_RECONCILE_VERB, params),
-        TOOL_RECONCILE_VERB: lambda params, _peer: mutate(TOOL_RECONCILE_VERB, params),
-        TOOL_EXIT_VERB: lambda params, _peer: mutate(TOOL_EXIT_VERB, params),
+        KANBAN_APPROVE_VERB: lambda params, _peer: signed_control(KANBAN_APPROVE_VERB, params),
+        RUN_STOP_INSPECT_VERB: lambda params, _peer: signed_control(RUN_STOP_INSPECT_VERB, params),
+        STOP_VERB: lambda params, _peer: signed_control(STOP_VERB, params),
+        REVIEW_VERB: lambda params, _peer: signed_control(REVIEW_VERB, params),
+        REARM_VERB: lambda params, _peer: signed_control(REARM_VERB, params),
+        CODEX_RECONCILE_VERB: lambda params, _peer: signed_control(CODEX_RECONCILE_VERB, params),
+        TOOL_RECONCILE_VERB: lambda params, _peer: signed_control(TOOL_RECONCILE_VERB, params),
+        TOOL_EXIT_VERB: lambda params, _peer: signed_control(TOOL_EXIT_VERB, params),
     })

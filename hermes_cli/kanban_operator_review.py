@@ -65,6 +65,28 @@ def _operator_run_progress(conn, task_id, current_run):
             "last_heartbeat_at": last_heartbeat}}
 
 
+def read_run_stop_observation(root, board, task_id, run_id):
+    """Inspect precisely the signed run. A closed board row is not an executor exit receipt."""
+    from session_rules.work_state import run_work_state
+
+    path = fleet_board_path(root, board)
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as conn:
+        conn.execute("BEGIN")
+        card = conn.execute("SELECT current_run_id, status FROM tasks WHERE id=?", (task_id,)).fetchone()
+        run = conn.execute("SELECT status, outcome, ended_at FROM task_runs WHERE task_id=? AND id=?",
+                           (task_id, run_id)).fetchone()
+        if card is None or run is None:
+            return {"phase": "not_found"}
+        status, outcome, ended_at = run
+        if ended_at is not None:
+            phase = "recorded_ended"
+        elif card[0] == run_id and card[1] == "running" and status == "running":
+            phase = "selected_current"
+        else:
+            phase = "no_longer_current"
+        return {"phase": phase, "work_state": run_work_state(status, outcome), "ended_at": ended_at}
+
+
 def _operator_dependencies(conn, task_id, task_columns):
     from session_rules.work_state import card_work_state
 

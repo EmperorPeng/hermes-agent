@@ -66,10 +66,24 @@ hermes adele-control status --fleet-id adele-local --gateway-home /home/operator
 - `status`는 입력 없이 호출한다. `stop`, `review`, `rearm`, `reconcile-codex`, `observe-tool-exit`, `reconcile-tool`에는 UTF-8로 인코딩된 서명 JSON 객체 한 개를 표준 입력으로 전달하고 입력을 닫는다. 서명 키는 호출자 측에 보관한다. 표준 입력 한도는 16 KiB다.
 - 응답은 표준 출력의 JSON 한 줄이다. `protocol`은 `adele-control-v1`이고 `action`, `fleet_id`, `request_id`, `outcome`을 반환한다. 확인된 Gateway 응답은 `result`에 들어간다. 응답의 `fleet_id`와 서명 요청의 `request_id`가 일치해야 접수로 처리한다.
 - 앱은 화면을 새로 조회할 때마다 `status --request-id <조회 ID>`에 새 ID를 넣고 최신 조회의 응답을 표시한다. ID는 영문자·숫자·점·밑줄·하이픈으로 구성한 1~128자다. Gateway가 돌려준 ID를 WSL과 Windows에서 각각 대조한다. ID가 빠지거나 다르면 결과는 `unconfirmed`다. 옵션을 생략한 기존 호출은 응답의 `request_id`가 `null`이다.
-- 종료 코드 0은 `available` 또는 `accepted`, 1은 `rejected` 또는 `unconfirmed`, 2는 입력 오류다. `unconfirmed`는 접수 여부를 확인하지 못한 상태다. 상태를 다시 조회하거나, 재전송을 결정했다면 동일한 서명 요청과 요청 ID를 유지한다.
+- 종료 코드 0은 `available`, `accepted` 또는 로컬 조회안의 `prepared`, 1은 `rejected` 또는 `unconfirmed`, 2는 입력 오류다. `unconfirmed`는 요청 결과를 확인하지 못한 상태다. 상태를 다시 조회하거나, 재전송을 결정했다면 동일한 서명 요청과 요청 ID를 유지한다.
 - 상태 응답의 `codex_usage`는 예약이 활성인지 또는 종료 미확인 보류가 있는지 보여 준다. `reconcile-codex`는 `adele-codex-usage-reconcile` 권한이 있는 운영자가 공급자 결과를 확인한 후 사용한다. 서명 대상은 동일한 `adele-stop-v1` 규칙으로 `verb`에 `adele-codex-usage-reconcile`을 넣는다. 요청 필드는 `fleet_id`, `key_id`, `request_id`, `hold_id`, `evidence_ref`, `signature`이다. 일치하는 보류만 해제할 수 있으며 전역 중지 상태는 계속 적용된다. 재가동 검토의 `codex_model_operations` 관측은 활성 Codex App Server 예약을 확인한다.
 
 ### Kanban 카드 상태 조회
+
+#### 단일 실행 중지 준비와 관측
+
+`hermes adele-control task-stop-prepare --fleet-id FLEET --gateway-home /home/operator/.hermes --board default --task-id t_12345678 --run-id 42 --key-id workstation --request-id read-stop-42`는 Windows에서 서명할 읽기 전용 조회안을 만든다. 실행 ID는 카드의 실행 기록에서 선택한다. 같은 값과 조회 ID로 준비하면 같은 서명 대상이 만들어진다. `prepared`는 로컬 준비 결과이며 Gateway의 중지 접수 영수증이 아니다.
+
+운영자는 `result.sign`을 기존 Ed25519 규칙으로 서명하고, `result.sign.params`에 Base64 서명을 추가한 JSON을 `hermes adele-control task-stop-check`에 표준 입력으로 준다. Gateway·WSL 대상 옵션은 기존 제어 요청과 같다. 서명은 `adele-kanban-run-stop-inspect` 조회에만 유효하다. 시스템 관리자는 해당 키에 다음 두 필드를 명시해야 한다.
+
+```json
+{"adele-kanban-run-stop-inspect":true,"kanban_stop_targets":{"default":["t_12345678"]}}
+```
+
+Gateway는 키의 공개키 서명과 플릿·조회 ID·보드·카드·실행 ID를 대조한 후 지정한 보드에서 한 번 읽는다. `selected_current`는 카드가 해당 실행을 현재 배정한 상태, `no_longer_current`는 해당 배정이 바뀌었으나 그 실행의 종료 기록이 없는 상태, `recorded_ended`는 해당 실행 원장에 종료 시각이 있는 상태, `not_found`는 보드에서 카드·실행 쌍을 찾을 수 없는 상태다. 동일 서명 조회를 다시 보내도 실행 상태를 바꾸지 않는다. 이 관측만으로 운영자의 중지 요청 전달, 프로세스 종료 또는 외부 효과의 종료를 확정할 수 없다. 플릿 중지 키와 카드 완료 승인 키의 기존 권한은 이 조회 권한을 부여하지 않는다.
+
+#### 카드 상태와 의존 관계
 
 **같은 테넌트의 직접 의존 관계**를 펼치면 동일 보드·테넌트 안의 직접 선행 카드와 후속 카드에 대해 전체 수와 미종료 수를 표시한다. 완료·보관 카드는 의존성 검사에서 종료된 것으로 집계한다. 목록은 방향별 최대 8건이며 미종료 카드부터 ID와 공통 상태를 표시한다. 전체 수가 더 크면 표시 건수와 전체 건수를 함께 보여 준다. 제목·본문·작업자 정보는 전송하지 않는다. 이 집계는 선택한 테넌트 안의 연결만 보여주므로 플릿 전체 스케줄러의 실행 가능 판정과 범위가 다르다.
 
