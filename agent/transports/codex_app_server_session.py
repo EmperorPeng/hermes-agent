@@ -17,6 +17,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+from agent.adele_model_policy import ModelRouteDenied, codex_app_server_refusal
 from agent.codex_responses_adapter import _format_responses_error
 from agent.redact import redact_sensitive_text
 from agent.transports.codex_app_server import (
@@ -281,6 +282,8 @@ class CodexAppServerSession:
         """Spawn, handshake, and ``thread/start`` (or ``thread/resume`` for a stored id); idempotent, returns
         the codex thread id. A failed resume raises :class:`CodexThreadResumeError` once; the next call
         starts a fresh thread on the same handshaken client."""
+        if refusal := codex_app_server_refusal():
+            raise ModelRouteDenied(refusal)
         if self._thread_id is not None:
             return self._thread_id
         if self._client is None:
@@ -465,6 +468,9 @@ class CodexAppServerSession:
         from hermes_constants import get_default_hermes_root
         from persistence.authority.adele_codex_usage import CodexUsageUnavailable, codex_usage_slot
 
+        if refusal := codex_app_server_refusal():
+            result.error = refusal
+            return result
         if not self._usage_operation_lock.acquire(blocking=False):
             result.error = "This Codex session already has an active model operation"
             return result

@@ -12,6 +12,7 @@ import contextlib
 import logging
 from typing import Any, Optional
 
+from agent.adele_model_policy import codex_app_server_refusal
 from agent.conversation_compression_telemetry import _emit_bypassed_attempt_telemetry
 
 logger = logging.getLogger("agent.conversation_compression")
@@ -72,7 +73,9 @@ def _compress_context_via_codex_app_server(
     if auto_mode not in {"native", "hermes", "off"}:
         auto_mode = "native"
     skip_reason = skip_status = skip_class = None
-    if not force and auto_mode != "hermes":
+    if refusal := codex_app_server_refusal():
+        skip_reason, skip_status, skip_class = refusal, "blocked", "blocked:local_model_scope"
+    elif not force and auto_mode != "hermes":
         skip_reason, skip_status, skip_class = f"mode={auto_mode} force=false", "skipped", f"codex_auto_{auto_mode}"
     elif not force:
         # Automatic entrypoints honor the compressor-owned cooldown: a recent compaction

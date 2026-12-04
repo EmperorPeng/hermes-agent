@@ -46,6 +46,12 @@ def local_models_required() -> bool:
     return _LOCAL_MODELS_REQUIRED.get()
 
 
+def codex_app_server_refusal() -> str | None:
+    if local_models_required():
+        return "Adèle deferred Codex App Server because this automatic task requires a local model"
+    return None
+
+
 def _is_loopback_endpoint(value: Any) -> bool:
     if not isinstance(value, str) or not value.strip():
         return False
