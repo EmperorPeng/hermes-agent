@@ -564,6 +564,22 @@ distinguish customer reports, proposed explanations, research and outcomes.
 
 Evidence requires `reference` and `source_type` (microsoft, internal, test, community,
 customer-environment or past-case). Add a common `claim` identifier to compare observations.
+
+A `hypothesis` entry may state its `expected_observation` and `contrary_observation`.
+Use `/kanban support-hypotheses TASK_ID --tenant TENANT` to see the current episode's
+proposed causes. After reviewing evidence, use the CLI or chat command:
+
+```text
+review-support-hypothesis TASK_ID HYPOTHESIS_KEY --tenant TENANT --key ASSESSMENT_KEY --outcome inconclusive --reason "The test covered only the earlier build" --attempt ATTEMPT_KEY --evidence GUIDE_KEY --unknown "Does the same symptom occur on the affected build?"
+```
+
+Use `supported` or `contradicted` with at least one recorded source or completed
+investigation attempt. The report lists the operator's rationale, source
+observations and applicability, attempt outcomes and outstanding questions.
+To revise a conclusion, supply `--replaces CURRENT_ASSESSMENT_KEY` and a new
+entry key. Earlier assessments stay visible. Reopening a case begins a new
+set of hypotheses and attempts. These reviews do not resolve the case or
+add conclusions to the customer's reply automatically.
 `support-status` keeps the sources visible, including conflicting observations.
 
 For a reuse check, record the customer environment and annotate the specific

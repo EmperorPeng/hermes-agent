@@ -7,6 +7,7 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
     from hermes_cli.kanban_evidence_applicability import assess
     from hermes_cli.kanban_service_health_followup import case_followups
     from hermes_cli.kanban_support_conflicts import comparisons
+    from hermes_cli.kanban_support_hypotheses import report as hypothesis_report
     case = customer_case(conn, task_id, tenant)
     entries = history(conn, task_id)
     start = max((index for index, row in enumerate(entries) if row["kind"] == "reopen"), default=0)
@@ -24,6 +25,9 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
         selected.append(available[key])
 
     relevant_keys = {row["key"] for row in evidence + selected}
+    for assessment in episode:
+        if assessment["kind"] == "hypothesis-assessment":
+            relevant_keys.update(assessment["evidence_keys"])
     if draft:
         relevant_keys.update(draft.get("evidence_keys", []))
     applicability = assess(entries, episode, relevant_keys, case["tenant"])
@@ -59,6 +63,7 @@ def prepare_brief(conn, task_id, tenant, evidence_keys):
         "investigation": investigation(episode),
         "service_health_followup": list(case_followups(entries).values()),
         "hypotheses": [row["summary"] for row in episode if row["kind"] == "hypothesis"],
+        "hypothesis_assessments": hypothesis_report(entries, episode, applicability["sources"]),
         "evidence_conflicts": conflicts,
         "evidence_applicability": applicability,
         "evidence_by_claim": [{"claim": claim, "sources": rows} for claim, rows in by_claim.items()],
