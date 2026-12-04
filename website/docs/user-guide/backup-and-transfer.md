@@ -17,7 +17,7 @@ On a Webapp that Hermes Cloud itself serves, the section is called **Backup** an
 
 **Back up** runs [`hermes backup`](../reference/cli-commands.md#hermes-backup) on the agent Settings is showing, then asks where to save the zip. The zip holds the whole Hermes home: every profile, memory, persona, skills, conversations, scheduled jobs, settings, and your keys and logins (`.env`, `auth.json`). Keep it private. To restore it, run `hermes import <zip>`.
 
-When restoring `state.db` over an existing profile, Hermes carries forward the destination database's permanent session deletion records. It removes matching sessions owned by that profile and their messages from a staging copy before publishing the database. Restore stops if a matching session has unsettled work, the snapshot cannot apply the deletion, or ownership is ambiguous. The original backup stays available. A fresh profile has no later deletion history to apply. Separate files in a whole-home backup have their own restore paths.
+When restoring `state.db` over an existing profile, Hermes carries forward the destination database's permanent session deletion records. It removes matching sessions owned by that profile and their messages from a staging copy before publishing the database. Restore stops if a matching session has unsettled work, the snapshot cannot apply the deletion, or ownership is ambiguous. The original backup stays available. On a fresh device, supply a separate deletion ledger to carry forward deletions made since a selected backup. Separate files in a whole-home backup have their own restore paths.
 
 ### Back up selected profile data
 
@@ -47,6 +47,23 @@ hermes -p work backup --include memory --include persona --recipient "$AGE_RECIP
 Hermes reads the Windows user's OneDrive account registrations. It requires an existing personal sync folder, checks it against the registered business folders, and stops if the destination is unavailable, redirected or ambiguous. WSL uses Windows PowerShell through interop at the standard Windows mount and stages the archive on a local ext4 or tmpfs `/tmp`.
 
 The Windows helper writes the completed ciphertext to a temporary file in the personal sync root, checks its length, then renames it to a new `.zip.age` filename. Success confirms the local file is in place. The OneDrive client handles upload and reports cloud sync status. This destination retains each archive. Restore a locally available copy with `hermes import <archive.zip.age> --identity <key-file>`.
+
+### Restore an older session backup on a new device
+
+Keep the encrypted session backup. After deleting sessions on the original device, export its permanent deletion records to a separate encrypted file. For example, on the original device run the first command when taking the session backup and the second after the deletions:
+
+```sh
+hermes -p work backup --include session-store --recipient "$AGE_RECIPIENT" -o sessions.zip.age
+hermes -p work backup --include deletion-ledger --recipient "$AGE_RECIPIENT" -o deletions.zip.age
+```
+
+On the recovery device, use the latest ledger you trust from that store and an identity file that can decrypt both archives:
+
+```sh
+hermes -p work import sessions.zip.age --deletions-from deletions.zip.age --identity hermes-identity.txt
+```
+
+Hermes matches the SQLite store identifier before applying the records to a staging copy. A different identifier or a backup predating store identifiers stops the import before it replaces selected files. Export a new ledger after further deletions. Each export covers permanent session deletion records present at that time. Temporary sweep records and separate files such as memory notes fall outside its scope.
 
 ## Transfer to Hermes Cloud
 

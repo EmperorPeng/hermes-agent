@@ -565,13 +565,24 @@ def _backup_selected_profile(args, *, private_dir=None, personal_root=None) -> b
     prefix = "hermes-selected-" + profile_tag + "-" + "+".join(sections) + "-"
     recipient = getattr(args, "recipient", None)
     encrypted = recipient is not None
+    if "deletion-ledger" in sections and (len(sections) != 1 or not encrypted):
+        print("Back up the deletion ledger separately and supply an age recipient.")
+        return False
     if encrypted:
         key_tag = hashlib.sha256(recipient.encode("utf-8")).hexdigest()[:12]
         prefix += f"age-{key_tag}-"
     output = _resolve_backup_output_path(private_dir or args.output, prefix=prefix, encrypted=encrypted)
     files = []
+    ledger_data = None
     try:
         for section in sections:
+            if section == "deletion-ledger":
+                from hermes_cli.backup_deletion_ledger import export_ledger
+                database = _selected_profile_path(home, "state.db")
+                if not database.is_file() or output == database.resolve():
+                    raise ValueError("Deletion recovery requires a session database and a separate output file")
+                ledger_data = export_ledger(database)
+                continue
             found = False
             for member in SECTIONS[section]:
                 path = _selected_profile_path(home, member)
@@ -597,6 +608,8 @@ def _backup_selected_profile(args, *, private_dir=None, personal_root=None) -> b
             snapshot_dir = private_dir or (Path(tempfile.gettempdir()) if encrypted else output.parent)
             with destination as stream, zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
                 archive.comment = selection_comment(sections)
+                if ledger_data is not None:
+                    archive.writestr("retirements.json", ledger_data)
                 _write_zip_entries(archive, files, snapshot_dir / output.name, on_db_failure=failed_db,
                                    on_error=failed_file, on_progress=lambda _: None, track_bytes=False)
     except (OSError, ValueError) as exc:
@@ -607,7 +620,7 @@ def _backup_selected_profile(args, *, private_dir=None, personal_root=None) -> b
         published = publish_personal_backup(output, personal_root)
         print(f"Saved encrypted backup in the personal OneDrive sync folder: {published}")
         return True
-    print(f"Backed up {len(files)} files from {home} to {output}")
+    print(f"Backed up {len(files) + int(ledger_data is not None)} files from {home} to {output}")
     keep = getattr(args, "keep", 0)
     if keep and output.name.startswith(prefix):
         _prune_prefixed_zips(output.parent, prefix, keep, "selected backup", extension=".age" if encrypted else ".zip")
@@ -745,12 +758,21 @@ def run_import(args) -> Optional[int]:
         sys.exit(1)
 
     identity = getattr(args, "identity", None)
+    ledger_path = getattr(args, "deletions_from", None)
+    if ledger_path is not None and identity is None:
+        print("Supply --identity to restore an encrypted backup with --deletions-from.")
+        return 1
     if identity is not None:
         from hermes_cli.backup_age import decrypted_archive
         try:
-            with decrypted_archive(zip_path, Path(identity).expanduser().resolve()) as plaintext:
-                return _import_zip(args, plaintext, encrypted=True)
-        except OSError as exc:
+            key = Path(identity).expanduser().resolve()
+            with decrypted_archive(zip_path, key) as plaintext:
+                ledger = None
+                if ledger_path is not None:
+                    from hermes_cli.backup_deletion_ledger import load_ledger
+                    ledger = load_ledger(Path(ledger_path).expanduser().resolve(), key)
+                return _import_zip(args, plaintext, encrypted=True, ledger=ledger)
+        except (ValueError, OSError) as exc:
             print(f"Encrypted backup import failed: {exc}")
             return 1
     if zip_path.suffix.lower() == ".age":
@@ -759,7 +781,7 @@ def run_import(args) -> Optional[int]:
     return _import_zip(args, zip_path)
 
 
-def _import_zip(args, source, *, encrypted=False) -> Optional[int]:
+def _import_zip(args, source, *, encrypted=False, ledger=None) -> Optional[int]:
     if not zipfile.is_zipfile(source):
         print("Error: the backup does not contain a valid ZIP archive.")
         sys.exit(1)
@@ -783,6 +805,16 @@ def _import_zip(args, source, *, encrypted=False) -> Optional[int]:
         if encrypted and not selected:
             print("Error: expected an encrypted Hermes selected-profile archive.")
             return 1
+        if "deletion-ledger" in selected:
+            print("Use --deletions-from to apply a ledger when importing a session-store backup.")
+            return 1
+        if ledger is not None:
+            if not encrypted or "session-store" not in selected:
+                print("Portable deletion recovery requires an encrypted session-store selection.")
+                return 1
+            members.remove("state.db")
+            members.insert(0, "state.db")
+            print(f"Applying {len(ledger.records)} permanent session deletion records during restore.")
         selection_overwrites = False
         if selected:
             if getattr(args, "keep_host", False) or getattr(args, "messaging_off", False):
@@ -842,7 +874,7 @@ def _import_zip(args, source, *, encrypted=False) -> Optional[int]:
             with keep_host_import(args, zf, members, prefix, hermes_root) as keep_host:
                 restored, restored_external, errors, skipped_runtime, db_shrunk, kanban_shrunk = _import_members(
                     zf, members, prefix, hermes_root, file_count, keep_host,
-                    allow_selected_overwrite=args.force or needs_prompt)
+                    allow_selected_overwrite=args.force or needs_prompt, ledger=ledger)
         except (OwnershipConflict, KeepHostRefused) as exc:
             print(f"\nImport refused; no files restored: {exc}")
             sys.exit(1)
@@ -941,7 +973,7 @@ def _import_zip(args, source, *, encrypted=False) -> Optional[int]:
 
 def _import_members(
     zf: zipfile.ZipFile, members: list[str], prefix: str, hermes_root: Path, file_count: int, keep_host=None,
-    *, allow_selected_overwrite: bool = False,
+    *, allow_selected_overwrite: bool = False, ledger=None,
 ) -> tuple[int, int, list[str], list[str], _ShrunkDbs, _ShrunkDbs]:
     """Reserve all affected profiles before publishing even the first config file."""
     from gateway.runtime_ownership import exclusive_maintenance
@@ -973,6 +1005,8 @@ def _import_members(
                             raise ValueError(f"Selected destination appeared during import. Retry to confirm: {member}")
             except (OSError, ValueError) as exc:
                 return 0, 0, [str(exc)], [], [], []
+        if ledger is not None:
+            return _import_members_exclusive(zf, members, prefix, hermes_root, file_count, ledger=ledger)
         restore = keep_host.around(_import_members_exclusive) if keep_host else _import_members_exclusive
         return restore(zf, members, prefix, hermes_root, file_count)
 
@@ -1009,6 +1043,7 @@ def _import_external_member(
 
 def _import_members_exclusive(
     zf: zipfile.ZipFile, members: list[str], prefix: str, hermes_root: Path, file_count: int, keep_host=None,
+    *, ledger=None,
 ) -> tuple[int, int, list[str], list[str], _ShrunkDbs, _ShrunkDbs]:
     """Publish every member; return ``(restored, restored_external, errors, skipped_runtime, db_shrunk, kanban_shrunk)``.
 
@@ -1083,7 +1118,8 @@ def _import_members_exclusive(
                 kanban_before = None if before else _count_kanban_rows(target)
                 # Count the staged bytes, not the live file a writer may refill after the restore.
                 count = _count_session_rows if before else _count_kanban_rows if kanban_before else None
-                after = _import_db_member(zf, member, target, new_file_mode, count_staged=count)
+                options = {"ledger": ledger} if ledger is not None and rel == "state.db" else {}
+                after = _import_db_member(zf, member, target, new_file_mode, count_staged=count, **options)
                 if before and after and after[1] < before[1]:
                     db_shrunk.append((rel, before, after))
                 if kanban_before and after and (after[0] < kanban_before[0] or after[1] < kanban_before[1]):
@@ -1097,6 +1133,8 @@ def _import_members_exclusive(
             restored += 1
         except (OSError, *_ZIP_MEMBER_READ_ERRORS) as exc:
             errors.append(f"  {rel}: {exc}")
+            if ledger is not None and rel == "state.db":
+                break
 
         if restored % 500 == 0:
             print(f"  {restored}/{file_count} files ...")

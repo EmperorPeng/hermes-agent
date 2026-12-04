@@ -694,11 +694,12 @@ def _import_db_member(
     target: Path,
     new_file_mode: Optional[int] = None,
     count_staged: Optional[Callable[[Path], Any]] = None,
+    *, ledger=None,
 ) -> Any:
     from gateway.runtime_ownership import OwnershipConflict, exclusive_maintenance
     try:
         with exclusive_maintenance([target.absolute().parent, target.resolve().parent]):
-            return _import_db_member_exclusive(zf, member, target, new_file_mode, count_staged)
+            return _import_db_member_exclusive(zf, member, target, new_file_mode, count_staged, ledger=ledger)
     except OwnershipConflict as exc:
         raise OSError(str(exc)) from exc
 
@@ -709,6 +710,7 @@ def _import_db_member_exclusive(
     target: Path,
     new_file_mode: Optional[int] = None,
     count_staged: Optional[Callable[[Path], Any]] = None,
+    *, ledger=None,
 ) -> Any:
     """Publish a SQLite ``.db`` member onto *target* without replacing its inode.
 
@@ -745,8 +747,9 @@ def _import_db_member_exclusive(
                 f"{', '.join(str(pid) for pid in sorted(holders))}; publishing a new file would "
                 "leave them writing an invisible database. Stop those processes and re-run the import."
             )
-        _extract_member_atomically(zf, member, target, new_file_mode)
-        return None
+        if ledger is None:
+            _extract_member_atomically(zf, member, target, new_file_mode)
+            return None
 
     # The database keeps its own mode/ownership: the bytes come from the
     # archive but the file does not, so the archive has no say in either.
@@ -754,7 +757,7 @@ def _import_db_member_exclusive(
     owner = preserve_file_owner(target)
 
     fd, tmp_name = tempfile.mkstemp(
-        dir=str(target.parent), prefix=f".{target.name[:80]}.", suffix=".dbimport"
+        dir=None if ledger is not None else str(target.parent), prefix=f".{target.name[:80]}.", suffix=".dbimport"
     )
     try:
         with os.fdopen(fd, "wb") as dst:
@@ -764,6 +767,9 @@ def _import_db_member_exclusive(
                 shutil.copyfileobj(src, dst)
             dst.flush()
             os.fsync(dst.fileno())
+        if ledger is not None:
+            from hermes_cli.backup_deletion_ledger import reconcile_staged_store
+            reconcile_staged_store(Path(tmp_name), ledger, target.parent)
         if not _safe_restore_db(Path(tmp_name), target):
             from hermes_cli.backup import verify_sqlite_integrity
 
@@ -784,7 +790,7 @@ def _import_db_member_exclusive(
         return count_staged(Path(tmp_name)) if count_staged else None
     finally:
         # The staged count opens the copy read-only, which can leave its own -shm beside it.
-        for leftover in (tmp_name, f"{tmp_name}-wal", f"{tmp_name}-shm"):
+        for leftover in (tmp_name, f"{tmp_name}-wal", f"{tmp_name}-shm", f"{tmp_name}-journal"):
             try:
                 os.unlink(leftover)
             except OSError:

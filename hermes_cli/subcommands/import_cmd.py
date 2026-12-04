@@ -15,6 +15,8 @@ def build_import_cmd_parser(subparsers, *, cmd_import: Callable) -> None:
     import_parser.add_argument("zipfile", help="Path to the backup zip file")
     import_parser.add_argument("--identity", metavar="KEY_FILE",
         help="Decrypt an age-encrypted selected backup with this identity file (requires the age CLI)")
+    import_parser.add_argument("--deletions-from", metavar="LEDGER.zip.age",
+        help="Apply a newer encrypted deletion ledger from the same session store before restoring it")
     import_parser.add_argument(
         "--force", "-f", action="store_true", help="Overwrite existing files without confirmation")
     import_parser.add_argument(

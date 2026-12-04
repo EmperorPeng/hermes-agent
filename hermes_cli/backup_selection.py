@@ -7,6 +7,7 @@ SECTIONS = {
     "persona": ("SOUL.md",),
     "memory": ("memories/MEMORY.md", "memories/USER.md", "MEMORY.md", "USER.md"),
     "session-store": ("state.db",),
+    "deletion-ledger": ("retirements.json",),
 }
 _PREFIX = b"hermes-profile-selection:"
 
@@ -23,6 +24,8 @@ def archive_selection(archive: ZipFile) -> tuple[str, ...]:
     sections = tuple(payload.decode("ascii").split(","))
     if version != b"1" or any(s not in SECTIONS for s in sections) or len(set(sections)) != len(sections):
         raise ValueError("Unknown or invalid Hermes backup selection")
+    if "deletion-ledger" in sections and len(sections) != 1:
+        raise ValueError("A deletion ledger must be a separate recovery archive")
     allowed = {name for section in sections for name in SECTIONS[section]}
     names = archive.namelist()
     if len(names) != len(set(names)) or set(names) - allowed:
