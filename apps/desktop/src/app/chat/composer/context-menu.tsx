@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { LOCAL_CONNECTION_ID } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
 
@@ -17,7 +17,8 @@ import {
 import { Kbd } from '@/components/ui/kbd'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
-import { Activity, Clipboard, FileText, FolderOpen, type IconComponent, ImageIcon, Link, MessageSquareText } from '@/lib/icons'
+import { Activity, Clipboard, FileText, FolderOpen, Globe, type IconComponent, ImageIcon, Link, MessageSquareText } from '@/lib/icons'
+import { $touchPointer } from '@/lib/touch-interaction'
 import { cn } from '@/lib/utils'
 import { isMainWindow } from '@/store/windows'
 import { $activeConnectionId } from '@/store/connections'
@@ -27,6 +28,7 @@ import { GHOST_ICON_BTN } from './controls'
 import type { ChatBarState } from './types'
 
 const SNIPPET_KEYS = ['codeReview', 'implementationPlan', 'explainThis']
+const MobileLocationDialog = lazy(() => import('./mobile-location-dialog'))
 const AdeleFleetControls = lazy(() => import('@/app/settings/adele-fleet-controls')
   .then(module => ({ default: module.AdeleFleetControls })))
 const AdeleChatTaskPanel = lazy(() => import('@/app/settings/adele-task-status-row')
@@ -54,6 +56,13 @@ export function ContextMenu({
   const [snippetsOpen, setSnippetsOpen] = useState(false)
   const [tasksOpen, setTasksOpen] = useState(false)
   const [fleetOpen, setFleetOpen] = useState(false)
+  const [locationFor, setLocationFor] = useState<string | null>(null)
+  const touchBrowser = useStore($touchPointer)
+  const locationScope = touchBrowser && window.top === window && ownerConnection && ownerProfile && sessionId
+    ? JSON.stringify([ownerConnection, ownerProfile, sessionId]) : null
+  useEffect(() => {
+    if (locationFor && locationFor !== locationScope) { setLocationFor(null) }
+  }, [locationFor, locationScope])
   const activeConnection = useStore($activeConnectionId)
   const showFleet = (ownerConnection ?? activeConnection) === LOCAL_CONNECTION_ID && isMainWindow() &&
     Boolean(window.hermesDesktop?.submitAdeleEmergencyStop)
@@ -108,6 +117,9 @@ export function ContextMenu({
           <ContextMenuItem icon={Link} onSelect={onOpenUrlDialog}>
             {c.url}
           </ContextMenuItem>
+          {locationScope && <ContextMenuItem icon={Globe} onSelect={() => setLocationFor(locationScope)}>
+            {korean ? '이번 요청에 위치 추가' : 'Add location to this request'}
+          </ContextMenuItem>}
 
           <DropdownMenuSeparator />
 
@@ -140,6 +152,10 @@ export function ContextMenu({
       </DropdownMenu>
 
       <PromptSnippetsDialog onInsertText={onInsertText} onOpenChange={setSnippetsOpen} open={snippetsOpen} />
+      {locationScope && locationFor === locationScope && <Suspense fallback={null}>
+        <MobileLocationDialog key={locationScope} onClose={() => setLocationFor(null)}
+          onReturnToDraft={onReturnToDraft} onInsertText={onInsertText} />
+      </Suspense>}
       {showFleet && fleetOpen && <Dialog open onOpenChange={setFleetOpen}>
         <DialogContent blurBackdrop={false} className="sm:max-w-2xl" onCloseAutoFocus={event => {
           if (onReturnToDraft) { event.preventDefault(); onReturnToDraft() }
