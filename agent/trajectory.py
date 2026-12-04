@@ -7,7 +7,8 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List
 
-from agent.redact import redact_sensitive_text
+from agent.redact import redact_for_egress, redact_sensitive_text
+from agent.redaction.transcript import is_transcript_secret_field, transcript_value
 
 logger = logging.getLogger(__name__)
 
@@ -21,32 +22,18 @@ def _redact_text(text: str) -> str:
     parts, pos = [], 0
     for m in _EMBEDDED_JSON_RE.finditer(text):
         try:
-            body = json.dumps(_redact_json(json.loads(m.group(3))), ensure_ascii=False)
+            body = json.dumps(redact_trajectory_value(json.loads(m.group(3))), ensure_ascii=False)
         except json.JSONDecodeError:
             continue  # not JSON: the text pass below covers it
-        parts += [redact_sensitive_text(text[pos:m.start()], force=True), m.group(1), body, m.group(4)]
+        parts += [transcript_value(text[pos:m.start()], keep_phone_numbers=False), m.group(1), body, m.group(4)]
         pos = m.end()
-    parts.append(redact_sensitive_text(text[pos:], force=True))
+    parts.append(transcript_value(text[pos:], keep_phone_numbers=False))
     return "".join(parts)
-
-
-def _redact_json(value: Any) -> Any:
-    """Decoded tool-call/response JSON: a value the plain pass leaves unchanged is retried on a
-    one-field document, because decoding dropped the key the JSON-field rules match on
-    (``"api_key"``, ``"x-api-key"``, ``"Cookie"``)."""
-    if isinstance(value, dict):
-        return {
-            key: _redact_field(key, item) if isinstance(item, str) else _redact_json(item)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [_redact_json(item) for item in value]
-    return redact_trajectory_value(value)
 
 
 def _redact_field(key: Any, value: str) -> str:
     cleaned = _redact_text(value)
-    if cleaned != value:
+    if cleaned != value or _EMBEDDED_JSON_RE.search(value):
         return cleaned
     try:
         return json.loads(redact_sensitive_text(json.dumps({key: value}, ensure_ascii=False), force=True))[key]
@@ -61,7 +48,16 @@ def redact_trajectory_value(value: Any) -> Any:
     if isinstance(value, list):
         return [redact_trajectory_value(item) for item in value]
     if isinstance(value, dict):
-        return {key: redact_trajectory_value(item) for key, item in value.items()}
+        result = {}
+        for key, item in value.items():
+            safe_key = redact_for_egress(key, urls=True) if isinstance(key, str) else key
+            if item is not None and is_transcript_secret_field(key):
+                result[safe_key] = "[redacted]"
+            elif isinstance(item, str) and key not in {"value", "content", "query", "prompt"}:
+                result[safe_key] = _redact_field(key, item)
+            else:
+                result[safe_key] = redact_trajectory_value(item)
+        return result
     return value
 
 

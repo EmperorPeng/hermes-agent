@@ -308,8 +308,9 @@ def _process_single_prompt(
 
 def _append_jsonl(path: Path, row: dict[str, Any]) -> None:
     """Append one JSON row and fsync so a crash never loses an acknowledged prompt."""
+    line = json.dumps(redact_trajectory_value(row), ensure_ascii=False)
     with open(path, 'a', encoding='utf-8') as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        f.write(line + "\n")
         f.flush()
         os.fsync(f.fileno())
 
@@ -362,9 +363,7 @@ def _process_batch_worker(args: tuple) -> dict[str, Any]:
             }
             _append_jsonl(batch_output_file, {
                 "prompt_index": prompt_index,
-                # Same persistence boundary as agent.trajectory.save_trajectory: tool args and
-                # outputs land in the exported dataset, so redact leaf-wise before serializing.
-                "conversations": redact_trajectory_value(result["trajectory"]),
+                "conversations": result["trajectory"],
                 "metadata": result["metadata"],
                 "completed": result["completed"],
                 "partial": result.get("partial", False),  # True if stopped due to invalid tool calls
