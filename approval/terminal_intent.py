@@ -8,6 +8,7 @@ import stat
 from pathlib import Path
 
 from agent.estop import FleetExecutionBlocked, require_fleet_execution_version
+from approval.dispatch_journal import TERMINAL_APPROVAL_LANE
 from approval.staged_intent import digest
 from approval.tool_intent import ToolApprovalSlot, ToolIntentError
 
@@ -26,7 +27,7 @@ class TerminalExecution:
     def __init__(self, command, env, env_type, *, fleet_version, task_id, session_id, background, timeout, pty,
                  verify_review_target):
         self._fleet_version = fleet_version
-        self._approval = ToolApprovalSlot(lane="terminal target")
+        self._approval = ToolApprovalSlot(lane=TERMINAL_APPROVAL_LANE)
         self._command = command
         self._env = env
         self._env_type = env_type

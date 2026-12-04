@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import secrets
@@ -12,8 +11,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
-from approval.intent_journal import open_intent_journal
-from hermes_cli.sqlite_util import transaction
+from approval.dispatch_journal import (
+    DispatchRefusal, ToolCallIdentity, check_approval_can_start, digest, encode,
+    run_dispatch, tool_journal, tool_payload,
+)
 from hermes_constants import get_hermes_home
 
 logger = logging.getLogger(__name__)
@@ -25,34 +26,6 @@ class ToolIntentError(ValueError):
 
 class ToolOutcomeUnknown(ToolIntentError):
     """The action may have started, with no reliable receipt."""
-
-
-def _schema(conn):
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS tool_approvals (
-            call_key TEXT PRIMARY KEY, challenge TEXT NOT NULL UNIQUE, meaning TEXT NOT NULL,
-            status TEXT NOT NULL, expires_at REAL NOT NULL, updated_at REAL NOT NULL
-        )
-    """)
-
-
-def _journal():
-    return transaction(open_intent_journal(_schema), immediate=True)
-
-
-def _encode(value) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
-
-
-def _hash(value: str) -> str:
-    return hashlib.sha256(value.encode("ascii")).hexdigest()
-
-
-def _payload(name: str, args: dict) -> str:
-    from tools.arg_coercion import coerce_tool_args
-
-    copied = json.loads(_encode(args))
-    return _encode({"tool": name, "arguments": coerce_tool_args(name, copied)})
 
 
 def _owner() -> tuple[str, str]:
@@ -86,7 +59,7 @@ class _Intent:
             raise ToolIntentError(str(exc)) from exc
 
     def transition(self, previous: str, current: str) -> None:
-        with _journal() as conn:
+        with tool_journal() as conn:
             row = conn.execute(
                 """UPDATE tool_approvals SET status=?, updated_at=?
                    WHERE call_key=? AND challenge=? AND meaning=? AND status=?""",
@@ -103,9 +76,11 @@ def _prepare(name: str, args: dict, rule_key: str, *, session_id: str, turn_id: 
     from approval.context import _get_approval_timeout
 
     owner = _owner()
-    if not ((session_id or owner[1]) and turn_id and tool_call_id):
+    identity = ToolCallIdentity.from_ids(
+        session_id=session_id, turn_id=turn_id, tool_call_id=tool_call_id, task_id=task_id)
+    if identity is None:
         raise ToolIntentError("This tool call has no stable session, turn and call identity for approval.")
-    payload = _payload(name, args)
+    payload = tool_payload(name, args)
     if redact_approval_display(payload, force=True) != payload:
         raise ToolIntentError("The full tool arguments cannot be shown safely for approval.")
     ttl = _get_approval_timeout()
@@ -114,14 +89,15 @@ def _prepare(name: str, args: dict, rule_key: str, *, session_id: str, turn_id: 
     fleet_version = open_fleet_execution_version()
     # Identity survives local worker changes and approval retries. A new meaning
     # under the same call identity is a conflict, including across fleet generations.
-    call_scope = [owner[0], session_id or owner[1], turn_id, tool_call_id]
-    if lane:
-        call_scope.append(lane)
-    call_key = _hash(_encode(call_scope))
-    meaning = _hash(_encode([owner, task_id, rule_key, fleet_version, payload]))
+    call_key = identity.key(lane)
+    meaning = digest(encode([owner, task_id, rule_key, fleet_version, payload]))
     intent = _Intent(owner, call_key, secrets.token_hex(16), meaning, payload, fleet_version,
                      time.time() + ttl, time.monotonic() + ttl)
-    with _journal() as conn:
+    with tool_journal() as conn:
+        try:
+            check_approval_can_start(conn, identity, lane)
+        except DispatchRefusal as exc:
+            raise ToolIntentError(str(exc)) from exc
         row = conn.execute("SELECT meaning, status FROM tool_approvals WHERE call_key=?", (call_key,)).fetchone()
         if row is not None:
             if row["meaning"] != meaning:
@@ -170,7 +146,7 @@ class ToolApprovalSlot:
         if intent is None:
             return execute(args)
 
-        if _payload(name, args) != intent.payload:
+        if tool_payload(name, args) != intent.payload:
             raise ToolIntentError("Tool arguments or execution target changed after approval. Request a new review.")
         intent.require_current()
         intent.transition("approved", "dispatching")
@@ -198,19 +174,29 @@ class ToolApprovalSlot:
             ) from None
         return result
 
-    def dispatch(self, name: str, args: dict, execute):
-        if not self.reviewed:
-            return execute(args)
+    def dispatch(self, name: str, args: dict, execute, *, identity: ToolCallIdentity | None = None,
+                 delegated: bool = False):
         from tools.registry import tool_error
 
+        def invoke(next_args):
+            if not self.reviewed:
+                return execute(next_args)
+            try:
+                return self.dispatch_verified(name, next_args, execute)
+            except ToolOutcomeUnknown as exc:
+                return tool_error(str(exc), status="outcome_unknown")
+            except ToolIntentError as exc:
+                return tool_error(str(exc))
+            except (TypeError, ValueError):
+                return tool_error("The arguments no longer match the reviewed tool call.")
+            except (OSError, sqlite3.Error):
+                return tool_error("The tool approval journal is unavailable.")
+
+        approval = (self._intent.call_key, self._intent.challenge) if self._intent is not None else None
         try:
-            return self.dispatch_verified(name, args, execute)
-        except ToolIntentError as exc:
-            return tool_error(str(exc))
-        except (TypeError, ValueError):
-            return tool_error("The arguments no longer match the reviewed tool call.")
-        except (OSError, sqlite3.Error):
-            return tool_error("The tool approval journal is unavailable.")
+            return run_dispatch(identity, name, args, invoke, approval=approval, delegated=delegated)
+        except DispatchRefusal as exc:
+            return exc.as_tool_result()
 
 
 _active_slot: ContextVar[ToolApprovalSlot | None] = ContextVar("active_tool_approval_slot", default=None)

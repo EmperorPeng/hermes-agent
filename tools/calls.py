@@ -14,6 +14,7 @@ from contextvars import ContextVar
 from dataclasses import asdict
 from typing import Any, Optional
 
+from approval.dispatch_journal import ToolCallIdentity
 from approval.tool_intent import ToolApprovalSlot, capture_tool_approval
 from tools import context as tool_context, schemas
 from tools.arg_coercion import coerce_tool_args
@@ -238,7 +239,7 @@ def _approval_observability(ids: CallIds):
 
 def _execute_tool(function_name: str, function_args: dict[str, Any], original_args: dict[str, Any], ids: CallIds,
                   *, user_task: Optional[str], enabled_tools: Optional[list[str]], skip_tool_execution_middleware: bool,
-                  approval: ToolApprovalSlot) -> Any:
+                  approval: ToolApprovalSlot, identity: ToolCallIdentity | None, delegated: bool) -> Any:
     """Run the registry handler (through tool-execution middleware unless skipped)
     with the approval observability context bound for the duration."""
     dispatch_kwargs: dict[str, Any] = {
@@ -263,7 +264,7 @@ def _execute_tool(function_name: str, function_args: dict[str, Any], original_ar
         return registry.dispatch(function_name, next_args, **dispatch_kwargs)
 
     def _dispatch(next_args: dict[str, Any]) -> Any:
-        return approval.dispatch(function_name, next_args, _invoke)
+        return approval.dispatch(function_name, next_args, _invoke, identity=identity, delegated=delegated)
 
     with _approval_observability(ids):
         if skip_tool_execution_middleware:
@@ -320,6 +321,8 @@ def handle_function_call(
     trace = list(tool_request_middleware_trace or [])
     function_name = _LEGACY_TOOL_ALIASES.get(function_name, function_name)
     ids = CallIds(task_id, session_id, tool_call_id, turn_id, api_request_id, conversation_id)
+    identity = ToolCallIdentity.from_ids(
+        session_id=session_id, turn_id=turn_id, tool_call_id=tool_call_id, task_id=task_id)
     start = time.monotonic()
     if refusal := tool_context.hosted_tool_refusal(function_name):
         # Callers outside the agent loop (execute_code RPC, the session kernel, the MCP bridge,
@@ -342,11 +345,21 @@ def handle_function_call(
             return _emit(result, duration_ms=_elapsed_ms(start))
         from tools.connectors import CONNECTOR_BATCH_SENTINEL, dispatch_connector_batch
         if underlying[0] == CONNECTOR_BATCH_SENTINEL:
-            return _emit(dispatch_connector_batch(
-                underlying[1]["calls"], ids, user_task=user_task,
-                enabled_tools=enabled_tools, middleware_trace=trace,
-                enabled_toolsets=enabled_toolsets, disabled_toolsets=disabled_toolsets,
-            ), duration_ms=_elapsed_ms(start))
+            def dispatch_batch(owned_args):
+                from tools.deferral import resolve_underlying_call
+                target, batch, error = resolve_underlying_call(owned_args)
+                if target != CONNECTOR_BATCH_SENTINEL or error:
+                    return tool_error(error or "The connector batch changed before dispatch.")
+                return dispatch_connector_batch(
+                    batch["calls"], ids, user_task=user_task,
+                    enabled_tools=enabled_tools, middleware_trace=trace,
+                    enabled_toolsets=enabled_toolsets, disabled_toolsets=disabled_toolsets,
+                )
+
+            result = ToolApprovalSlot().dispatch(
+                function_name, function_args, dispatch_batch, identity=identity, delegated=skip_pre_tool_call_hook,
+            )
+            return _emit(result, duration_ms=_elapsed_ms(start))
         # The caller's skip_* flags describe the WRAPPER call it already policed, never the
         # underlying tool: forwarding them left the real tool with no pre_tool_call hook,
         # no request middleware and no execution middleware at all. Same rule as the
@@ -395,7 +408,7 @@ def handle_function_call(
             enabled_tools = _execute_code_tool_names(enabled_tools, enabled_toolsets, disabled_toolsets)
         result = _execute_tool(function_name, function_args, original_args, ids, user_task=user_task,
                                enabled_tools=enabled_tools, skip_tool_execution_middleware=skip_tool_execution_middleware,
-                               approval=approval)
+                               approval=approval, identity=identity, delegated=skip_pre_tool_call_hook)
         duration_ms = _elapsed_ms(start)
         _emit(result, duration_ms=duration_ms)
         return _apply_transform_tool_result_hook(function_name, function_args, result, duration_ms, ids)

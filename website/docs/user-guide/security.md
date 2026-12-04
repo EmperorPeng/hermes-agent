@@ -173,6 +173,8 @@ Docker reviews support local Docker sockets and Windows named pipes. The approva
 
 SSH reviews use a private OpenSSH control socket on a POSIX client and a Linux target. The approval records the live connection, remote account, physical working directory, and shell state. A reviewed launch and its background controls use that same connection. Reviewed remote launches use the files already on the target and the account's existing privileges.
 
+For tool calls with a session, turn, and call ID, Adèle records a dispatch receipt before invoking the handler. Re-delivery of that identity preserves the original receipt and blocks a second invocation. The `tool_dispatches` field in `hermes adele-control status` lists pending and unconfirmed dispatches. A handler return records a local receipt, while confirmation of an external change requires evidence from its service.
+
 ### User-Defined Deny Rules (`approvals.deny`)
 
 The hardline blocklist is fixed and code-shipped. `approvals.deny` is its user-editable counterpart: a list of glob patterns that block matching terminal commands unconditionally — **before** `--yolo`, `/yolo`, and `approvals.mode: off` are consulted. Use it to run yolo-with-exceptions: "let the agent do everything, except these specific things, ever."

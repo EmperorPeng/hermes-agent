@@ -713,9 +713,14 @@ def _dispatch_authorized_once(
     # sequential, concurrent and batched call reaches its executor (inline, memory provider, context
     # engine, registry) only through here.
     from tools.context import hosted_tool_refusal
+    from approval.dispatch_journal import ToolCallIdentity
     from approval.tool_intent import ToolApprovalSlot, capture_tool_approval
 
     approval = ToolApprovalSlot()
+    identity = ToolCallIdentity.from_ids(
+        session_id=getattr(agent, "session_id", None), turn_id=getattr(agent, "_current_turn_id", None),
+        tool_call_id=ref.call_id, task_id=ref.task_id,
+    )
     block_message, block_error_type = hosted_tool_refusal(ref.name), "hosted_tool_refused"
     if block_message is None:
         block_message, block_error_type = scope_block, "tool_scope_block"
@@ -770,7 +775,7 @@ def _dispatch_authorized_once(
             bound_form_asker(getattr(agent, "clarify_callback", None)):
         try:
             return _run_with_activity_heartbeat(
-                agent, ref.name, lambda: approval.dispatch(ref.name, ref.args, execute))
+                agent, ref.name, lambda: approval.dispatch(ref.name, ref.args, execute, identity=identity))
         finally:
             state.data_use = frozenset(data_use)
 
@@ -1182,6 +1187,20 @@ def _commit_tool_result(
     # Multimodal dicts become an OpenAI-style content list; text-only servers get a
     # string-safe fallback so a rejected image result never poisons history.
     _tool_content = agent._tool_result_content_for_active_model(function_name, persisted_result)
+    if effect_disposition == "unknown":
+        from approval.dispatch_journal import ToolCallIdentity, mark_dispatch_unobserved
+        try:
+            mark_dispatch_unobserved(ToolCallIdentity.from_ids(
+                session_id=getattr(agent, "session_id", None), turn_id=getattr(agent, "_current_turn_id", None),
+                tool_call_id=ref.call_id, task_id=ref.task_id,
+            ))
+        except Exception:
+            # The earlier dispatch claim already prevents re-execution.
+            logger.warning("Could not record unobserved tool dispatch %s", ref.call_id, exc_info=True)
+    elif effect_disposition is None:
+        from approval.dispatch_journal import dispatch_outcome_unknown
+        if dispatch_outcome_unknown(function_result):
+            effect_disposition = "unknown"
     tool_message = make_tool_result_message(function_name, _tool_content, tool_call_id, effect_disposition=effect_disposition)
     # A plugin that went live during this turn, and late LSP verdicts on this session's earlier edits,
     # are told on this new row (outside any untrusted-data wrapper).

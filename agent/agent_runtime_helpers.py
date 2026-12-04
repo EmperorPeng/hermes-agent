@@ -2008,12 +2008,19 @@ def invoke_tool(agent, function_name: str, function_args: dict, effective_task_i
         InlineToolContext, apply_transform_tool_result, emit_terminal_post_tool_call,
         resolve_invoke_tool_executor, tool_hook_ids
     )
+    from approval.dispatch_journal import ToolCallIdentity, has_enclosing_dispatch
     from approval.tool_intent import ToolApprovalSlot, capture_tool_approval
+    from tools.calls import _LEGACY_TOOL_ALIASES
 
     approval = ToolApprovalSlot()
+    function_name = _LEGACY_TOOL_ALIASES.get(function_name, function_name)
     if not isinstance(function_args, dict):
         function_args = {}
     hook_ids = tool_hook_ids(agent, effective_task_id, tool_call_id)
+    identity = ToolCallIdentity.from_ids(
+        session_id=hook_ids["session_id"], turn_id=hook_ids["turn_id"], tool_call_id=hook_ids["tool_call_id"],
+        task_id=hook_ids["task_id"],
+    )
     _tool_middleware_trace = list(tool_request_middleware_trace or [])
     try:
         from hermes_cli.middleware import apply_tool_request_middleware
@@ -2077,7 +2084,11 @@ def invoke_tool(agent, function_name: str, function_args: dict, effective_task_i
             return call_path.handle_function_call(function_name, next_args, effective_task_id, **dispatch_kwargs)
 
     def _dispatch(next_args: dict) -> Any:
-        return approval.dispatch(function_name, next_args, _execute)
+        if pre_tool_block_checked and has_enclosing_dispatch(identity, function_name):
+            if inline_executor is None:
+                return _execute(next_args)  # The registry path consumes the parent handoff.
+            return approval.dispatch(function_name, next_args, _execute, identity=identity, delegated=True)
+        return approval.dispatch(function_name, next_args, _execute, identity=identity)
 
     if skip_tool_execution_middleware:
         return _dispatch(function_args)

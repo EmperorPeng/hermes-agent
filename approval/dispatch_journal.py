@@ -1,0 +1,299 @@
+"""Durable dispatch ownership for calls with a stable Hermes tool identity."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import threading
+import time
+import uuid
+from contextlib import closing
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from approval.intent_journal import open_intent_journal, read_intent_journal
+from hermes_cli.sqlite_util import transaction
+
+TERMINAL_APPROVAL_LANE = "terminal target"
+
+
+def _schema(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS tool_approvals (
+            call_key TEXT PRIMARY KEY, challenge TEXT NOT NULL UNIQUE, meaning TEXT NOT NULL,
+            status TEXT NOT NULL, expires_at REAL NOT NULL, updated_at REAL NOT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS tool_dispatches (
+            call_key TEXT PRIMARY KEY, receipt_id TEXT NOT NULL UNIQUE,
+            tool_name TEXT NOT NULL, meaning TEXT NOT NULL, state TEXT NOT NULL
+                CHECK (state IN ('dispatching', 'returned', 'outcome_unknown')),
+            updated_at REAL NOT NULL, returned_at REAL
+        )
+    """)
+    conn.execute("""CREATE INDEX IF NOT EXISTS tool_dispatches_pending
+                     ON tool_dispatches(updated_at DESC) WHERE state != 'returned'""")
+
+
+def tool_journal():
+    return transaction(open_intent_journal(_schema), immediate=True)
+
+
+def encode(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+
+def tool_payload(name: str, args: dict) -> str:
+    from tools.arg_coercion import coerce_tool_args
+
+    copied = json.loads(encode(args))
+    return encode({"tool": name, "arguments": coerce_tool_args(name, copied)})
+
+
+@dataclass(frozen=True)
+class ToolCallIdentity:
+    profile: str
+    session: str
+    turn: str
+    call: str
+    task: str
+
+    @classmethod
+    def from_ids(cls, *, session_id=None, turn_id=None, tool_call_id=None, task_id=None):
+        from approval.context import get_current_session_key
+        from hermes_constants import get_hermes_home
+        from terminal_backends.hosted_scope import hosted_scope
+
+        if hosted_scope() is not None:
+            return None
+        session = session_id or get_current_session_key(default="")
+        if all(isinstance(value, str) and value for value in (session, turn_id, tool_call_id)):
+            return cls(str(get_hermes_home().resolve()), session, turn_id, tool_call_id, task_id or "")
+        return None
+
+    def key(self, lane: str = "") -> str:
+        parts = [self.profile, self.session, self.turn, self.call]
+        if lane:
+            parts.append(lane)
+        return digest(encode(parts))
+
+
+class DispatchRefusal(RuntimeError):
+    def __init__(self, message: str, status: str, *, receipt_id: str | None = None):
+        super().__init__(message)
+        self.status = status
+        self.receipt_id = receipt_id
+
+    def as_tool_result(self) -> str:
+        from tools.registry import tool_error
+
+        extra = {"status": self.status}
+        if self.receipt_id:
+            extra["dispatch_receipt_id"] = self.receipt_id
+        return tool_error(str(self), **extra)
+
+
+@dataclass
+class _Dispatch:
+    identity: ToolCallIdentity
+    tool_name: str
+    meaning: str
+    receipt_id: str
+    _delegated: bool = False
+    _uncertain: bool = False
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def use_delegation(self, name: str, meaning: str) -> None:
+        with self._lock:
+            if self._delegated or name != self.tool_name or meaning != self.meaning:
+                raise DispatchRefusal("The delegated tool call changed or already ran.", "dispatch_conflict",
+                                      receipt_id=self.receipt_id)
+            self._delegated = True
+
+    def complete(self, state: str) -> None:
+        with self._lock:
+            if self._uncertain:
+                state = "outcome_unknown"
+        with tool_journal() as conn:
+            now = time.time()
+            row = conn.execute(
+                """UPDATE tool_dispatches
+                   SET state=CASE WHEN state='outcome_unknown' THEN state ELSE ? END,
+                       updated_at=?, returned_at=?
+                   WHERE call_key=? AND receipt_id=? AND returned_at IS NULL""",
+                (state, now, now, self.identity.key(), self.receipt_id),
+            )
+            if row.rowcount != 1:
+                raise DispatchRefusal("The dispatch receipt could not be recorded.", "outcome_unknown",
+                                      receipt_id=self.receipt_id)
+
+    def note_uncertain_result(self) -> None:
+        with self._lock:
+            self._uncertain = True
+
+
+_current: ContextVar[_Dispatch | None] = ContextVar("adele_tool_dispatch", default=None)
+
+
+def has_enclosing_dispatch(identity: ToolCallIdentity | None, name: str) -> bool:
+    current = _current.get()
+    return current is not None and current.identity == identity and current.tool_name == name
+
+
+def check_approval_can_start(conn, identity: ToolCallIdentity, lane: str) -> None:
+    row = conn.execute(
+        "SELECT receipt_id, state FROM tool_dispatches WHERE call_key=?", (identity.key(),)
+    ).fetchone()
+    if row is None:
+        return
+    current = _current.get()
+    # Terminal detection runs inside the generic dispatch, after resolving cwd.
+    if (lane == TERMINAL_APPROVAL_LANE and current is not None and current.identity == identity
+            and current.tool_name == "terminal" and row["receipt_id"] == current.receipt_id
+            and row["state"] == "dispatching"):
+        return
+    raise DispatchRefusal("This tool call already has a dispatch receipt.", "duplicate_dispatch",
+                          receipt_id=row["receipt_id"])
+
+
+def _claim(identity: ToolCallIdentity, name: str, meaning: str, approval) -> _Dispatch:
+    call_key = identity.key()
+    with tool_journal() as conn:
+        previous = conn.execute(
+            "SELECT receipt_id, meaning, state FROM tool_dispatches WHERE call_key=?", (call_key,)
+        ).fetchone()
+        if previous is not None:
+            receipt_id = previous["receipt_id"]
+            if meaning != previous["meaning"]:
+                raise DispatchRefusal("This call ID is already bound to a different tool or input.",
+                                      "dispatch_conflict", receipt_id=receipt_id)
+            if previous["state"] != "returned":
+                raise DispatchRefusal("This call may already have taken effect. Check its target before retrying.",
+                                      "outcome_unknown", receipt_id=receipt_id)
+            raise DispatchRefusal("This call already returned a result. The original result belongs to its turn.",
+                                  "duplicate_dispatch", receipt_id=receipt_id)
+
+        # Honor pre-existing approval rows too, including a terminal-specific
+        # grant from an older runtime. A policy change cannot detach these holds.
+        rows = conn.execute(
+            "SELECT call_key, challenge, status FROM tool_approvals WHERE call_key IN (?, ?)",
+            (call_key, identity.key(TERMINAL_APPROVAL_LANE)),
+        )
+        for row in rows:
+            if (row["call_key"], row["challenge"]) == approval and row["status"] == "approved":
+                continue
+            if row["status"] == "dispatching":
+                raise DispatchRefusal("A previous approval may already have taken effect. Check the target.",
+                                      "outcome_unknown")
+            raise DispatchRefusal("This call already has a separate approval record.", "duplicate_dispatch")
+
+        receipt_id = uuid.uuid4().hex
+        conn.execute(
+            """INSERT INTO tool_dispatches (call_key, receipt_id, tool_name, meaning, state, updated_at)
+               VALUES (?, ?, ?, ?, 'dispatching', ?)""",
+            (call_key, receipt_id, name[:128], meaning, time.time()),
+        )
+    return _Dispatch(identity, name, meaning, receipt_id)
+
+
+def dispatch_outcome_unknown(result) -> bool:
+    if isinstance(result, str) and '"outcome_unknown"' not in result:
+        return False
+    try:
+        body = json.loads(result) if isinstance(result, str) else result
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("status") == "outcome_unknown"
+
+
+def mark_dispatch_unobserved(identity: ToolCallIdentity | None) -> None:
+    """Keep the hold when the turn abandons a tool after dispatch may have started."""
+    if identity is None:
+        return
+    with tool_journal() as conn:
+        conn.execute(
+            """UPDATE tool_dispatches SET state='outcome_unknown', updated_at=?
+               WHERE call_key=? AND state='dispatching'""",
+            (time.time(), identity.key()),
+        )
+
+
+def run_dispatch(identity: ToolCallIdentity | None, name: str, args: dict, execute, *,
+                 approval=None, delegated: bool = False):
+    from terminal_backends.hosted_scope import hosted_scope
+    from tools.context import is_interrupted
+
+    if identity is None or hosted_scope() is not None:
+        return execute(args)
+    if is_interrupted():
+        raise DispatchRefusal("The tool call was stopped before dispatch.", "dispatch_cancelled")
+    try:
+        # Hold our own copy through the handler handoff. A mutable middleware
+        # argument object must not alter a call after the receipt is committed.
+        owned_args = json.loads(json.dumps(args, ensure_ascii=True, allow_nan=False))
+        meaning = digest(encode([identity.task, tool_payload(name, owned_args)]))
+        use_existing = delegated and has_enclosing_dispatch(identity, name)
+        if use_existing:
+            current = _current.get()
+            current.use_delegation(name, meaning)
+        else:
+            claim = _claim(identity, name, meaning, approval)
+    except DispatchRefusal:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise DispatchRefusal("The tool input cannot be recorded for dispatch.", "dispatch_conflict") from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise DispatchRefusal("The tool dispatch journal is unavailable.", "dispatch_unavailable") from exc
+
+    if use_existing:
+        if is_interrupted():
+            raise DispatchRefusal("The tool call was stopped before dispatch.", "dispatch_cancelled")
+        result = execute(owned_args)
+        if dispatch_outcome_unknown(result):
+            current.note_uncertain_result()
+        return result
+    if is_interrupted():
+        claim.complete("returned")
+        raise DispatchRefusal("The tool call was stopped before dispatch.", "dispatch_cancelled",
+                              receipt_id=claim.receipt_id)
+    token = _current.set(claim)
+    try:
+        result = execute(owned_args)
+    finally:
+        _current.reset(token)
+    try:
+        claim.complete("outcome_unknown" if dispatch_outcome_unknown(result) else "returned")
+    except (OSError, sqlite3.Error) as exc:
+        raise DispatchRefusal("The tool returned before its receipt could be recorded. Check the target.",
+                              "outcome_unknown", receipt_id=claim.receipt_id) from exc
+    return result
+
+
+def read_pending_tool_dispatches(root: Path) -> dict:
+    """Return a bounded fleet view without creating a journal or opening tool outputs."""
+    empty = {"state": "available", "count": 0, "pending": []}
+    try:
+        conn = read_intent_journal(root)
+        if conn is None:
+            return empty
+        with closing(conn):
+            conn.execute("BEGIN")
+            if not conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_dispatches'"
+            ).fetchone():
+                return empty
+            count = conn.execute("SELECT COUNT(*) FROM tool_dispatches WHERE state != 'returned'").fetchone()[0]
+            rows = conn.execute(
+                """SELECT receipt_id, tool_name, state, updated_at, returned_at FROM tool_dispatches
+                   WHERE state != 'returned' ORDER BY updated_at DESC LIMIT 32"""
+            )
+            return {"state": "available", "count": count, "pending": [dict(row) for row in rows]}
+    except (OSError, sqlite3.Error):
+        return {"state": "unavailable"}
