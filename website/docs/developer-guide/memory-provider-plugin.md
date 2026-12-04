@@ -221,6 +221,12 @@ each operation's previous content reflects earlier operations in that batch.
 Older Hermes versions can omit `previous_content`. Providers that require exact
 identity should skip destructive mirroring when it is absent.
 
+Adèle binds the host's local-model policy while invoking `on_turn_start`, `prefetch`,
+`queue_prefetch`, `sync_turn` and `on_session_end`. Providers using the Hermes auxiliary
+model client on these paths need a local route. `spawn_context_thread` and `ctx_bound`
+carry the policy along with the caller's profile. A provider's own SDK or network
+transport requires its own routing policy.
+
 ### Oversized prefetch results
 
 External `prefetch()` results are returned in full by default, preserving the

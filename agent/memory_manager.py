@@ -17,6 +17,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from functools import partial
 from typing import Any, Callable, Dict, List, Optional
 
+from agent.adele_model_policy import local_model_scope
 from agent.redact import redact_for_egress
 from agent.redaction.computer_use import computer_use_history_view
 
@@ -385,6 +386,7 @@ class MemoryManager:
     # providers get just the user's instruction (None for a bare invocation).
     _strip_skill_scaffolding = staticmethod(extract_user_instruction_from_skill_message)
 
+    @local_model_scope()
     def prefetch_all(self, query: str, *, session_id: str = "") -> str:
         """Merge non-empty prefetch context from all providers (failures are non-fatal)."""
         if self._fork_turn_hooks_suppressed():
@@ -463,6 +465,7 @@ class MemoryManager:
             segments.append(f"{status.glyph} {status.provider_label} — {detail}")
         return "  ".join(segments)
 
+    @local_model_scope()
     def queue_prefetch_all(self, query: str, *, session_id: str = "") -> None:
         """Queue background prefetch on all providers for the next turn (see ``sync_all``)."""
         if self._fork_turn_hooks_suppressed():
@@ -484,6 +487,7 @@ class MemoryManager:
         params = _signature_params(provider.sync_turn)
         return params is None or _has_var_kwargs(params) or keyword in params
 
+    @local_model_scope()
     def sync_all(self, user_content: str, assistant_content: str, *, session_id: str = "",
                  messages: Optional[list[dict[str, Any]]] = None,
                  turn_author: Optional[dict[str, Any]] = None) -> None:
@@ -661,6 +665,7 @@ class MemoryManager:
         record_provider_memory_call(provider.name, tool_name, args, result)
         return result
 
+    @local_model_scope()
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
         if self._fork_turn_hooks_suppressed() or not self._owner_allows("on_turn_start"):
             return
@@ -680,6 +685,7 @@ class MemoryManager:
 
         self._each_provider("on_turn_start failed", _tick)
 
+    @local_model_scope()
     def on_session_end(self, messages: list[dict[str, Any]]) -> None:
         if self._fork_turn_hooks_suppressed() or not self._owner_allows("on_session_end"):
             return
