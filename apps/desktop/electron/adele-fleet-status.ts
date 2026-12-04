@@ -36,6 +36,33 @@ interface TaskIdentity {
 
 const cardStates = ['planned', 'in_progress', 'waiting', 'awaiting_approval', 'completed', 'archived', 'unknown'] as const
 type CardState = typeof cardStates[number]
+interface DependencyGroup {
+  total: number
+  open: number
+  items: { id: string; work_state: CardState }[]
+}
+type Dependencies = { state: 'unsupported' | 'unconfirmed' } | {
+  state: 'available'; parents: DependencyGroup; children: DependencyGroup
+}
+
+function dependencyGroup(value: any): value is DependencyGroup {
+  return value && Number.isSafeInteger(value.total) && value.total >= 0 &&
+    Number.isSafeInteger(value.open) && value.open >= 0 && value.open <= value.total &&
+    Array.isArray(value.items) && value.items.length === Math.min(8, value.total) &&
+    value.items.every((item: { id?: unknown; work_state?: unknown } | null) =>
+      item && targetName(item.id) && cardStates.some(state => state === item.work_state))
+}
+
+function taskDependencies(value: any): Dependencies {
+  if (value === undefined || value?.state === 'unsupported') { return { state: 'unsupported' } }
+  if (value?.state !== 'available' || !dependencyGroup(value.parents) || !dependencyGroup(value.children)) {
+    return { state: 'unconfirmed' }
+  }
+  // Only the two approved fields cross into the renderer from each related card.
+  const group = (v: DependencyGroup): DependencyGroup => ({ total: v.total, open: v.open,
+    items: v.items.map(({ id, work_state }) => ({ id, work_state })) })
+  return { state: 'available', parents: group(value.parents), children: group(value.children) }
+}
 type AttemptState = 'in_progress' | 'waiting' | 'completed' | 'failed' | 'stopped' | 'unknown'
 type RunProgress = { state: 'unsupported' | 'unconfirmed' } |
   { state: 'available'; count: number; run: null | { id: number; current: boolean; workState: AttemptState;
@@ -62,7 +89,7 @@ export type AdeleTaskStatus =
   | { state: 'unconfirmed'; code: 'invalid_target' | 'gateway_unconfirmed' | 'invalid_task_target' | 'task_status_unavailable' |
       'invalid_approval_file' | 'task_receipt_unavailable' | 'approval_not_observed' | 'approval_receipt_mismatch' }
   | ({ state: 'not_found' } & TaskIdentity)
-  | ({ state: 'available'; status: string; workState: CardState; operatorReview: boolean; progress: RunProgress;
+  | ({ state: 'available'; status: string; workState: CardState; operatorReview: boolean; progress: RunProgress; dependencies: Dependencies;
        approval: 'recorded' | 'not_recorded' | 'unsupported'; approvalEvent?: number; matchedDecision?: true } & TaskIdentity)
 
 const run = promisify(execFile)
@@ -202,7 +229,7 @@ export async function readAdeleTaskStatus(userData: string, board: unknown, task
       throw new Error('Unconfirmed task state')
     }
     const base = { ...identity, status: task.status, workState: task.work_state, operatorReview: task.operator_review,
-      progress: runProgress(task.run_progress) }
+      progress: runProgress(task.run_progress), dependencies: taskDependencies(task.dependencies) }
     if (!Object.hasOwn(task, 'completion_receipt')) {
       return decision ? { state: 'unconfirmed', code: 'task_receipt_unavailable' }
         : { state: 'available', ...base, approval: 'unsupported' }
