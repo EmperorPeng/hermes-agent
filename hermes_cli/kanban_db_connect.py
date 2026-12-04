@@ -799,6 +799,7 @@ def connect(db_path: Optional[Path] = None, *, board: Optional[str] = None) -> s
                 conn.executescript(_kb.SCHEMA_SQL)
                 _migrate_add_optional_columns(conn)
                 _install_event_triggers(conn)
+                _install_attention_rollup(conn)
                 identity = _file_identity(path, conn)
                 if identity is not None:
                     _INITIALIZED_FILES[resolved] = identity
@@ -1150,6 +1151,35 @@ def _table_has_drifted(conn: sqlite3.Connection, table: str) -> bool:
     if id_col is None:
         return False
     return not ((id_col["type"] or "").upper() == "INTEGER" and id_col["pk"])
+
+
+def _install_attention_rollup(conn: sqlite3.Connection) -> None:
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='summarize_work_attention'").fetchone():
+        return
+
+    def statements(predicate: str) -> str:
+        # Both predicates below are static. The same rollup handles live closures and older boards.
+        return f"""
+            INSERT INTO work_attention_daily(task_id,owner,tenant,day,interaction,reason,presence,event_count)
+            SELECT task_id,owner,tenant,(recorded_at / 86400) * 86400,interaction,
+                   COALESCE(reason,''),COALESCE(presence,''),COUNT(*)
+            FROM work_attention_events WHERE {predicate} GROUP BY 1,2,3,4,5,6,7
+            ON CONFLICT(task_id,owner,tenant,day,interaction,reason,presence)
+            DO UPDATE SET event_count=event_count+excluded.event_count;
+            DELETE FROM work_attention_events WHERE {predicate};
+            DELETE FROM work_attention_responses WHERE {predicate};
+        """
+
+    on_close = statements("task_id=NEW.id")
+    historical = statements("task_id IN (SELECT id FROM tasks WHERE status IN ('done','archived'))")
+    conn.executescript(f"""
+        SAVEPOINT attention_rollup_install;
+        CREATE TRIGGER IF NOT EXISTS summarize_work_attention AFTER UPDATE OF status ON tasks
+        WHEN NEW.status IN ('done','archived') AND OLD.status NOT IN ('done','archived')
+        BEGIN {on_close} END;
+        {historical}
+        RELEASE attention_rollup_install;
+    """)
 
 
 def _install_event_triggers(conn: sqlite3.Connection) -> None:

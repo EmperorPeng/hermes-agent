@@ -338,6 +338,12 @@ presence. Reports count observations within the selected time window and assign 
 score to silence. Event rows store identifiers and categories without copying card titles
 or source bodies. Deleting a task also removes its attention history.
 
+When a task is completed or archived, the board replaces detailed feedback and delivery
+records with counts by UTC day, interaction, reason and presence in the same transaction.
+The report shows these in `summarized_groups`. Exact timestamps, per-suggestion keys and
+snoozes are discarded. Reopening the card starts a fresh feedback history. The report's
+day window includes the current UTC day. Removing the card also removes its daily counts.
+
 To use scheduled presence, run `hermes kanban work-attention-calendar --until END
 [--tenant TENANT]` with a delegated Graph token on stdin. Supply your selected window's
 end as an ISO 8601 timestamp with a UTC offset. The command reads instances from the
