@@ -346,21 +346,35 @@ window-bound `capture_follow_up` hook to participate. The metadata check cannot
 detect sensitive fields that have no signal in the window metadata.
 An explicit `capture` action follows the configured computer-use permissions.
 
-During ordinary computer control the model receives the capture for the active
-task. Saving a shareable screenshot and saving an untruncated accessibility tree
-are independent profile settings. Both default to `false`.
+During ordinary analysis Hermes passes captures in memory. Automatic follow-ups
+never write a capture copy. To enable an explicit request to save a particular
+window image or accessibility tree, configure the permitted kinds in the profile.
+Both are disabled by default.
 
 ```yaml
 computer_use:
   capture_cache:
     screenshots: true
     accessibility_trees: false
+    max_age_minutes: 30
 ```
 
-With this configuration a successful image cache write returns `screenshot_path`.
-Ask “Send me a screenshot of my screen” to receive it on an attachment-capable
-platform. The CLI can report the path. Set `accessibility_trees` to `true` to
-allow a truncated result to include an `elements_file` with the collected labels.
+`capture(mode="som", save_copy="image")` requests one window image. Use
+`save_copy="tree"` with tree retention enabled to request the collected labels.
+Hermes checks accessibility metadata for protected fields and asks the operator
+to confirm that the captured window contains no passwords, card numbers or
+resident registration numbers. A capture without accessibility metadata cannot
+be saved through this path. Content rendered only in pixels requires the operator's
+review. Successful writes return `screenshot_path` or `elements_file`.
+
+The gateway checks each served profile hourly and expires saved copies after
+`max_age_minutes` (1–1440 minutes, default 1440), including copies in legacy cache
+directories. A CLI-only session also expires old copies of the same kind when it
+writes a new one. If Hermes is stopped, cleanup resumes on the next applicable sweep.
+Use `hermes computer-use cache status` to inspect the current profile's copy IDs,
+sizes and ages. `hermes computer-use cache purge --id COPY_ID` removes one copy.
+Use `--kind image` or `--kind tree` to select a category, or omit both selectors
+to purge all computer-use copies in this profile. These commands read file metadata.
 The caches rotate on new writes with a target of 20 files of each type. Turning
 a setting off stops new copies. Existing cache files keep their previous
 lifecycle. Hermes passes computer-use frames to auxiliary vision in memory.

@@ -122,6 +122,18 @@ def _cu_perms_grant(args) -> None:
     sys.exit(request_permissions_grant())
 
 
+def _cu_cache(args):
+    import json
+    from tools.computer_use.cache import inspect_copies
+    try:
+        result = inspect_copies(kind=args.kind, copy_id=getattr(args, "id", None), purge=args.cache_action == "purge")
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2))
+    return 1 if result["errors"] else 0
+
+
 def build_computer_use_parser(subparsers) -> None:
     """Attach the ``computer-use`` subcommand to ``subparsers``."""
     computer_use_parser = subparsers.add_parser(
@@ -140,6 +152,13 @@ def build_computer_use_parser(subparsers) -> None:
             "(TCC, bundle identity, version, platform support, ...)\n"
             "in human-readable form.")
     computer_use_sub = computer_use_parser.add_subparsers(dest="computer_use_action")
+    cache = computer_use_sub.add_parser("cache", help="Inspect or remove this profile's computer-use capture copies")
+    cache_actions = cache.add_subparsers(dest="cache_action", required=True)
+    cache_status = cache_actions.add_parser("status", help="List opaque copy IDs, kinds, sizes and ages as JSON")
+    cache_purge = cache_actions.add_parser("purge", help="Delete selected capture copies, or all of this profile's copies")
+    for command in (cache_status, cache_purge):
+        command.add_argument("--kind", choices=("image", "tree"), help="Operate only on this kind of copy")
+    cache_purge.add_argument("--id", metavar="COPY_ID", help="Remove only the named copy from cache status")
 
     computer_use_install = computer_use_sub.add_parser(
         "install", help="Install or repair the cua-driver binary (macOS/Windows/Linux)")
@@ -194,7 +213,7 @@ def build_computer_use_parser(subparsers) -> None:
         computer_use_perms.print_help()
 
     _actions = {"install": _cu_install, "status": _cu_status, "doctor": _cu_doctor,
-                "permissions": _cu_permissions, "screen": _cu_screen}
+                "permissions": _cu_permissions, "screen": _cu_screen, "cache": _cu_cache}
 
     def cmd_computer_use(args):
         handler = _actions.get(getattr(args, "computer_use_action", None))

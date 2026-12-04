@@ -188,6 +188,11 @@ _PROPERTIES: dict[str, Any] = {
             "If withheld, proceed with the action receipt or ask the operator before inspecting that window."
         ),
     },
+    "save_copy": {
+        "type": "string", "enum": ["image", "tree"],
+        "description": "Only for an explicitly requested copy during action=capture. Requires the profile setting "
+                       "and one-time operator approval for this capture. Omit for ordinary screen analysis.",
+    },
 }
 
 COMPUTER_USE_SCHEMA: dict[str, Any] = {
