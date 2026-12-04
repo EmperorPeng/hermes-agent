@@ -9,6 +9,7 @@ import { $activeConnectionId } from '@/store/connections'
 import { $activeGatewayProfile } from '@/store/profile'
 import type { AdeleTaskStatus } from '../../../electron/adele-fleet-status'
 import { AdeleRunHistory } from './adele-run-history'
+import { AdeleReviewedDocument } from './adele-reviewed-document'
 import { AdelePresencePanel } from './adele-presence-panel'
 import { ListRow } from './primitives'
 
@@ -89,12 +90,13 @@ export function AdeleChatTaskPanel({ sessionId, ownerConnection, ownerProfile }:
   const profile = ownerProfile ?? activeProfile
   const identity = JSON.stringify([connection, profile, sessionId])
   return <div key={identity} className="grid gap-3">
-    <AdeleTaskStatusPanel chat={connection && profile && sessionId ? identity : undefined} />
+    <AdeleTaskStatusPanel chat={connection && profile && sessionId ? identity : undefined}
+      localProfile={connection === LOCAL_CONNECTION_ID ? profile : undefined} />
     {connection === LOCAL_CONNECTION_ID && profile && <AdelePresencePanel profile={profile} />}
   </div>
 }
 
-function AdeleTaskStatusPanel({ operatorControls = false, chat }: { operatorControls?: boolean; chat?: string }) {
+function AdeleTaskStatusPanel({ operatorControls = false, chat, localProfile }: { operatorControls?: boolean; chat?: string; localProfile?: string | null }) {
   const { locale } = useI18n()
   const copy = words[locale.startsWith('ko') ? 'ko' : 'en']
   const read = window.hermesDesktop?.readAdeleTaskStatus
@@ -186,6 +188,11 @@ function AdeleTaskStatusPanel({ operatorControls = false, chat }: { operatorCont
           onClick={() => void query(true)}>{copy.compare}</Button>}
       </div>
       <span role="status">{detail}</span>
+      {result?.state === 'available' && localProfile && result.documentProfile === localProfile &&
+        result.approvalEvent && result.targetScope && window.hermesDesktop?.reviewedAdeleDocument &&
+        <AdeleReviewedDocument key={JSON.stringify([result.targetScope, result.taskId, result.approvalEvent])}
+          selection={{ fleet: result.fleet, board: result.board, taskId: result.taskId, profile: localProfile,
+            approval: result.approvalEvent, scope: result.targetScope }} busy={checking || runBusy} onBusy={setRunBusy} />}
       {progress && <details>
         <summary>{copy.progress}{progress.state === 'available' ? ` · ${copy.attempts} ${progress.count}` : ''}</summary>
         {progress.state !== 'available' ? <p>{progress.state === 'unsupported' ? copy.unsupportedRun : copy.unknownRun}</p> :

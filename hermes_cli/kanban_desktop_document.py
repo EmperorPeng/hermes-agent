@@ -15,6 +15,10 @@ from hermes_cli.kanban_document_storage import reopen_receipt, save_document
 from hermes_cli.kanban_operator_review import _completion_receipt, fleet_board_path, review_digest
 
 
+class DocumentScopeError(PermissionError):
+    pass
+
+
 def original(request):
     return {k: v for k, v in request.items() if k not in ("desktop_profile", "approval_event_id")}
 
@@ -28,15 +32,41 @@ def valid_request(request):
             and re.fullmatch(r"[1-9][0-9]{0,15}", request["approval_event_id"]) is not None)
 
 
-def operate(root, home, policy, request, *, publish):
-    scope = policy["keys"][request["key_id"]].get("document_publication")
+def _scope(home, key, board, profile):
+    scope = key.get("document_publication") if isinstance(key, dict) else None
     if (not isinstance(scope, dict) or scope.get("gateway_home") != str(home.resolve())
-            or scope.get("profile") != request["desktop_profile"] or _owner() != request["desktop_profile"]
-            or scope.get("board") != request["board"] or "tenant" not in scope
+            or scope.get("profile") != profile or _owner() != profile
+            or scope.get("board") != board or "tenant" not in scope
             or (scope["tenant"] is not None and not isinstance(scope["tenant"], str))
             or (os.environ.get("HERMES_TENANT") and os.environ["HERMES_TENANT"] != scope["tenant"])
             or os.environ.get("HERMES_KANBAN_TASK")):
-        raise PermissionError("Document publication scope is unavailable")
+        raise DocumentScopeError("Document publication scope is unavailable")
+    return scope
+
+
+def available_profile(root, home, policy, board, task, approval):
+    from gateway.adele_stop_control import KANBAN_APPROVE_VERB
+    profile = _owner()
+    if not any(isinstance(key, dict) and key.get(KANBAN_APPROVE_VERB) is True and "document_publication" in key
+               for key in policy["keys"].values()):
+        return None
+    try:
+        with closing(sqlite3.connect(fleet_board_path(root, board).as_uri() + "?mode=ro", uri=True, timeout=0.5)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            row, binding, meta = _approved_review(conn, task, CONTRACT)
+            if binding["approval_event_id"] != approval or not row["handoff_digest"] or not meta["document_versions"].get("project_publication"):
+                return None
+            key_id = conn.execute("SELECT json_extract(payload,'$.decision.key_id') FROM task_events WHERE id=?", (approval,)).fetchone()[0]
+            key = policy["keys"].get(key_id)
+            scope = _scope(home, key, board, profile)
+            return profile if key.get(KANBAN_APPROVE_VERB) is True and row["tenant"] == scope["tenant"] else None
+    except (ValueError, KeyError, OSError, TypeError, RuntimeError, sqlite3.Error):
+        return None
+
+
+def operate(root, home, policy, request, *, publish):
+    scope = _scope(home, policy["keys"][request["key_id"]], request["board"], request["desktop_profile"])
     board, task, approval = request["board"], request["task_id"], int(request["approval_event_id"])
     path = fleet_board_path(root, board)
     digest = review_digest(original(request))

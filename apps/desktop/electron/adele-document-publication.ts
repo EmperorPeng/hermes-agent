@@ -1,0 +1,67 @@
+import { dialog, type BrowserWindow } from 'electron'
+import { completionDecision, invokeAdeleControl, selectedTarget, targetName, targetScope } from './adele-fleet-status'
+
+export interface DocumentSelection {
+  fleet: string; board: string; taskId: string; profile: string; approval: number; scope: string
+}
+export type DocumentResult = { state: 'canceled' | 'unconfirmed' | 'invalid_file' | 'target_changed' | 'denied' } |
+  { state: 'available'; uri: string; sha256: string; tenant: string | null; review: number; approval: number; saved: number | null;
+    copy: 'not_saved' | 'match' | 'changed' | 'missing' | 'unavailable' }
+
+export async function desktopDocument(userData: string, windowFor: () => BrowserWindow, action: 'inspect' | 'publish',
+  s: DocumentSelection, language: unknown): Promise<DocumentResult> {
+  if (!['inspect', 'publish'].includes(action) || !s || !targetName(s.profile) || !targetName(s.taskId) ||
+      !targetName(s.fleet) || typeof s.board !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(s.board) ||
+      !Number.isSafeInteger(s.approval) || s.approval <= 0) { return { state: 'invalid_file' } }
+  const target = await selectedTarget(userData)
+  if ('state' in target || targetScope(target) !== s.scope || target.fleet_id !== s.fleet) { return { state: 'target_changed' } }
+  const ko = language === 'ko'
+  const picked = await dialog.showOpenDialog(windowFor(), { properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }],
+    title: ko ? '검수한 DOCX의 서명 완료 승인 파일 선택' : 'Select the signed completion approval for the reviewed DOCX' })
+  if (picked.canceled || picked.filePaths.length !== 1) { return { state: 'canceled' } }
+  let decision: Awaited<ReturnType<typeof completionDecision>>
+  try { decision = await completionDecision(picked.filePaths[0], s.fleet, s.board, s.taskId) }
+  catch { return { state: 'invalid_file' } }
+  const body = JSON.stringify({ ...decision.signed, desktop_profile: s.profile, approval_event_id: String(s.approval) })
+  async function invoke(kind: 'document-inspect' | 'document-publish'): Promise<DocumentResult> {
+    const current = await selectedTarget(userData)
+    if ('state' in current || targetScope(current) !== s.scope) { return { state: 'target_changed' } }
+    windowFor()
+    const { code, envelope } = await invokeAdeleControl(current, kind, [], decision.requestId, body)
+    if (code !== 0) {
+      return { state: envelope.outcome === 'rejected' && envelope.code === 'operator_not_authorized' ? 'denied' : 'unconfirmed' }
+    }
+    const r = envelope.result
+    const published = kind === 'document-publish'
+    if (envelope.outcome !== (published ? 'accepted' : 'available') || r?.state !== 'available' || r.fleet_id !== s.fleet ||
+        r.profile !== s.profile || r.board !== s.board || r.task_id !== s.taskId || r.approval_event_id !== s.approval ||
+        r.request_id !== decision.requestId || r.decision_sha256 !== decision.digest || !Number.isSafeInteger(r.review_event_id) ||
+        r.review_event_id <= 0 || r.review_event_id >= s.approval || typeof r.uri !== 'string' || r.uri.length > 16384 ||
+        !/^file:\/\/\/[!-~]+$/i.test(r.uri) || !/\.docx$/i.test(r.uri) ||
+        typeof r.output_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.output_sha256) ||
+        !(r.tenant === null || (typeof r.tenant === 'string' && r.tenant.length <= 256 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(r.tenant)))) {
+      return { state: 'unconfirmed' }
+    }
+    if (!(r.copy === 'not_saved' && !published && r.save_event_id === null) &&
+        !(['match', 'changed', 'missing', 'unavailable'].includes(r.copy) && Number.isSafeInteger(r.save_event_id) && r.save_event_id > s.approval)) {
+      return { state: 'unconfirmed' }
+    }
+    return { state: 'available', uri: r.uri, sha256: r.output_sha256, tenant: r.tenant, review: r.review_event_id,
+      approval: s.approval, saved: r.save_event_id, copy: r.copy }
+  }
+  try {
+    const before = await invoke('document-inspect')
+    if (action === 'inspect' || before.state !== 'available' || before.saved !== null) { return before }
+    const choice = await dialog.showMessageBox(windowFor(), { type: 'question', defaultId: 0, cancelId: 0,
+      buttons: ko ? ['돌아가기', '승인된 위치에 저장'] : ['Go back', 'Save to approved destination'],
+      message: ko ? '서명 승인한 DOCX를 이 위치에 저장할까요?' : 'Save this signed, reviewed DOCX to this destination?',
+      detail: [[s.fleet, s.profile, s.board, before.tenant ?? (ko ? '(기본 테넌트)' : '(default tenant)'), s.taskId].join(' / '),
+        (ko ? '검수 / 승인  ' : 'Review / approval  ') + before.review + ' / ' + before.approval,
+        before.uri, 'SHA-256  ' + before.sha256].join('\n') })
+    if (choice.response !== 1) { return { state: 'canceled' } }
+    const saved = await invoke('document-publish')
+    if (saved.state === 'available' && (saved.uri !== before.uri || saved.sha256 !== before.sha256 ||
+        saved.review !== before.review || saved.tenant !== before.tenant)) { return { state: 'unconfirmed' } }
+    return saved
+  } catch { return { state: 'unconfirmed' } }
+}
