@@ -263,7 +263,7 @@ class _CaptureMixin:
             args["tree_format"] = "elements"
         return args
 
-    def _capture_vision(self) -> tuple[Optional[str], Optional[str], list[UIElement], str]:
+    def _capture_vision(self, *, window_state_only: bool = False) -> tuple[Optional[str], Optional[str], list[UIElement], str]:
         """Pixels only, ``elements`` always empty: ``(png_b64, mime, [], window_title)``. Drivers advertising the
         cheaper standalone ``screenshot`` tool use it; current drivers folded PNG capture into ``get_window_state``
         (tree DISCARDED here). Before discovery ran we still try ``screenshot`` first and fall back, so the path
@@ -273,7 +273,7 @@ class _CaptureMixin:
         args.pop("tree_format", None)
         if self._session.supports_input_value("get_window_state", "include_accessibility_tree", False):
             args["include_accessibility_tree"] = False
-        if self._session._has_tool("screenshot") or not self._session.capabilities_discovered:
+        if not window_state_only and (self._session._has_tool("screenshot") or not self._session.capabilities_discovered):
             png_b64, image_mime_type = _image_from_tool_result(self._call_capture_tool("screenshot", {
                 "window_id": self._active_window_id, "format": "jpeg", "quality": 85, "session": self._session_id}))
         if not png_b64:
@@ -317,8 +317,16 @@ class _CaptureMixin:
         pixels = (None, None) if mode == "ax" else _image_from_tool_result(gws_out)
         return *pixels, elements, window_title
 
+    def capture_follow_up(self, mode: str, *, pid: int, window_id: int) -> Optional[CaptureResult]:
+        # The standalone screenshot RPC accepts a window handle without a process ID.
+        # Use only a window-state RPC whose live schema supports the full checked identity.
+        if not all(self._session.supports_input_value("get_window_state", key, value)
+                   for key, value in (("pid", pid), ("window_id", window_id))):
+            return None
+        return self.capture(mode=mode, pid=pid, window_id=window_id, window_state_only=True)
+
     def capture(self, mode: str = "som", app: Optional[str] = None, pid: Optional[int] = None,
-                window_id: Optional[int] = None) -> CaptureResult:
+                window_id: Optional[int] = None, *, window_state_only: bool = False) -> CaptureResult:
         """Capture the frontmost on-screen window or an exact known target: `list_windows` +
         `get_window_state` (ax/som) or `screenshot` (vision). Only the structured
         ``structuredContent.windows`` shape is supported."""
@@ -341,7 +349,7 @@ class _CaptureMixin:
         if app or not self._last_app:
             self._last_app = app_name or app or ""
         png_b64, image_mime_type, elements, window_title = (
-            self._capture_vision() if mode == "vision" else self._capture_window_state(mode))
+            self._capture_vision(window_state_only=window_state_only) if mode == "vision" else self._capture_window_state(mode))
         if mode == "vision" and not png_b64:
             return self._failed_capture(mode, "The driver returned no inline screenshot. Try an accessibility capture.")
         png_bytes_len, width, height = _png_metrics(png_b64, 0, 0) if png_b64 else (0, 0, 0)

@@ -760,10 +760,12 @@ def _maybe_follow_capture(backend: ComputerUseBackend, res: ActionResult, do_cap
         return json.dumps({**_action_payload(res), "follow_up_capture": "withheld"})
     fence()
     try:
-        cap = backend.capture(mode=_capture_after_mode(), **target)
+        cap = backend.capture_follow_up(mode=_capture_after_mode(), **target)
     except Exception as e:
         logger.warning("follow-up capture failed (%s)", type(e).__name__)
         return _text_response(res)
+    if cap is None:
+        return json.dumps({**_action_payload(res), "follow_up_capture": "withheld"})
     fence()  # a frame taken after a takeover never reaches the dedup cache nor the model
     resp, payload = _capture_response(cap, session_id=session_id), _action_payload(res)
     if isinstance(resp, dict) and resp.get("_multimodal"):
