@@ -1123,9 +1123,9 @@ def _decision(status, should_continue: bool, prompt: Optional[str], verdict: str
             "verdict": verdict, "reason": reason, "message": message}
 
 
-_JUDGE_CONFIG_HINT = (
-    "~/.hermes/config.yaml:\n  auxiliary:\n    goal_judge:\n      provider: {provider}\n      model: {model}\n"
-    "Then /goal resume to continue."
+_LOCAL_JUDGE_CONFIG_HINT = (
+    "Check the loopback endpoint and installed model under auxiliary.goal_judge in this profile. "
+    "Then use /goal resume."
 )
 
 
@@ -1614,12 +1614,17 @@ class GoalManager:
                 return self._budget_pause(state, "gate_failed", gate_decision.get("reason", ""), note=" (a quality gate is still failing)")
             return gate_decision
 
-        verdict, reason, parse_failed, wait_directive, transport_failed = judge_goal(
-            state.goal, last_response, subgoals=state.subgoals or None, background_processes=background_processes,
-            contract=state.contract if state.has_contract() else None, active_delegations=active_delegations,
-        )
+        # The post-turn judge may see process commands and recent output. Its own
+        # automatic request is separate from the user's selected conversation model.
+        with local_model_scope():
+            verdict, reason, parse_failed, wait_directive, transport_failed = judge_goal(
+                state.goal, last_response, subgoals=state.subgoals or None, background_processes=background_processes,
+                contract=state.contract if state.has_contract() else None, active_delegations=active_delegations,
+            )
         state.last_verdict = verdict
         state.last_reason = reason
+        if verdict == "deferred":
+            return self._pause_decision(reason, verdict, reason, f"Goal paused. {reason} {_LOCAL_JUDGE_CONFIG_HINT}")
         # Parse failures reset on any usable reply INCLUDING transport errors, so a flaky network
         # doesn't trip the auto-pause meant for bad judge models; transport failures are counted
         # separately because persistent API errors (401, DNS) mean a broken config.
@@ -1658,17 +1663,15 @@ class GoalManager:
         n_tx, n_parse = state.consecutive_transport_failures, state.consecutive_parse_failures
         if n_tx >= DEFAULT_MAX_CONSECUTIVE_TRANSPORT_FAILURES:
             return self._pause_decision(
-                f"judge API unreachable {n_tx} turns in a row (check auxiliary.goal_judge provider/key in config.yaml)",
+                f"local goal judge unreachable {n_tx} turns in a row",
                 "continue", reason,
-                f"⏸ Goal paused — judge API returned errors ({n_tx} turns). Check the goal_judge provider/key in "
-                + _JUDGE_CONFIG_HINT.format(provider="deepseek", model="deepseek-flash"),
+                f"⏸ Goal paused — local judge returned errors ({n_tx} turns). {_LOCAL_JUDGE_CONFIG_HINT}",
             )
         if n_parse >= DEFAULT_MAX_CONSECUTIVE_PARSE_FAILURES:
             return self._pause_decision(
                 f"judge model returned unparseable output {n_parse} turns in a row", "continue", reason,
                 f"⏸ Goal paused — the judge model ({n_parse} turns) isn't returning the required JSON verdict. "
-                "Route the judge to a stricter model in "
-                + _JUDGE_CONFIG_HINT.format(provider="openrouter", model="google/gemini-3-flash-preview"),
+                + _LOCAL_JUDGE_CONFIG_HINT,
             )
 
         if state.turns_used >= state.max_turns:

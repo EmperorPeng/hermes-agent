@@ -191,17 +191,18 @@ Typical flow: the agent pushes a PR, starts a CI watcher with `terminal(backgrou
 
 ### The judge
 
-After every turn, Hermes calls an auxiliary model with:
+After a goal turn passes its quality gates, Hermes calls a local auxiliary model with:
 
 - The standing goal text
 - The agent's most recent final response (last ~4 KB of text)
+- Any completion contract, subgoals, and available background-process context for the session, including command and recent output previews
 - A system prompt telling the judge to reply with strict one-line JSON: `{"verdict": "done" | "blocked" | "continue" | "wait", "reason": "<one-sentence rationale>"}` (wait verdicts add `wait_on_session` / `wait_on_pid` / `wait_for_seconds`; the legacy `{"done": <bool>, "reason": "..."}` shape is still accepted)
 
 The judge is deliberately conservative: it marks a goal `done` only when the response **explicitly** confirms the goal is complete, when the final deliverable is clearly produced. A goal the agent explains is **unachievable** (impossible, out of scope, needs user input) gets a `blocked` verdict instead — never `done`: the goal **pauses** with the judge's reason (`🚫 Goal judged unachievable — paused`), so you can re-scope it with `/goal <text>` or override with `/goal resume` rather than burning budget or having an impossible task waved through as complete.
 
 ### Fail-open semantics
 
-If the judge errors (network blip, malformed response, unavailable aux client), Hermes treats the verdict as `continue` — a broken judge never wedges progress. The **turn budget** is the real backstop.
+If the configured judge route fails the local model policy, Hermes pauses the goal immediately. Set a local judge and use `/goal resume` to continue. Transient errors on an admitted local route and malformed responses use the existing retry limits and turn budget.
 
 ### Turn budget
 
@@ -247,16 +248,17 @@ goals:
 
 ### Choosing the judge model
 
-The judge uses the `goal_judge` auxiliary task. By default it resolves to your main model (see [Auxiliary Models](../configuration.md#auxiliary-models)). If you want to route the judge to a cheap fast model to keep costs down, add an override:
+Automatic judgments use `auxiliary.goal_judge`. They can inherit a compatible local main model. To use a separate judge, configure the loopback address and the model served there. For example:
 
 ```yaml
 auxiliary:
   goal_judge:
-    provider: openrouter
-    model: google/gemini-3-flash-preview
+    provider: custom
+    base_url: http://127.0.0.1:8080/v1
+    model: your-installed-model
 ```
 
-The judge call is small (~200 output tokens) and runs once per turn, so a cheap fast model is usually the right call.
+The conversation itself uses the model selected for that session.
 
 ## Example walkthrough
 
