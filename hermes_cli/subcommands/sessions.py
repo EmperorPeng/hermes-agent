@@ -152,7 +152,7 @@ def build_sessions_parser(subparsers, *, cmd_sessions: Callable) -> None:
     _add_session_filter_args(
         sessions_prune, "Delete sessions older than AGE — days if bare number, or a duration "
         "like '5h'/'2d'/'1w', or an ISO timestamp (bare prune with no filters "
-        "defaults to 90 days; any filter matches all ages)")
+        "defaults to 365 days; any filter matches all ages)")
     _flag(sessions_prune, "--include-archived",
         help="Also delete archived sessions (excluded by default)")
     _flag(sessions_prune, "--include-pinned",

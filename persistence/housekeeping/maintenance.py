@@ -11,6 +11,8 @@ from dataclasses import dataclass, fields
 from datetime import timedelta
 from typing import Mapping, Optional, Protocol, Sequence, runtime_checkable
 
+from session_rules.activity import DEFAULT_SESSION_RETENTION_DAYS
+
 from ..conversation.messages import TranscriptRow
 from ..core.identity import JsonValue, SessionId
 
@@ -320,7 +322,7 @@ class TreeServeFacts:
 class SessionMaintenance(Protocol):
     """Maintenance verbs on the handle's bound profile; see the module docstring for the prune selection."""
 
-    def prune_sessions(self, older_than_days: Optional[float] = 90, source: Optional[str] = None, *, criteria: PruneCriteria = PruneCriteria(), exclude_active_write_guards: bool = False, media_root: str) -> PruneResult:
+    def prune_sessions(self, older_than_days: Optional[float] = DEFAULT_SESSION_RETENTION_DAYS, source: Optional[str] = None, *, criteria: PruneCriteria = PruneCriteria(), exclude_active_write_guards: bool = False, media_root: str) -> PruneResult:
         """Delete the ended rows the whole-lineage selection matches, in one write: a compression ancestor is kept while any continuation after it is not selected; with ``exclude_active_write_guards`` a row under a live turn lease or compression lock is skipped (expired guards are reclaimed); a row whose ledger holds work is skipped; deleted ids are retired. Children of deleted rows are detached, never cascaded. ``criteria.include_open`` raises ``ValueError``. ``media_root`` as for ``SessionRepository.delete``."""
         ...
 

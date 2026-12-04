@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from session_rules.activity import DEFAULT_SESSION_RETENTION_DAYS
+
 from persistence import STORE_FAILURES
 
 logger = logging.getLogger(__name__)
@@ -113,10 +115,10 @@ def _effective_sessions(home: Optional[Path]) -> Optional[dict]:
 def _retention_days(sessions: dict) -> int:
     """Same coercion maintenance applies (``int(...)``); an unusable value reads as the default."""
     try:
-        days = int(sessions.get("retention_days", 90))
+        days = int(sessions.get("retention_days", DEFAULT_SESSION_RETENTION_DAYS))
     except (TypeError, ValueError):
-        return 90
-    return days if days >= 0 else 90
+        return DEFAULT_SESSION_RETENTION_DAYS
+    return days if days >= 0 else DEFAULT_SESSION_RETENTION_DAYS
 
 
 def undecided(home: Optional[Path] = None) -> bool:

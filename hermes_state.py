@@ -20,6 +20,7 @@ import warnings as _warnings
 import weakref as _weakref
 from contextlib import ExitStack as _ExitStack
 from pathlib import Path as _Path
+from session_rules.activity import DEFAULT_SESSION_RETENTION_DAYS as _RETENTION_DAYS
 
 if _typing.TYPE_CHECKING:
     from pathlib import Path
@@ -508,7 +509,7 @@ class _SessionDB:
 
     @_held
     def prune_sessions(
-        self, older_than_days: "Optional[float]" = 90, source: "Optional[str]" = None,
+        self, older_than_days: "Optional[float]" = _RETENTION_DAYS, source: "Optional[str]" = None,
         sessions_dir: "Optional[Path]" = None, exclude_active_write_guards: "bool" = False,
         deleted_ids: "Optional[list]" = None, **filters: "Any",
     ) -> "int":
