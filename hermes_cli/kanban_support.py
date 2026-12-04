@@ -9,6 +9,7 @@ from hermes_cli.kanban_commitments import _identity, _text, detail
 
 
 SOURCES = ("microsoft", "internal", "test", "community", "customer-environment", "past-case")
+DOCUMENTED_PRECEDENCE = {"microsoft": 1, "internal": 2, "test": 3}
 KINDS = ("inquiry", "hypothesis", "evidence", "attempt", "missing-information", "risk",
          "resume", "resolution", "reopen", "reply-draft")
 
@@ -122,9 +123,8 @@ def support_status(conn, task_id, tenant):
     for entry in entries:
         if entry["kind"] == "evidence" and "claim" in entry:
             groups.setdefault(entry["claim"], []).append(entry)
-    precedence = {"microsoft": 1, "internal": 2, "test": 3}
     evidence = {claim: [{"entry_id": row["id"], "source_type": row["source_type"],
-                         "documented_precedence": precedence.get(row["source_type"])}
+                         "documented_precedence": DOCUMENTED_PRECEDENCE.get(row["source_type"])}
                         for row in rows] for claim, rows in groups.items()}
     from hermes_cli.kanban_support_crm import crm_status
     return {"task_id": task_id, "tenant": tenant, "card_status": case["status"], "sources": case["sources"],
