@@ -1104,6 +1104,7 @@ def _stamp_api_content_sidecar(
     _turn_user_msg = messages[current_turn_user_idx]
     live_content = _turn_user_msg.get("content")
     from agent.session_persistence import _persist_lock, durable_user_row_content
+    from agent.redaction.transcript import transcript_value
     # Match the row the flush wrote (persist override = clean transcript), not the live bytes.
     durable_content, _api_content = durable_user_row_content(
         agent, _turn_user_msg, live_content,
@@ -1135,12 +1136,14 @@ def _stamp_api_content_sidecar(
         _store = agent_interface(agent)
         _db = _store.messages if _store is not None else _db
         try:
+            stored_content = transcript_value(durable_content)
+            stored_api_content = transcript_value(_api_content)
             if isinstance(_row_id, int):
-                _db.set_message_api_content(agent.session_id, _row_id, durable_content, _api_content)
+                _db.set_message_api_content(agent.session_id, _row_id, stored_content, stored_api_content)
             else:
                 # Compacted copies carry no row id; positional is safe only because
                 # archive_and_compact just made this message the newest active user row.
-                _db.set_latest_user_api_content(agent.session_id, durable_content, _api_content)
+                _db.set_latest_user_api_content(agent.session_id, stored_content, stored_api_content)
         except Exception:
             logger.warning("api_content backfill failed for session=%s", agent.session_id or "none", exc_info=True)
 
@@ -1168,6 +1171,7 @@ def _append_multimodal_context(
         return
     from agent.session_persistence import _persist_lock
     from session_rules.turns import _durable_content
+    from agent.redaction.transcript import transcript_value
 
     with _persist_lock(agent):
         _row_id = turn_user_msg.get("_row_id")
@@ -1180,7 +1184,9 @@ def _append_multimodal_context(
         _in_place_compacted = preflight_compressed and bool(getattr(agent, "_last_compaction_in_place", False))
         content = turn_user_msg["content"] if _in_place_compacted else _durable_content(turn_user_msg["content"])
         try:
-            _db.set_user_message_content(agent.session_id, _row_id, content, typed_ask_fields(turn_user_msg))
+            _db.set_user_message_content(
+                agent.session_id, _row_id, transcript_value(content), transcript_value(typed_ask_fields(turn_user_msg)),
+            )
         except Exception:
             logger.warning("multimodal context backfill failed for session=%s", agent.session_id or "none", exc_info=True)
 

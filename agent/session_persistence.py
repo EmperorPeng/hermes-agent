@@ -23,6 +23,7 @@ from agent.message_metadata import (
 )
 from session_rules.turns import message_uid_or_none, _durable_content, _is_ephemeral_scaffolding
 from agent.transcript_repair import sync_flushed_message_markers
+from agent.redaction.transcript import transcript_value
 from persistence.conversation.messages import NewMessage, RowDisposition
 from session_rules.turns import _EPHEMERAL_SCAFFOLDING_FLAGS, _IMAGE_PART_TYPES
 
@@ -212,6 +213,10 @@ def _db_flush_row(agent, msg: dict, is_current_turn_user: bool) -> dict[str, Any
         "platform_message_id": msg.get("platform_message_id") or msg.get("message_id"),
         "observed": bool(msg.get("observed")),
     }
+    # Filter only the durable copy. Tool execution and the current provider request
+    # still use the live message. All flush destinations share this projection.
+    for field in ("content", "api_content", "tool_calls", "display_metadata", *_ROW_REASONING_KEYS):
+        row[field] = transcript_value(row[field])
     if isinstance(msg.get("_row_id"), int):
         row["_row_id"] = msg["_row_id"]
     # The merge witness rides on the survivor's row (an owned column: a row-addressed rewrite of the

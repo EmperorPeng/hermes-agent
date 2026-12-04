@@ -1,0 +1,53 @@
+"""Credential filtering for durable conversation payloads."""
+import json
+from typing import Any
+
+from agent.redact import is_secret_field_name, redact_for_egress
+
+
+_MASK = "[redacted]"
+_CREDENTIAL_HEADERS = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"}
+
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise _DuplicateKey
+    return obj
+
+
+def transcript_value(value: Any, *, _depth: int = 0) -> Any:
+    """Return a storage copy, preserving clean JSON argument strings byte for byte."""
+    if _depth >= 64:
+        return _MASK
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            safe_key = key
+            if isinstance(key, str):
+                safe_key = redact_for_egress(key, urls=True, keep_phone_numbers=True)
+                if item is not None and (is_secret_field_name(key) or key.casefold() in _CREDENTIAL_HEADERS):
+                    result[safe_key] = _MASK
+                    continue
+            result[safe_key] = transcript_value(item, _depth=_depth + 1)
+        return result
+    if isinstance(value, (list, tuple)):
+        return [transcript_value(item, _depth=_depth + 1) for item in value]
+    if not isinstance(value, str):
+        return value
+    if value.lstrip().startswith(("{", "[")):
+        try:
+            parsed = json.loads(value, object_pairs_hook=_unique_object)
+        except (_DuplicateKey, RecursionError):
+            # A normal decode could silently discard the credential-bearing occurrence.
+            return "null"
+        except ValueError:
+            pass  # Free-form transcript text can also begin with a bracket.
+        else:
+            safe = transcript_value(parsed, _depth=_depth + 1)
+            return value if safe == parsed else json.dumps(safe, ensure_ascii=False)
+    return redact_for_egress(value, urls=True, keep_phone_numbers=True)
