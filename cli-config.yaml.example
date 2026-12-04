@@ -425,6 +425,8 @@ kanban:
   #   example: "11111111-1111-1111-1111-111111111111"
   # outlook_work_organizations:
   #   example: "11111111-1111-1111-1111-111111111111"
+  # document_copy_organizations:
+  #   example: "11111111-1111-1111-1111-111111111111"
   # teams_work_organizations:
   #   example: "11111111-1111-1111-1111-111111111111"
   # Optional trusted CRM bridge for verified customer replies (one route per tenant).

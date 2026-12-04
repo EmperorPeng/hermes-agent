@@ -84,9 +84,12 @@ def _source_key(origin):
 
 
 def _project_copies(conn, task_id, filing):
+    from hermes_cli.kanban_document_copies import linked_copies
+    from hermes_cli.kanban_operator_review import document_handoff_digest
     # Include prior versioned filenames when looking for documents in need of revision.
     rows = conn.execute(
-        "SELECT s.payload, r.metadata FROM task_events s JOIN task_events a "
+        "SELECT s.id,s.payload,r.metadata,r.id,r.summary,t.title,t.tenant,json_extract(a.payload,'$.document_handoff_sha256') "
+        "FROM task_events s JOIN tasks t ON t.id=s.task_id JOIN task_events a "
         "ON a.task_id=s.task_id AND a.id=json_extract(s.payload,'$.approval_event_id') "
         "AND a.kind='operator_completion_approved' JOIN task_events e ON e.task_id=a.task_id AND e.run_id=a.run_id "
         "AND e.id=json_extract(a.payload,'$.review_event') AND e.id=json_extract(s.payload,'$.review_event_id') "
@@ -94,16 +97,24 @@ def _project_copies(conn, task_id, filing):
         "WHERE s.task_id=? AND s.kind='document_saved'", (task_id,),
     )
     copies = {}
-    for receipt_data, metadata in rows:
+    for save_id, receipt_data, metadata, run_id, summary, title, tenant, digest in rows:
+        if digest and digest != document_handoff_digest({"id": task_id, "title": title, "tenant": tenant},
+                                                       {"id": run_id, "summary": summary, "metadata": metadata}):
+            continue
         versions = json.loads(metadata)["document_versions"]
         previous = versions.get("filing") or {}
         if any(previous.get(key) != filing[key] for key in ("customer", "project", "tenant")):
             continue
-        receipt = json.loads(receipt_data)
+        receipt = {**json.loads(receipt_data), "save_event_id": save_id}
         if receipt["output"] == versions["output"]:
             key = _source_key({"uri": receipt["uri"]})
             if key:
                 copies.setdefault(key, set()).add(versions["output"]["sha256"])
+            if digest:
+                for link in linked_copies(conn, task_id, receipt):
+                    remote = _source_key(link["origin"])
+                    if remote:
+                        copies.setdefault(remote, set()).add(link["sha256"])
     return copies
 
 
@@ -130,6 +141,16 @@ def dependents(conn, task_id, tenant, attachment_id):
         key = _source_key(file.get("origin"))
         origins = {key: {file["sha256"]}} if key else {}
         reference = {"role": role, "attachment_id": attachment_id, "sha256": file["sha256"]}
+        if key:
+            # Expand only from a publication where this exact revision was observed at this location.
+            for card, target in project_reviews(conn, tenant, filing["customer"], filing["project"]):
+                if not target.get("output"):
+                    continue
+                copies = _project_copies(conn, card["task_id"], filing)
+                if file["sha256"] in copies.get(key, ()):
+                    for alias, hashes in copies.items():
+                        if file["sha256"] in hashes:
+                            origins.setdefault(alias, set()).add(file["sha256"])
     matches = []
     if origins:
         for card, target in project_reviews(conn, tenant, filing["customer"], filing["project"]):

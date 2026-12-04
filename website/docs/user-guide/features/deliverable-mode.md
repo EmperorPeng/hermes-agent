@@ -383,6 +383,19 @@ within the signed customer and project. They distinguish identical bytes from an
 revision at that source. A zero `traceable_origins` count means the board has no recorded
 location it can use for that reference. This lookup does not contact the source service.
 
+For a DOCX synced to OneDrive or SharePoint, select a drive item from `find-drive-sources`
+and a local save event from `document-status`. Configure `kanban.document_copy_organizations`
+for a board tenant alias, or use the Microsoft Entra organization GUID as the tenant. Using
+the existing delegated Graph token pipe, run
+`hermes kanban link-document-copy PRODUCTION_ID DRIVE_ID ITEM_ID --etag ETAG --saved-event ID --tenant TENANT`.
+The command reopens the local signed publication and downloads the selected revision for a
+byte comparison. It records the item identity, eTag, organization and matched SHA-256.
+The files remain at their original locations.
+
+`document-dependents` also finds project handoffs that cited the verified drive item.
+`document-status --check-drive-sources` compares the linked revision with the current
+drive item. A later eTag change flags that copy for review even when its filename is unchanged.
+
 New document reviews include a `production_recipe`. A selected DOCX or DOTX template uses
 `docx_template.py`. With other reference materials, `docx_create.py` builds the editable
 document from structured content. When the plan requires Word or LibreOffice rendering,
