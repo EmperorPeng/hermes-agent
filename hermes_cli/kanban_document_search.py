@@ -7,16 +7,19 @@ from hermes_cli.kanban_document_library import cited_files, project_reviews
 from hermes_cli.kanban_document_review import PLAN_CONTRACT, _approved_review, _attachment_version, _read_docx, _task_directory
 
 
+def paragraph_text(paragraph, ns):
+    content = "".join((node.text or "") if node.tag == ns + "t" else " " for node in paragraph.iter()
+                      if node.tag in (ns + "t", ns + "tab", ns + "br", ns + "cr"))
+    return kb.redact_review_value(" ".join(content.split()))
+
+
 def _paragraphs(conn, task_id, version):
     current, size, data = _attachment_version(conn, _task_directory(conn, task_id), version["attachment_id"], output=False)
     if (size != current["size"] or any(current[key] != version[key] for key in ("size", "sha256", "filename"))):
         raise ChangedDocument
     body, ns = _read_docx(data)
     for number, paragraph in enumerate(body.iter(ns + "p"), 1):
-        content = "".join((node.text or "") if node.tag == ns + "t" else " " for node in paragraph.iter()
-                          if node.tag in (ns + "t", ns + "tab", ns + "br", ns + "cr"))
-        text = kb.redact_review_value(" ".join(content.split()))
-        yield number, text
+        yield number, paragraph_text(paragraph, ns)
 
 
 class ChangedDocument(ValueError):

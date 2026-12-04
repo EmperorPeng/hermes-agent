@@ -72,6 +72,16 @@ KANBAN_SEARCH_PROJECT_PASSAGES_SCHEMA = _schema(
      "limit": _prop("integer", "Maximum matching documents, 1 to 100."), "before": _prop("integer", "next_before from a prior page.")},
     ["customer", "project", "query"])
 
+KANBAN_CITE_PROJECT_PASSAGE_SCHEMA = _schema(
+    "kanban_cite_project_passage", "Attach a selected kanban_search_project_passages result to an open document "
+    "plan in the same customer project. Include the returned attachment_id in the plan's source_attachment_ids.",
+    {"task_id": _prop("string", "Open destination document plan."), "tenant": _prop("string", "Current tenant."),
+     "customer": _prop("string", "Signed filing customer."), "project": _prop("string", "Signed filing project."),
+     "source_task_id": _prop("string", "Signed search result card."), "approval_event_id": _prop("integer", "Result approval."),
+     "attachment_id": _prop("integer", "Word attachment in the selected result."), "sha256": _prop("string", "File digest."),
+     "paragraph": _prop("integer", "One-based search result paragraph."), "excerpt": _prop("string", "Exact selected quote.")},
+    ["task_id", "customer", "project", "source_task_id", "approval_event_id", "attachment_id", "sha256", "paragraph", "excerpt"])
+
 KANBAN_PUBLISH_DOCUMENT_SCHEMA = _schema(
     "kanban_publish_document", "Publish a DOCX whose signed production review includes project_publication. "
     "Uses only the exact signed destination and output revision; returns its save receipt.",

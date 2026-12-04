@@ -97,6 +97,10 @@ def save_document(conn, task_id: str, directory: str | None, *, project_route: b
             if existing:
                 # A replay returns its receipt even if the operator later moved or deleted the copy.
                 return {**json.loads(existing[1]), "save_event_id": existing[0]}
+        if citations := metadata["document_versions"].get("project_citations"):
+            from hermes_cli.kanban_document_citations import citation_status
+            if any(citation_status(conn, item, filing) != "match" for item in citations):
+                raise ValueError("Review the changed or unavailable project citation before publishing the DOCX")
         current, size, data = _attachment_version(conn, _task_directory(conn, task_id),
                                                   expected["attachment_id"], output=True)
         if current != expected or size != expected["size"]:
