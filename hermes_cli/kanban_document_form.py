@@ -1,7 +1,16 @@
-"""Operator-selected Word form elements for a signed official document plan."""
+"""Signed document design requirements and their production review evidence."""
 
 
-def official_form_policy(policy: dict) -> dict:
+def document_form_policy(policy: dict, render_engine) -> dict:
+    if isinstance(policy, dict) and policy.get("kind") == "purpose-designed":
+        if set(policy) != {"kind", "design_brief"}:
+            raise ValueError("A purpose-designed plan needs kind and design_brief")
+        brief = policy["design_brief"]
+        if not isinstance(brief, str) or not brief.strip() or len(brief) > 2000:
+            raise ValueError("Describe the design purpose in 1 to 2000 characters")
+        if render_engine not in ("word", "libreoffice"):
+            raise ValueError("Select a render_engine to review the purpose-designed document")
+        return {"kind": "purpose-designed", "design_brief": brief.strip()}
     if not isinstance(policy, dict) or set(policy) != {"kind", "required_elements"} or policy["kind"] != "official":
         raise ValueError("An official form policy requires kind=official and required_elements")
     elements = policy["required_elements"]
@@ -21,6 +30,19 @@ def official_form_policy(policy: dict) -> dict:
             raise ValueError("List each required form element once")
         normalized.append(item)
     return {"kind": "official", "required_elements": normalized}
+
+
+def document_design_review(review, page_count: int) -> dict:
+    if not isinstance(review, dict) or set(review) != {"pages", "finding"}:
+        raise ValueError("Submit design_review.pages and a finding against the signed design brief")
+    pages, finding = review["pages"], review["finding"]
+    if (not isinstance(pages, list) or not pages
+            or any(type(page) is not int or not 1 <= page <= page_count for page in pages)
+            or len(set(pages)) != len(pages)):
+        raise ValueError("Identify distinct page numbers from the submitted render for the design finding")
+    if not isinstance(finding, str) or not finding.strip() or len(finding) > 2000:
+        raise ValueError("Describe the observed design result in 1 to 2000 characters")
+    return {"pages": sorted(pages), "finding": finding.strip()}
 
 
 def check_form_elements(body, ns, elements):

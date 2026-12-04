@@ -180,11 +180,19 @@ def start_document(conn, plan_id: str, *, assignee: str | None, author: str) -> 
                 "Inspect the page images and attach preview.pdf and render.json to this production card. "
                 "In metadata.document.render include pdf_attachment_id and receipt_attachment_id."
             )
-        if form_policy := inputs.get("form_policy"):
+        form_policy = inputs.get("form_policy", {})
+        if form_policy.get("kind") == "official":
             body += (
                 f" Use the company template (attachment {template_id}) as the base for this official DOCX. "
                 "Preserve the required Word form elements listed in the approved plan's document-status: "
                 + json.dumps(form_policy["required_elements"], ensure_ascii=False) + "."
+            )
+        elif form_policy.get("kind") == "purpose-designed":
+            body += (
+                " Design the document for the purpose stated in the signed brief: "
+                + form_policy["design_brief"]
+                + "\nInspect the rendered pages against that brief. Include the relevant page numbers "
+                "and a concrete observation in metadata.document.design_review.pages and .finding."
             )
         child = kb.create_task(conn, title=f"Produce DOCX: {plan['title']}", body=body,
                                assignee=assignee, created_by=author, parents=(plan_id,), creator_task_id=plan_id,
@@ -244,9 +252,9 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
     form_policy = None
     if contract == PLAN_CONTRACT:
         if "form_policy" in spec:
-            from hermes_cli.kanban_document_form import official_form_policy
-            form_policy = official_form_policy(spec["form_policy"])
-            if template is None:
+            from hermes_cli.kanban_document_form import document_form_policy
+            form_policy = document_form_policy(spec["form_policy"], spec.get("render_engine"))
+            if form_policy["kind"] == "official" and template is None:
                 raise ValueError("An official Word document plan requires template_attachment_id")
         render_engine = spec.get("render_engine")
         if render_engine not in (None, "word", "libreoffice") or "render" in spec:
@@ -291,12 +299,16 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
         ids.append(output)
     if any(type(i) is not int or i < 1 for i in ids) or output is not None and (output in sources or template == output):
         raise ValueError("Expected positive attachment IDs and a separate output document")
+    purpose_designed = bool(form_policy and form_policy["kind"] == "purpose-designed")
+    if "design_review" in spec and (contract != CONTRACT or not purpose_designed):
+        raise ValueError("Submit design_review on the production card for a signed purpose-designed plan")
+    official = form_policy if form_policy and form_policy["kind"] == "official" else None
     versions = {}
     for attachment_id in dict.fromkeys(ids):
         is_output = attachment_id == output
         version, stored_size, _ = _attachment_version(
             conn, directory if is_output else input_directory, attachment_id, output=is_output,
-            form_policy=form_policy if is_output or attachment_id == template else None,
+            form_policy=official if is_output or attachment_id == template else None,
         )
         if version["size"] != stored_size:
             raise ValueError(f"Size differs from the stored attachment record for {attachment_id}")
@@ -315,6 +327,9 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
         manifest["render_engine"] = render_engine
     if contract == CONTRACT and ("render" in spec or render_engine):
         manifest["render"] = _render_versions(conn, directory, spec.get("render"), versions, output, render_engine)
+        if purpose_designed:
+            from hermes_cli.kanban_document_form import document_design_review
+            manifest["design_review"] = document_design_review(spec.get("design_review"), manifest["render"]["page_count"])
     if binding:
         if manifest["sources"] != approved["sources"] or manifest["template"] != approved["template"]:
             raise ValueError("The original source or template differs from the signed plan")
@@ -368,6 +383,7 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
     from hermes_cli.kanban_document_quality import quality_status
     return {"task_id": task_id, "card_status": card["status"], "review_event_id": review["id"],
             **({"form_policy": versions["form_policy"]} if "form_policy" in versions else {}),
+            **({"design_review": versions["design_review"]} if "design_review" in versions else {}),
             "review_run_id": review["run_id"], "approval_event_id": approval[0] if approval else None,
             "plan": plan, "render": render, "files_match": all(entry["status"] == "match" for entry in files), "files": files,
             "saved_copies": [json.loads(row[0]) for row in saved],

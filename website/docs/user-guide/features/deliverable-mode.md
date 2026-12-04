@@ -263,6 +263,23 @@ completion. The receipt records the engine version and page count reported by th
 The reviewer can open the referenced PDF and record visual findings by page. Plans without
 a required renderer can include the same evidence voluntarily.
 
+For a proposal or project plan with a purpose-specific layout, record the intended audience
+and design outcome in the plan. Select the renderer that will produce the preview:
+
+```json
+{"document":{"source_attachment_ids":[1],"form_policy":{"kind":"purpose-designed","design_brief":"Let an operations lead compare three rollout options and their staffing needs at a glance."},"render_engine":"word"}}
+```
+
+Inspect the rendered pages against the signed brief. Submit a concrete visual observation
+and the page numbers supporting it alongside the DOCX and the two render attachments:
+
+```json
+{"document":{"output_attachment_id":3,"render":{"pdf_attachment_id":4,"receipt_attachment_id":5},"design_review":{"pages":[2],"finding":"Page 2 aligns the three options in columns with staffing on the same row."}}}
+```
+
+The signing payload binds the observation to the rendered revision. Page references must fall
+within the renderer's reported range. The reviewer judges whether the observed result serves the brief.
+
 ### Independent review for important customer documents
 
 Select the quality route in the plan handoff before signing. For example, with a reviewer profile
