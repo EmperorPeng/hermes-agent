@@ -259,7 +259,7 @@ def correct_source(conn, task_id, change, tenant=None, *, allow_nested=False):
         return {"result": "corrected", "task_id": destination, "revision": revision}
 
 
-def briefing(conn, *, tenant=None, horizon_hours=24, now=None, history_days=None):
+def briefing(conn, *, tenant=None, horizon_hours=24, now=None, history_days=None, include_projects=False):
     from hermes_cli.kanban_work_documents import suggestion
     horizon = _integer(horizon_hours, "horizon_hours", 1, 24 * 366) * 3600
     if history_days is not None:
@@ -305,6 +305,15 @@ def briefing(conn, *, tenant=None, horizon_hours=24, now=None, history_days=None
         work.append((order, item))
     result = {"as_of": datetime.fromtimestamp(now, timezone.utc).isoformat(), "horizon_hours": horizon_hours,
               "tenant": tenant, "items": [item for _, item in sorted(work, key=lambda pair: pair[0])]}
+    if include_projects and work:
+        from hermes_cli.kanban_project_history import linked_records
+        projects = linked_records(conn, owner, tenant)
+        if projects is None:
+            result["project_history_status"] = "unavailable"
+        else:
+            for item in result["items"]:
+                if item["id"] in projects:
+                    item["project_history"] = projects[item["id"]]
     if history_days is not None:
         from hermes_cli.kanban_work_history import history
         result["history"] = history(conn, owner, tenant, history_days, now)

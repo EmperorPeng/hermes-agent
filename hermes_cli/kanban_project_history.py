@@ -1,10 +1,11 @@
 """Append and browse evidence-backed requirements, issues and decisions for one project."""
 
 import json
+import sqlite3
 import time
 
 from hermes_cli import kanban_db as kb
-from hermes_cli.kanban_commitments import _identity, _text
+from hermes_cli.kanban_commitments import _identity, _owner, _text
 from hermes_cli.kanban_document_library import project_reviews
 from hermes_cli.kanban_document_review import CONTRACT, PLAN_CONTRACT
 from hermes_cli.kanban_operator_review import review_digest
@@ -40,9 +41,11 @@ def _document(conn, scope, ref):
 
 def _task(conn, scope, task_id, bind):
     task = kb.get_task(conn, task_id)
-    if (not task or task.tenant != scope[0] or task.project_id != scope[2]
-            or task.completion_contract in (CONTRACT, PLAN_CONTRACT)):
-        raise ValueError("Select an ordinary task with the matching tenant and project ID, or cite a signed output")
+    personal = conn.execute("SELECT owner FROM task_commitments WHERE task_id=?", (task_id,)).fetchone()
+    if (not task or task.tenant != scope[0] or task.completion_contract in (CONTRACT, PLAN_CONTRACT)
+            or (personal and personal["owner"] != _owner())
+            or (task.project_id != scope[2] and not (task.project_id is None and personal))):
+        raise ValueError("Choose your personal card or an ordinary task in the selected tenant and project")
     prior = conn.execute("SELECT tenant,customer,project FROM project_history_task_scope WHERE task_id=?",
                          (task_id,)).fetchone()
     if prior is not None:
@@ -53,6 +56,19 @@ def _task(conn, scope, task_id, bind):
                      (task_id, *scope))
     else:
         raise ValueError("Confirm this task's customer classification with bind_task=true on its first reference")
+
+
+def link_work(conn, scope, task_id, key, bind, author):
+    with kb.write_txn(conn):
+        row = conn.execute("SELECT entry_key,id FROM project_history_entries WHERE " + _SCOPE + " AND entry_key=?",
+                           (*scope, key)).fetchone()
+        if not row or not conn.execute("SELECT 1 FROM task_commitments WHERE task_id=? AND owner=?",
+                                       (task_id, _owner())).fetchone():
+            raise ValueError("Choose an existing project entry and a personal card belonging to this profile")
+        _task(conn, scope, task_id, bind)
+        inserted = conn.execute("INSERT OR IGNORE INTO project_history_task_entries(task_id,entry_id,recorded_by,recorded_at) "
+                                "VALUES(?,?,?,?)", (task_id, row["id"], author, int(time.time())))
+        return {"task_id": task_id, "entry_key": row["entry_key"], "result": "linked" if inserted.rowcount else "existing"}
 
 
 def record(conn, scope, request, author):
@@ -133,3 +149,68 @@ def browse(conn, scope, *, kind, key, current, before, limit):
         entries.append(entry)
     return {"tenant": scope[0], "customer": scope[1], "project": scope[2], "entries": entries,
             "next_before": entries[-1]["id"] if len(rows) > limit else None}
+
+
+def linked_records(conn, owner, tenant, *, task_id=None, before=None):
+    """Read linked entries and same-project successors. The brief includes current entries only."""
+    if before is not None and before < 1:
+        raise ValueError("Supply a positive project history cursor")
+    if not tenant:
+        return {}
+    card_filter = "t.id=:task" if task_id else "t.status NOT IN ('done','archived')"
+    row_filter = "(:before IS NULL OR e.id<:before)" if task_id else "s.id IS NULL"
+    limit = 30 if task_id else 3
+    query = f"""
+        WITH RECURSIVE cards AS (
+            SELECT p.* FROM project_history_task_scope p JOIN task_commitments c ON c.task_id=p.task_id
+            JOIN tasks t ON t.id=p.task_id AND t.tenant=p.tenant AND (t.project_id IS NULL OR t.project_id=p.project)
+            WHERE c.owner=:owner AND p.tenant=:tenant AND {card_filter}
+        ), anchors(task_id,entry_id) AS (
+            SELECT p.task_id,e.id FROM cards p JOIN project_history_entries e
+            ON (e.tenant,e.customer,e.project)=(p.tenant,p.customer,p.project)
+            WHERE CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.task_id') END=p.task_id
+            UNION
+            SELECT p.task_id,e.id FROM cards p JOIN project_history_task_entries x ON x.task_id=p.task_id
+            JOIN project_history_entries e ON e.id=x.entry_id AND (e.tenant,e.customer,e.project)=(p.tenant,p.customer,p.project)
+        ), linked(task_id,entry_id) AS (
+            SELECT task_id,entry_id FROM anchors
+            UNION
+            SELECT l.task_id,n.id FROM linked l JOIN project_history_entries p ON p.id=l.entry_id
+            JOIN project_history_entries n ON (n.tenant,n.customer,n.project)=(p.tenant,p.customer,p.project)
+            AND n.supersedes=p.entry_key AND n.id>p.id
+        ), ranked AS (
+            SELECT l.task_id,e.id,e.customer,e.project,e.entry_key,e.kind,e.supersedes,s.entry_key AS superseded_by,
+            e.payload,e.recorded_by,e.recorded_at, a.entry_id IS NOT NULL AS direct,
+            ROW_NUMBER() OVER(PARTITION BY l.task_id ORDER BY e.id DESC) AS position,
+            COUNT(*) OVER(PARTITION BY l.task_id) AS total
+            FROM linked l JOIN project_history_entries e ON e.id=l.entry_id LEFT JOIN anchors a
+            ON (a.task_id,a.entry_id)=(l.task_id,l.entry_id) LEFT JOIN project_history_entries s
+            ON (s.tenant,s.customer,s.project,s.supersedes)=(e.tenant,e.customer,e.project,e.entry_key)
+            WHERE {row_filter}
+        ) SELECT * FROM ranked WHERE position<=:limit ORDER BY task_id,id DESC
+    """
+    result = {}
+    try:
+        rows = conn.execute(query, {"owner": owner, "tenant": tenant, "task": task_id, "before": before, "limit": limit})
+        for row in rows:
+            item = result.setdefault(row["task_id"], {"tenant": tenant, "customer": row["customer"], "project": row["project"],
+                                                     "entries": [], "has_more": row["total"] > limit})
+            entry = {k: row[k] for k in ("id", "entry_key", "kind", "supersedes", "superseded_by")}
+            entry["relation"] = "direct" if row["direct"] else "successor"
+            try:
+                payload = json.loads(row["payload"])
+            except (ValueError, TypeError):
+                payload = None
+            if isinstance(payload, dict):
+                keys = ("summary", "basis", "decided_by", "related", "document") if task_id else ("summary",)
+                entry.update({k: payload[k] for k in keys if k in payload})
+            else:
+                entry["contents_unavailable"] = True
+            if task_id:
+                entry.update(recorded_by=row["recorded_by"], recorded_at=row["recorded_at"])
+                item["next_before"] = row["id"] if item["has_more"] else None
+            item["entries"].append(entry)
+    except sqlite3.DatabaseError:
+        # Older/read-only boards can have valid personal tasks without the project journal schema.
+        return None
+    return result

@@ -381,11 +381,24 @@ the same submission returns its existing ID. Revising an entry requires a new
 key and the current predecessor of the same kind.
 
 For a task reference, provide its `task_id`. The task must belong to the same
-tenant and carry the selected canonical project ID. On its first reference,
+tenant. An assigned project ID must match the selected project. A personal card
+without a workspace project can be classified by its owner. On its first reference,
 set `bind_task` to `true` to confirm its customer classification. For a signed
 document, select the handoff in `find-project-documents` and provide `document`
 with its `task_id`, `approval_event_id`, output `attachment_id` and `sha256`.
 The entry keeps the version reference and filename without copying the document.
+
+To connect an existing entry to your personal card, use
+`hermes kanban link-work-project-entry TASK_ID CUSTOMER PROJECT ENTRY_KEY --tenant TENANT`.
+Add `--bind-task` on the first link to confirm the card's customer and project.
+Reusing the link is safe. Each card has a single customer/project binding within
+its board. A later decision that supersedes a linked decision appears on the
+card automatically, even when the replacement does not cite the task again.
+
+`work-brief` and the agent's `kanban_work_brief` show up to three current linked
+entries per open card. `work-detail TASK_ID --tenant TENANT` shows the original
+entries and their successors, decision-makers, basis, reporting profiles and
+document references. Use `--project-before NEXT_BEFORE` for older results.
 
 If a routine item becomes customer work, update its `category` to `customer` or
 `important-project` to turn on signed closure. To correct a source, read its source key and
