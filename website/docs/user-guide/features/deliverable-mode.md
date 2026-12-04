@@ -477,7 +477,9 @@ In chat, select the proposal from the personal work briefing to use the same ope
 The receipt identifies the new document plan and its editable JSON outline. It contains the
 task, known deadline, source passages and document sections. Reusing the same selection
 returns the same plan. A revised source or deadline requires a fresh briefing to prepare a
-new revision. Use the existing signed plan, production review and publication flow for the DOCX.
+new revision. The briefing links the existing plan and labels it `prepared` or
+`source_revised`. Preparing a revised plan keeps a reference to its predecessor.
+Use the existing signed plan, production review and publication flow for the DOCX.
 After submission, `document-status` on the plan or its production card compares the captured
 commitment with the current board. `work_source_status` distinguishes an unchanged revision,
 a changed title, deadline or source, and a commitment unavailable to the current profile.
