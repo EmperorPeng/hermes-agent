@@ -157,7 +157,7 @@ async def prepare_context(adapter, request, body, gateway_session_key, durable_k
     """Validate first-time requests; exact retries use the accepted payload and result only."""
     import asyncio
     from gateway.platforms.api_server import (
-        _auto_truncate_response_history, _content_has_visible_payload, _error_response)
+        _auto_truncate_response_history, _content_has_visible_payload, _error_response, _fleet_turn_version)
     from gateway.platforms.api_server_openai_routes import _parse_responses_input, _parse_conversation_history
     request_id = f'responses:{scope}:{key}' if durable_key else None
     if durable_key:
@@ -213,6 +213,7 @@ async def prepare_context(adapter, request, body, gateway_session_key, durable_k
     if stored_session_id and stored_session_id != chain_root:
         run_kwargs['walked_from'] = chain_root  # the chain moved past its swept stored session
     if durable_key:
+        run_kwargs['fleet_stop_version'] = _fleet_turn_version()
         return await _admit(adapter, durable_key, request_id, request_binding(adapter, request, durable_key),
                             run_kwargs, body.get('model', adapter._model_name)), None
     if 'walked_from' in run_kwargs:

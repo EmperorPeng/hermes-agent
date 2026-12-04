@@ -235,9 +235,12 @@ def _admit_api_payload(authority, adapter, sid, request_id, payload, settings, d
     # deleted session's tombstone still spends a client key), and the session's settings for its later
     # payload-less (internal) turns, committed with the admitted turn rather than by the drain (N50).
     target = ApiTargetClaim(settings=payload['api_turn_v1']['settings'], client_key=bool(kwargs.get('request_id')))
+    gate_options = {}
+    if 'fleet_stop_version' in kwargs:
+        gate_options['expected_fleet_version'] = kwargs['fleet_stop_version']
     row, _created = yield lambda: store.admissions.admit(
         epoch=authority.epoch, principal_id='api', session_id=sid, request_id=request_id, payload=payload,
-        gate=authority.gate_refusal(), api_target=target)
+        gate=authority.gate_refusal(**gate_options), api_target=target)
     return authority, ref, admission_row(row)
 
 

@@ -1,12 +1,14 @@
-"""Observe the durable Adele latch and signal Gateway-owned session work."""
+"""Observe the durable Adele latch and signal Gateway-owned work."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 from collections.abc import Callable
 
 from agent.interrupt_compat import request_hard_interrupt
+from gateway.config import Platform
 from gateway.session_authorities import all_authorities
 from gateway.session_runtime_workers import executing_sessions, physical_workers, side_agents
 from hermes_constants import get_default_hermes_root, get_hermes_home
@@ -74,6 +76,10 @@ class GatewayStopObserver:
                     token, lambda: stop_authority_turns(
                         authority, in_process=True, reason=_REASON, tool_reason=_REASON),
                 )
+            for cancel in getattr(authority, "_cron_cancellations", {}).values():
+                token = ("cron", id(cancel))
+                active_keys.add(token)
+                self._signal_once(token, cancel.set)
             for category, work in (("in_process_workers", physical_workers(authority)),
                                    ("side_agents", side_agents(authority))):
                 for worker, holder in work:
@@ -98,6 +104,33 @@ class GatewayStopObserver:
                     token = ("deferred", id(future), id(agent))
                     active_keys.add(token)
                     self._signal_once(token, lambda: request_hard_interrupt(agent, _REASON, tool_reason=_REASON))
+
+        adapter_maps = (self.runner.adapters, *self.runner._profile_adapters.values())
+        api_adapters = {
+            id(adapter): adapter
+            for adapters in adapter_maps
+            if (adapter := adapters.get(Platform.API_SERVER)) is not None
+        }
+        for adapter in api_adapters.values():
+            count, agents = adapter.fleet_stop_work()
+            remaining["api_work"] += count
+            for agent_id, agent in agents.items():
+                token = ("api_agent", agent_id)
+                active_keys.add(token)
+                self._signal_once(token, lambda: request_hard_interrupt(agent, _REASON, tool_reason=_REASON))
+        if api_runs := sys.modules.get("gateway.platforms.api_server_runs"):
+            remaining["api_workers"] = api_runs.api_worker_live_count()
+
+        if background := sys.modules.get("agent.subagents.background"):
+            targets, live, workers = background.fleet_stop_work()
+            remaining["async_delegations"] = live
+            remaining["async_delegation_workers"] = workers
+            for delegation_id in targets:
+                token = ("delegation", delegation_id)
+                active_keys.add(token)
+                self._signal_once(token, lambda: background.interrupt_fleet_delegation(delegation_id, _REASON))
+
+        remaining["cron_runs"] = self.runner._running_cron_job_count()
 
         attempted = bool(self._signalled)
         self._signalled.intersection_update(active_keys)

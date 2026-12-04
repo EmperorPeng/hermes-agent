@@ -124,6 +124,9 @@ from gateway.platforms.api_server_response_store import ResponseStore
 from agent.i18n import t
 from agent.redact import redact_sensitive_text
 from agent.interrupt_compat import request_hard_interrupt
+from agent.estop import (
+    FleetExecutionBlocked, open_fleet_execution_version, require_fleet_execution_version,
+)
 from gateway.readiness import collect_runtime_readiness
 
 from gateway.parked_route_refusal import ParkedRouteRefused
@@ -754,6 +757,16 @@ def _invalid_request(message: str) -> web.Response:
 
 _api_agent_request_reservation: ContextVar[Optional[dict[str, bool]]] = ContextVar(
     "api_agent_request_reservation", default=None)
+_UNBOUND_FLEET_VERSION = object()
+_api_fleet_version = ContextVar("api_fleet_version", default=_UNBOUND_FLEET_VERSION)
+
+
+def _fleet_turn_version() -> Optional[str]:
+    version = _api_fleet_version.get()
+    if version is _UNBOUND_FLEET_VERSION:
+        return open_fleet_execution_version()
+    require_fleet_execution_version(version)
+    return version
 
 
 def _admit_api_agent_request(handler):
@@ -771,13 +784,21 @@ def _admit_api_agent_request(handler):
         draining = self._draining_response()
         if draining is not None:
             return draining
+        try:
+            version = open_fleet_execution_version()
+        except FleetExecutionBlocked as exc:
+            return _error_response(str(exc), 503, code="adele_fleet_stop")
         reservation = {"active": True}
         token = _api_agent_request_reservation.set(reservation)
+        fleet_token = _api_fleet_version.set(version)
         self._pending_agent_requests += 1
         try:
             return await handler(self, request, *args, **kwargs)
+        except FleetExecutionBlocked as exc:
+            return _error_response(str(exc), 503, code="adele_fleet_stop")
         finally:
             _release_pending_api_work(self, reservation)
+            _api_fleet_version.reset(fleet_token)
             _api_agent_request_reservation.reset(token)
     return _wrapped
 
@@ -1144,6 +1165,18 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             except Exception as exc:
                 logger.debug("[api_server] failed interrupting active agent: %s", exc)
         return interrupted
+
+    def fleet_stop_work(self) -> tuple[int, dict[int, Any]]:
+        """Snapshot pending requests, tasks, and agent handles owned by the adapter."""
+        agents = {
+            id(agent): agent
+            for agent in (*self._active_run_agents.copy().values(),
+                          *self._shutdown_interruptible_agents.copy().values())
+            if agent is not None
+        }
+        tasks = self._active_run_tasks.copy()
+        live = self._pending_agent_requests + self._inflight_agent_runs
+        return live + sum(not task.done() for task in tasks.values()), agents
 
     def mark_shutdown_requested(self) -> int:
         """Persist the gateway drain start on every nonterminal API run."""
@@ -2907,6 +2940,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         """
         if not isinstance(message, str):
             return None
+        fleet_version = _fleet_turn_version()
         # Under session authority the Bot Chat is a LOCAL session whose only writer is the
         # authority FIFO (a Desktop showing it is a viewer, not a lease holder): the turn enters
         # through the same door as ``bot_relay.deliver`` and the receipt is its admission's.
@@ -2928,6 +2962,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             # Only the canonical Bot Chat's own lineage: a peer turn into any other session runs here.
             if owner is None or store.lineage.tip(session_id) != owner["session_id"]:
                 return None
+            require_fleet_execution_version(fleet_version)
             return deliver_to_live_owner(home, owner, message, author=author)
 
         record = await asyncio.to_thread(_admit)
@@ -3645,6 +3680,14 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         already persisted: the transcript's unanswered tail row is adopted from ``conversation_history``
         as THIS turn's user message instead of being appended a second time
         (``agent.session_persistence.adopt_unanswered_turn``; #115325)."""
+        def fleet_interruption(exc: FleetExecutionBlocked) -> tuple:
+            return ({"final_response": str(exc), "messages": [], "interrupted": True},
+                    {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0})
+
+        try:
+            fleet_version = _fleet_turn_version()
+        except FleetExecutionBlocked as exc:
+            return fleet_interruption(exc)
         if getattr(self.gateway_runner, "session_authority", None) is not None:
             from gateway.session_api_turn import run_api_turn
             return await run_api_turn(self, user_message=user_message, conversation_history=conversation_history,
@@ -3660,7 +3703,8 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 bind_declared_conversation=bind_declared_conversation, request_id=request_id, run_owner_scope=run_owner_scope,
                 history_from_session=history_from_session, session_history_delivery=session_history_delivery,
                 turn_author=turn_author, resume_unanswered_turn=resume_unanswered_turn, relay_metadata=relay_metadata,
-                approval_notify_callback=approval_notify_callback, approval_session_key=approval_session_key)
+                approval_notify_callback=approval_notify_callback, approval_session_key=approval_session_key,
+                fleet_stop_version=fleet_version)
         loop = asyncio.get_running_loop()
         # ContextVars do not follow run_in_executor threads: capture here, re-enter in _run().
         request_profile = _api_request_profile.get()
@@ -3677,6 +3721,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 from gateway.warning_notifications import diagnostic_turn_muted
                 muted = diagnostic_turn_muted({"notification_category": notification_category}, "api_server")
                 try:
+                    require_fleet_execution_version(fleet_version)
                     agent = self._create_agent(
                         ephemeral_system_prompt=ephemeral_system_prompt, session_id=session_id,
                         stream_delta_callback=stream_delta_callback, tool_progress_callback=tool_progress_callback,
@@ -3732,6 +3777,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                         register_gateway_notify(approval_session_key, approval_notify_callback)
                     try:
                         with notification_turn(agent, muted=muted, session_id=session_id or ""):
+                            require_fleet_execution_version(fleet_version)
                             result = agent.run_conversation(**conversation_kwargs)
                     finally:
                         if approval_token is not None:
@@ -3747,6 +3793,8 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                         # the agent's result, transcript, failure flags and usage intact.
                         result = {**result, "_notification_presentation_suppressed": True}
                     return result, usage
+                except FleetExecutionBlocked as exc:
+                    return fleet_interruption(exc)
                 except _ProviderAuthResolutionError as exc:
                     # Typed provider-auth failure only, handled once for every caller in
                     # run.py's response shape (text, no HTTP error).

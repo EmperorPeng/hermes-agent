@@ -26,6 +26,9 @@ from persistence.authority.coordination import (
     DELEGATION_REPLAY_MAX_AGE_SECONDS, OwnerStamp,
 )
 from agent.daemon_pool import DaemonThreadPoolExecutor
+from agent.estop import (
+    FleetExecutionBlocked, open_fleet_execution_version, require_fleet_execution_version,
+)
 from tools.context import propagate_context_to_thread
 from agent.subagents.worker_ledger import worker_ledger, require_ledger_owner
 from agent.subagents.progress import SUBAGENT_FAILURE_STATUSES
@@ -43,6 +46,8 @@ _executor_max_workers: int = 0
 _records_lock = threading.Lock()
 # delegation_id -> record dict; kept for the run plus a short completed tail.
 _records: dict[str, dict[str, Any]] = {}
+# Retain each worker's stop handle until its executor future finishes.
+_fleet_workers: dict[str, dict[str, Any]] = {}
 # A closed session's token -> the (field, value) selectors a new dispatch is refused for (``refuse_for_session``),
 # and each selector -> the tokens refusing it, so a dispatch checks its own selectors, not every fence.
 _refused: dict[Any, frozenset] = {}
@@ -720,6 +725,14 @@ def active_count(*, home: Optional[Path] = None) -> int:
                    and (key is None or r.get("_home") == key))
 
 
+def fleet_stop_work() -> tuple[tuple[str, ...], int, int]:
+    """Snapshot delegation handles, live records, and outstanding executor futures."""
+    with _records_lock:
+        targets = tuple(key for key, worker in _fleet_workers.items() if callable(worker["interrupt_fn"]))
+        live = sum(record.get("status") in _LIVE_STATES for record in _records.values())
+        return targets, live, len(_fleet_workers)
+
+
 def active_task_count() -> int:
     """Number of running child subagents (a batch of N contributes N; a batch with
     no goal list counts 1) — the truthful observability figure, unlike slots."""
@@ -817,6 +830,10 @@ def _dispatch_admitted(
     can't pile up unbounded background work. ``slot_key`` names the pool slot the unit occupies
     (default: its own id); the units of one delegate_task call share the first unit's id so
     splitting a call into per-group completions never consumes more capacity than the call did."""
+    try:
+        fleet_version = open_fleet_execution_version()
+    except FleetExecutionBlocked as exc:
+        return {"status": "rejected", "error": str(exc)}
     worker_ledger()  # refuse unbound workers before publishing a live record
     is_batch = goals is not None
     label = " batch" if is_batch else ""
@@ -868,8 +885,12 @@ def _dispatch_admitted(
                 # The stall clock starts when the runner starts; a unit queued behind a full pool is not stalled.
                 rec.update(_started=True, _progress_ts=time.time())
         try:
+            require_fleet_execution_version(fleet_version)
             result = run_with_notify_lease(lease, runner) or {}
             status = classify(result)
+        except FleetExecutionBlocked as exc:
+            status = "interrupted"
+            result = crash_result(str(exc), round(time.time() - dispatched_at, 2))
         except Exception as exc:
             from storage_user_copy import error_type_name
             logger.exception(f"Async delegation{label} %s crashed", delegation_id)
@@ -883,6 +904,10 @@ def _dispatch_admitted(
     # reservation too: the stall monitor may finalize its registry record before it really exits.
     retirement.acquire()
     try:
+        with _records_lock:
+            _fleet_workers[delegation_id] = {
+                "delegation_id": delegation_id, "interrupt_fn": interrupt_fn, "_approval_lease": lease,
+            }
         future = executor.submit(propagate_context_to_thread(_worker))
         def worker_done(completed):
             try:
@@ -890,6 +915,8 @@ def _dispatch_admitted(
                 if completed.cancelled():
                     _finalize(delegation_id, crash_result("Worker cancelled before start", 0), "interrupted")
             finally:
+                with _records_lock:
+                    _fleet_workers.pop(delegation_id, None)
                 retirement.release()
 
         future.add_done_callback(worker_done)
@@ -897,6 +924,7 @@ def _dispatch_admitted(
         retirement.release()
         lease.release()
         with _records_lock:
+            _fleet_workers.pop(delegation_id, None)
             _records.pop(delegation_id, None)
         if remote := worker_ledger():
             remote.unscheduled(delegation_id)
@@ -1331,6 +1359,15 @@ def _interrupt_records(targets: list[dict[str, Any]], caller: str, reason: str, 
     if count:
         logger.info(msg, count, reason)
     return count
+
+
+def interrupt_fleet_delegation(delegation_id: str, reason: str) -> bool:
+    with _records_lock:
+        record = _fleet_workers.get(delegation_id)
+        if record is None:
+            return True
+    return bool(_interrupt_records(
+        [record], "interrupt_fleet_delegation", reason, "Interrupted %d async delegation(s) (%s)"))
 
 
 def interrupt_all(reason: str = "shutdown", *, resumable: bool = False) -> int:

@@ -70,6 +70,27 @@ def fleet_execution_is_current(version: str | None) -> bool:
     return not state.latched and version == state.execution_version
 
 
+class FleetExecutionBlocked(RuntimeError):
+    """The fleet stop state does not permit this execution."""
+
+
+def open_fleet_execution_version() -> str | None:
+    """Capture the version for a new execution or refuse it while the fleet is held."""
+    try:
+        state = read_fleet_stop()
+    except Exception as exc:
+        raise FleetExecutionBlocked("Adele fleet stop state could not be verified") from exc
+    if state is not None and state.latched:
+        raise FleetExecutionBlocked("Adele fleet emergency stop is active")
+    return state.execution_version if state is not None else None
+
+
+def require_fleet_execution_version(version: str | None) -> None:
+    """Refuse work whose original fleet version no longer has execution authority."""
+    if open_fleet_execution_version() != version:
+        raise FleetExecutionBlocked("Adele fleet execution authority changed")
+
+
 def fleet_stop_holds() -> bool:
     """Check the Adele latch independently of legacy pause markers."""
     try:

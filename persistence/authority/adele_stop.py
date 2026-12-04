@@ -25,6 +25,7 @@ _OBSERVATION_LIMIT = 128
 GATEWAY_WORK_CATEGORIES = (
     "session_turns", "in_process_workers", "managed_workers",
     "side_agents", "deferred_workers", "legacy_turns",
+    "api_work", "api_workers", "async_delegations", "async_delegation_workers", "cron_runs",
 )
 
 
