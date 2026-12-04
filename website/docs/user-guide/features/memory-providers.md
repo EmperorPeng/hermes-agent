@@ -47,18 +47,23 @@ The built-in memory (MEMORY.md / USER.md) continues to work exactly as before. T
 
 Everything Hermes hands a provider (turns, the transcript including tool output, recall queries, session-end and pre-compression transcripts, mirrored memory writes, delegation results and the arguments of the provider's own tools) passes through the same secret scrub as chat-platform and cron delivery first, so a key echoed into tool output is masked before the provider can store it. Like that delivery scrub it applies even with `security.redact_secrets: false`. Unlike chat delivery, credential-named URL query parameters (`?api_key=…`, `?accessToken=…`) and URL userinfo are masked too in what a provider stores; the arguments of the provider's own tools keep their URLs intact, because a tool may fetch the URL it is given (a pre-signed or share link). A remote image in a synced turn is stored too, so a signed image URL (`?X-Amz-Signature=…`) reaches the provider masked; inline (`data:`) images pass through unchanged. Credentials with no recognisable shape (an arbitrary password, an opaque token outside a `key=value` or `Bearer` context) are not detected; your local transcript keeps the original text.
 
-In ordinary sessions using Mem0 Platform or a non-loopback Mem0 HTTP server, Adèle skips
-automatic recall and turn capture before the plugin starts its SDK workers. An explicit Mem0
-tool invocation requires a live once-only review showing the destination, tool and arguments;
-a local-only task cannot request this exception. The plugin's instruction to proactively
-search remote memory is omitted.
+Adèle checks the initialized Mem0 OSS embedding model, extraction model and vector store before
+automatic recall, turn capture or explicit memory tools. Supported configurations use loopback
+OpenAI-compatible or Ollama model clients and embedded or REST Qdrant. The SDK must start with
+`MEM0_TELEMETRY=false`. Missing provider names can select OpenAI by default. Remote or
+unidentified model routes, unverified stores, gRPC and configured rerankers defer the request.
 
-The same review applies to Mem0 OSS with the OpenAI embedder when its initialized SDK
-points outside loopback. An unidentified endpoint defers explicit tools as well. Its default embedding endpoint
-is `https://api.openai.com/v1`. Automatic turn capture and recall are skipped even if the
-vector database is on this machine. An explicit loopback OpenAI embedding endpoint and
-other OSS embedders keep their existing handling. Vector-store and extraction-model
-connections are configured separately.
+If the verified Qdrant store is remote and both models use local endpoints, automatic work is
+deferred. An explicit tool can proceed after a one-time review showing the tool arguments and
+the three destinations. The gateway checks the routes again after approval. Data-transfer
+approval cannot enable an external model or a potential model charge.
+
+Mem0 Platform and the self-hosted HTTP API hide their downstream models from Hermes, including
+when the server listens on localhost. Model-backed search, capture and edits through those
+services are deferred. The catalog provider's ownership check and deletion by ID can use an
+identified remote service after one-time review. Platform also requires disabled SDK telemetry.
+These checks cover content processing after initialization. Plugin setup, SDK initialization
+and the operator's deployment behind a verified endpoint are outside this check.
 
 ## Available Providers
 
