@@ -300,6 +300,11 @@ def register_control_verbs(server, home: Path) -> None:
                 draft = read_completion_proposal(root, policy["fleet_id"], params["board"], params["task_id"], key_id)
                 return {"state": "available", "proposal": draft, **identity}
             task = read_task_status(root, policy["fleet_id"], params["board"], params["task_id"])
+            if task and task.get("completion_receipt"):
+                from hermes_cli.kanban_desktop_document import available_profile
+                profile = available_profile(root, home, policy, params["board"], params["task_id"], task["completion_receipt"]["event_id"])
+                if profile is not None:
+                    task["desktop_document_profile"] = profile
         except (ValueError, OSError, RuntimeError, sqlite3.Error):
             return {"state": "unavailable", "code": "task_status_unavailable", **identity}
         return {"state": "available", "task": task, **identity}
@@ -312,9 +317,14 @@ def register_control_verbs(server, home: Path) -> None:
         identity = {"request_id": params["request_id"], "fleet_id": params["fleet_id"]}
         try:
             _, _, policy = _authorize(root, KANBAN_APPROVE_VERB, document.original(params))
+        except PermissionError:
+            return {"status": "rejected", "code": "operator_not_authorized", **identity}
+        except ValueError:
+            return {"status": "rejected", "code": "invalid_signed_request", **identity}
+        try:
             result = document.operate(root, home, policy, params, publish=publish)
             return {"state": "available", **identity, **result}
-        except PermissionError:
+        except document.DocumentScopeError:
             return {"status": "rejected", "code": "operator_not_authorized", **identity}
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
             return {"state": "unavailable", "code": "document_unconfirmed", **identity}

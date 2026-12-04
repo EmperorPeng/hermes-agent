@@ -100,7 +100,7 @@ export type AdeleTaskStatus =
       'invalid_approval_file' | 'task_receipt_unavailable' | 'approval_not_observed' | 'approval_receipt_mismatch' | 'target_changed' }
   | ({ state: 'not_found' } & TaskIdentity)
   | ({ state: 'available'; status: string; workState: CardState; operatorReview: boolean; progress: RunProgress; dependencies: Dependencies;
-       approval: 'recorded' | 'not_recorded' | 'unsupported'; approvalEvent?: number; matchedDecision?: true } & TaskIdentity)
+       approval: 'recorded' | 'not_recorded' | 'unsupported'; approvalEvent?: number; matchedDecision?: true; documentProfile?: string } & TaskIdentity)
 
 export function targetName(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 256 &&
@@ -152,7 +152,7 @@ export async function selectedTarget(userData: string): Promise<Target | Extract
   }
 }
 
-function targetScope(target: Target) {
+export function targetScope(target: Target) {
   return createHash('sha256').update(JSON.stringify(target)).digest('hex')
 }
 
@@ -163,7 +163,7 @@ export async function currentAdeleTaskScope(userData: string): Promise<string | 
 
 type ReadAction = 'status' | 'stop-receipt' | 'task-status' | 'task-runs' | 'presence-status'
 type ControlAction = ReadAction | 'task-cancel-prepare' | 'task-stop-prepare' |
-  'task-cancel' | 'task-stop-check'
+  'task-cancel' | 'task-stop-check' | 'document-inspect' | 'document-publish'
 
 export async function invokeAdeleControl(target: Target, action: ControlAction, args: string[], requestId: string, signed?: string) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'WSLENV'))
@@ -172,7 +172,8 @@ export async function invokeAdeleControl(target: Target, action: ControlAction, 
     target.python, '-I', '-m', 'hermes_cli.adele_control', action, `--fleet-id=${target.fleet_id}`,
     `--gateway-home=${target.gateway_home}`, ...(signed === undefined ? [`--request-id=${requestId}`] : []), ...args]
   const { code, output } = await new Promise<{ code: number; output: string }>((resolve, reject) => {
-    const child = execFile(wsl, argv, { encoding: 'utf8', timeout: 20_000, maxBuffer: 528384, windowsHide: true, env },
+    const timeout = action === 'document-inspect' || action === 'document-publish' ? 45_000 : 20_000
+    const child = execFile(wsl, argv, { encoding: 'utf8', timeout, maxBuffer: 528384, windowsHide: true, env },
       (error, stdout) => {
         if (error && (error.killed || error.code !== 1)) { reject(new Error('Gateway unavailable')); return }
         resolve({ code: error ? 1 : 0, output: stdout })
@@ -246,7 +247,7 @@ export async function readSignedFields(file: string, fields: readonly string[]):
   return value
 }
 
-async function completionDecision(file: string, fleet: string, board: string, taskId: string) {
+export async function completionDecision(file: string, fleet: string, board: string, taskId: string) {
   const fields = ['board', 'fleet_id', 'key_id', 'request_id', 'review_digest', 'signature', 'task_id', 'valid_until']
   const decision = await readSignedFields(file, fields)
   if (decision.board !== board || decision.fleet_id !== fleet || decision.task_id !== taskId ||
@@ -255,7 +256,7 @@ async function completionDecision(file: string, fleet: string, board: string, ta
     throw new Error('Invalid signed approval')
   }
   // Match kanban_operator_review.review_digest: sorted keys, compact ASCII JSON.
-  return { requestId: decision.request_id, reviewDigest: decision.review_digest,
+  return { signed: decision, requestId: decision.request_id, reviewDigest: decision.review_digest,
     digest: signedDigest(decision) }
 }
 
@@ -350,6 +351,7 @@ export async function readAdeleTaskStatus(userData: string, board: unknown, task
       return { state: 'unconfirmed', code: 'approval_receipt_mismatch' }
     }
     return { state: 'available', ...base, approval: 'recorded', approvalEvent: receipt.event_id,
+      ...(targetName(task.desktop_document_profile) ? { documentProfile: task.desktop_document_profile } : {}),
       ...(decision ? { matchedDecision: true as const } : {}) }
   } catch {
     return { state: 'unconfirmed', code: 'task_status_unavailable' }
