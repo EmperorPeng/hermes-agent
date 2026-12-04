@@ -2086,6 +2086,12 @@ def _claim_and_open_run(
 ) -> Optional[int]:
     """CAS ``source_status -> running`` (and still ``expect_assignee``'s, when given), open a
     run row, emit ``claimed``; None when the CAS lost. Caller holds the txn."""
+    from agent.estop import FleetExecutionBlocked, open_fleet_execution_version
+
+    try:
+        fleet_version = open_fleet_execution_version()
+    except FleetExecutionBlocked:
+        return None
     cur = conn.execute(
         f"""
         UPDATE tasks
@@ -2122,9 +2128,55 @@ def _claim_and_open_run(
     conn.execute("UPDATE tasks SET current_run_id = ? WHERE id = ?", (run_id, task_id))
     _append_event(
         conn, task_id, "claimed",
-        {"lock": lock, "expires": expires, "run_id": run_id, **(event_extra or {})}, run_id=run_id,
+        {"lock": lock, "expires": expires, "run_id": run_id, **(event_extra or {}),
+         "fleet_execution_version": fleet_version}, run_id=run_id,
     )
     return run_id
+
+
+def claim_fleet_execution_version(
+    conn: sqlite3.Connection, task_id: str, run_id: int,
+) -> Optional[str]:
+    """Read the immutable version issued with this particular board attempt."""
+    event = _latest_event(conn, task_id, "claimed", run_id)
+    if event is None:
+        return None
+    raw = event["payload"]
+    if not isinstance(raw, str):
+        raise ValueError("Kanban claim metadata is invalid")
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise ValueError("Kanban claim metadata is invalid")
+    version = payload.get("fleet_execution_version")
+    if version is not None and not isinstance(version, str):
+        raise ValueError("Kanban claim has an invalid Adele execution version")
+    return version
+
+
+def settle_fleet_stopped_claim(
+    conn: sqlite3.Connection, task_id: str, run_id: int, claim_lock: str, *, reason: str,
+) -> None:
+    """Release an unsubmitted card or hold an admitted card for operator review."""
+    with write_txn(conn):
+        row = conn.execute(
+            "SELECT 1 FROM tasks WHERE id=? AND status='running' AND current_run_id=? AND claim_lock=?",
+            (task_id, run_id, claim_lock),
+        ).fetchone()
+        if row is None:
+            return
+        if _latest_event(conn, task_id, "owner_admitted", run_id) is None:
+            retry_status = _retry_status_for_run(conn, task_id, run_id)
+            conn.execute(
+                "UPDATE tasks SET status=?, claim_lock=NULL, claim_expires=NULL, worker_pid=NULL, "
+                "worker_started_at=NULL WHERE id=?",
+                (retry_status, task_id),
+            )
+            _end_run(conn, task_id, outcome="adele_stopped", error=reason)
+            _append_event(conn, task_id, "adele_stopped", {"reason": reason, "retry_status": retry_status}, run_id=run_id)
+            return
+    # The owner already accepted the attempt. Its external effects need review
+    # before this card can be scheduled again, even if the client lost its receipt.
+    block_task(conn, task_id, expected_run_id=run_id, kind="needs_input", reason=reason)
 
 
 def claim_task(

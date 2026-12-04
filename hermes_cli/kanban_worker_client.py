@@ -144,6 +144,29 @@ async def _receipt(client, claim):
     return await client.rpc('prompt.receipt', session_id=claim.session_id, admission_id=claim.admission_id)
 
 
+async def _run_under_fleet_version(params, board_db, fleet_version):
+    """End a waiting or reconnecting client when its claimed generation closes."""
+    from agent.estop import FleetExecutionBlocked, require_fleet_execution_version
+    from hermes_cli.gateway_client import GatewayRPCError
+
+    await asyncio.to_thread(require_fleet_execution_version, fleet_version)
+    task = asyncio.create_task(run(params, board_db))
+    try:
+        while not task.done():
+            await asyncio.to_thread(require_fleet_execution_version, fleet_version)
+            await asyncio.wait({task}, timeout=0.5)
+        await asyncio.to_thread(require_fleet_execution_version, fleet_version)
+        return task.result()
+    except GatewayRPCError as exc:
+        if exc.data.get('reason', str(exc)) in {'adele_fleet_stop', 'stale_fleet_input'}:
+            raise FleetExecutionBlocked('Adele no longer authorizes this Kanban claim') from exc
+        raise
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 def main():
     # The dead-worker sweep books this process's exit from the trailer in its log (it never
     # reaps us), so every exit path writes it — the same contract as a quiet one-shot worker.
@@ -157,10 +180,15 @@ def main():
 
 
 def _submit():
+    from agent.estop import FleetExecutionBlocked
+    from hermes_constants import get_default_hermes_root
+    from persistence.authority.adele_worker_lifetime import hold_worker_lifetime
+
     try:
         params = {'board': os.environ['HERMES_KANBAN_BOARD'], 'task_id': os.environ['HERMES_KANBAN_TASK'],
             'run_id': int(os.environ['HERMES_KANBAN_RUN_ID']), 'claim_lock': os.environ['HERMES_KANBAN_CLAIM_LOCK']}
         board_db = os.environ['HERMES_KANBAN_DB']
+        fleet_version = os.environ.get('HERMES_KANBAN_FLEET_EXECUTION_VERSION') or None
         # Owner startup must never inherit this worker's task/tool/goal identity.
         for key in list(os.environ):
             # The busy timeout is a host tuning knob, not task identity: the answer budget reads it.
@@ -168,7 +196,21 @@ def _submit():
                 os.environ.pop(key)
         for key in ('HERMES_SESSION_SOURCE', 'HERMES_TENANT', 'TERMINAL_CWD'):
             os.environ.pop(key, None)
-        return asyncio.run(run(params, board_db))
+        try:
+            try:
+                hold_worker_lifetime(get_default_hermes_root().resolve(), 'kanban')
+            except OSError as exc:
+                raise FleetExecutionBlocked('Adele could not verify the Kanban worker lifetime') from exc
+            return asyncio.run(_run_under_fleet_version(params, board_db, fleet_version))
+        except FleetExecutionBlocked as exc:
+            from hermes_cli import kanban_db as kb
+            from hermes_cli.kanban_db_connect import connect_closing
+
+            with connect_closing(Path(board_db)) as conn:
+                kb.settle_fleet_stopped_claim(conn, params['task_id'], params['run_id'], params['claim_lock'],
+                                              reason=str(exc))
+            print(f'Kanban worker stopped: {exc}', file=sys.stderr)
+            return 1
     except (KeyError, ValueError, OSError) as exc:
         print(f'Kanban owner refused: {exc}', file=sys.stderr)
         return 1

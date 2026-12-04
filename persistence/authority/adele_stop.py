@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from hermes_cli.home_data_layout import ADELE_CONTROL_DIR
 from hermes_cli.sqlite_util import add_column_if_missing, open_db, transaction
-from persistence.authority.adele_worker_lifetime import detached_cron_worker_present
+from persistence.authority.adele_worker_lifetime import detached_workers_present
 
 _DATABASE = "stop.db"
 _OBSERVATION_TTL_SECONDS = 15
@@ -27,7 +27,7 @@ GATEWAY_WORK_CATEGORIES = (
     "session_turns", "in_process_workers", "managed_workers",
     "side_agents", "deferred_workers", "legacy_turns",
     "api_work", "api_workers", "async_delegations", "async_delegation_workers", "cron_runs",
-    "cron_worker_teardowns", "detached_cron_workers",
+    "cron_worker_teardowns", "detached_cron_workers", "kanban_clients",
 )
 
 
@@ -107,11 +107,11 @@ def read_stop_state(root: Path) -> StopState | None:
         raise StopStateUnavailable("Unable to verify Adele fleet stop state") from exc
 
 
-def read_detached_cron_presence(root: Path) -> bool:
+def read_detached_worker_presence(root: Path) -> dict[str, bool]:
     try:
-        return detached_cron_worker_present(root)
+        return detached_workers_present(root)
     except OSError as exc:
-        raise StopStateUnavailable("Unable to verify detached cron process lifetime") from exc
+        raise StopStateUnavailable("Unable to verify detached worker process lifetime") from exc
 
 
 def _create_schema(conn: sqlite3.Connection) -> None:
@@ -439,9 +439,9 @@ def _require_reviewable_gateways(
         raise StopStateUnavailable("Adele Gateway observation data is invalid") from exc
 
 
-def _require_detached_cron_quiescence(root: Path) -> None:
-    if read_detached_cron_presence(root):
-        raise StopControlConflict("Adele recovery still has a detached cron process")
+def _require_detached_worker_quiescence(root: Path) -> None:
+    if any(read_detached_worker_presence(root).values()):
+        raise StopControlConflict("Adele recovery still has detached worker processes")
 
 
 def record_recovery_review(
@@ -471,7 +471,7 @@ def record_recovery_review(
             state = _current(conn)
             _require_current_stop(conn, state, authority_epoch, generation)
             _require_reviewable_gateways(conn, state, required_homes, observations_digest)
-            _require_detached_cron_quiescence(root)
+            _require_detached_worker_quiescence(root)
             review_id = uuid4().hex
             conn.execute(
                 """INSERT INTO stop_recovery_reviews
@@ -515,7 +515,7 @@ def record_rearm(
                     or not reviewed["observations_digest"]):
                 raise StopControlConflict("Adele recovery requires a current verified review")
             _require_reviewable_gateways(conn, previous, required_homes, reviewed["observations_digest"])
-            _require_detached_cron_quiescence(root)
+            _require_detached_worker_quiescence(root)
             state = StopState(authority_epoch, generation + 1, previous.state_revision + 1,
                               False, previous.engaged_at)
             conn.execute(

@@ -1957,7 +1957,11 @@ def _dispatch_lane_task(
     claimed = claim(conn, task_id, ttl_seconds=ttl_seconds, expect_assignee=assignee)
     if claimed is None:
         return False
+    from agent.estop import FleetExecutionBlocked, require_fleet_execution_version
+
     try:
+        fleet_version = _kb.claim_fleet_execution_version(conn, claimed.id, claimed.current_run_id)
+        require_fleet_execution_version(fleet_version)
         resolved_branch_name = None
         if claimed.workspace_kind == "worktree":
             workspace, resolved_branch_name = _kbw._resolve_worktree_workspace(claimed, board=board)
@@ -1967,6 +1971,7 @@ def _dispatch_lane_task(
         if _record_task_failure(
             conn, claimed.id, f"workspace: {exc}",
             outcome="spawn_failed", failure_limit=failure_limit, release_claim=True, end_run=True,
+            infrastructure=isinstance(exc, FleetExecutionBlocked),
         ):
             result.auto_blocked.append(claimed.id)
         return False
@@ -1979,7 +1984,11 @@ def _dispatch_lane_task(
         # worker's system prompt via KANBAN_GUIDANCE.
         claimed.skills = list(dict.fromkeys([*(claimed.skills or []), "sdlc-review"]))
     try:
-        pid = _call_spawn_fn(spawn_fn if spawn_fn is not None else _default_spawn, claimed, str(workspace), board)
+        require_fleet_execution_version(fleet_version)
+        if spawn_fn is not None:
+            pid = _call_spawn_fn(spawn_fn, claimed, str(workspace), board)
+        else:
+            pid = _default_spawn(claimed, str(workspace), board=board, fleet_version=fleet_version)
         if pid:
             _set_worker_pid(conn, claimed.id, int(pid), run_id=claimed.current_run_id, claim_lock=claimed.claim_lock)
         # Fires AFTER the PID (when reported) is durably persisted. Best-effort.
@@ -1996,7 +2005,7 @@ def _dispatch_lane_task(
 
         # The host refused the spawn (no restart-safe scope) or the config backend could not serve
         # the profile: nothing about the card ran, so it must not spend its retry budget (#114720).
-        infrastructure = isinstance(exc, (RestartSafeScopeUnavailable, ProfileConfigUnavailable))
+        infrastructure = isinstance(exc, (RestartSafeScopeUnavailable, ProfileConfigUnavailable, FleetExecutionBlocked))
         if infrastructure:
             _kb._log.warning("kanban dispatcher: spawn of %s deferred, host cannot place the worker: %s", claimed.id, exc)
         if _record_task_failure(
@@ -2174,10 +2183,22 @@ def _dispatch_once_locked(
     the PID so later ticks catch crashes before the TTL. Cap semantics:
     :func:`_tick_spawn_budget`."""
     result = DispatchResult()
+    from agent.estop import fleet_stop_holds, read_fleet_stop
+    from hermes_cli.kanban_owner_recovery import hold_superseded_fleet_attempts
+    from persistence.authority.adele_stop import StopStateUnavailable
+
+    try:
+        fleet = read_fleet_stop()
+    except (OSError, StopStateUnavailable):
+        return result
+    if fleet is not None and not dry_run:
+        hold_superseded_fleet_attempts(conn, fleet)
     _run_reclaim_phase(
         conn, result, stale_timeout_seconds=stale_timeout_seconds,
         failure_limit=failure_limit, reconcile_orphans=reconcile_orphans, board=board,
     )
+    if fleet_stop_holds():
+        return result
     may_spawn, spawn_budget = _tick_spawn_budget(
         conn, result, max_spawn=max_spawn, max_in_progress=max_in_progress, board=board,
     )
@@ -2512,7 +2533,9 @@ def _restart_safe_worker_argv(task: Task, command: list[str]) -> list[str]:
     ).argv
 
 
-def _default_spawn(task: Task, workspace: str, *, board: Optional[str] = None) -> Optional[int]:
+def _default_spawn(
+    task: Task, workspace: str, *, board: Optional[str] = None, fleet_version: Optional[str] = None,
+) -> Optional[int]:
     """Fire-and-forget worker client (``-m hermes_cli.kanban_worker_client``) for the claim.
 
     Returns the child's PID so the dispatcher can detect crashes before the
@@ -2574,6 +2597,7 @@ def _default_spawn(task: Task, workspace: str, *, board: Optional[str] = None) -
     if task.tenant:
         env["HERMES_TENANT"] = task.tenant
     env["HERMES_KANBAN_TASK"] = task.id
+    env["HERMES_KANBAN_FLEET_EXECUTION_VERSION"] = fleet_version or ""
     env["HERMES_KANBAN_WORKSPACE"] = workspace
     # Tag the session `kanban` so session-browsing surfaces filter it out by
     # source instead of rendering one sidebar row per attempt.
@@ -2634,7 +2658,9 @@ def _default_spawn(task: Task, workspace: str, *, board: Optional[str] = None) -
     # that is performing the handoff.
     cmd = _restart_safe_worker_argv(task, cmd)
     from gateway.systemd_scope import systemd_user_bus_env
+    from agent.estop import require_fleet_execution_version
     env = systemd_user_bus_env(env)
+    require_fleet_execution_version(fleet_version)
     log_f = _open_worker_log(task, board)
     try:
         proc = subprocess.Popen(

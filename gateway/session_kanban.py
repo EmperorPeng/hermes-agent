@@ -40,6 +40,7 @@ def build_kanban_policy(connection, params, config):
                                  (task.id, task.current_run_id)).fetchone()
             if bound and json.loads(bound[0])['request_id'] != 'kanban:' + json.dumps([board, task.id, task.current_run_id], separators=(',', ':')):
                 raise AuthorityRefusal('stale_kanban_claim')
+            fleet_version = kb.claim_fleet_execution_version(conn, task.id, task.current_run_id)
             context = kb.build_worker_context(conn, task.id)
             skills = list(task.skills or ())
             if kb._retry_status_for_run(conn, task.id, task.current_run_id) == 'review':
@@ -54,7 +55,8 @@ def build_kanban_policy(connection, params, config):
         profile=task.assignee, workspaces_root=str(kb.workspaces_root(board=board).resolve()),
         skills=skills, goal_mode=task.goal_mode, goal_max_turns=task.goal_max_turns,
         goal_text='\n\n'.join(p for p in (task.title, task.body) if p), context=context,
-        max_runtime_seconds=task.max_runtime_seconds, accept_hooks=True)
+        max_runtime_seconds=task.max_runtime_seconds, accept_hooks=True,
+        fleet_execution_version=fleet_version)
     context['db'] = str(path)
     request = json.loads(policy.request_json)
     request.update(source='kanban', board=board, task_id=task.id, run_id=task.current_run_id)
@@ -103,16 +105,28 @@ async def run_task(connection, params):
     request_id = 'kanban:' + json.dumps([params.get('board'), params.get('task_id'), params.get('run_id')], separators=(',', ':'))
     sid = local_session_id(authority.profile_id, connection.actor.subject, request_id)
     saved = store.bindings.receipt(sid) if store.sessions.get(sid) is not None else None
+    committed = None
     if saved is not None:
         policy = restore_policy(saved.policy)
         context = json.loads(policy.kanban_json or '{}')
         if (not connection.native_owner or set(params) not in ({'board', 'task_id', 'run_id', 'claim_lock'}, {'board', 'task_id', 'run_id', 'claim_lock', 'db'})
                 or any(params[k] != context.get(k) for k in params)):
             raise AuthorityRefusal('permission_denied')
+        committed = await asyncio.to_thread(store.admissions.find, principal_id=connection.actor.subject,
+                                            session_id=sid, request_id=request_id)
+        if committed is None:
+            _confirm_fleet_claim(authority, context)
         from gateway.session_local_recovery import restore_local_session
         ref = restore_local_session(authority, sid)
+        if committed is not None:
+            await connection.resume(ref, {})
+            receipt = await authority.receipt(connection.actor, ref, committed.admission_id)
+            if receipt.status == 'queued':
+                authority._schedule(ref)
+            return {'session_id': ref.session_id, 'receipt': asdict(receipt)}
     else:
         policy, private = build_kanban_policy(connection, params, _load_gateway_config())
+        _confirm_fleet_claim(authority, json.loads(policy.kanban_json))
         ref = create_local_session(authority, connection.actor, {'request_id': request_id},
                                    trusted_policy=policy, trusted_secrets=private)
     from hermes_cli.kanban_db_connect import connect_closing
@@ -126,6 +140,7 @@ async def run_task(connection, params):
         # The Kanban DB is the cross-profile dispatch bus (busy_timeout up to 120 s): the claim
         # check and its marker share one write transaction, off the owner loop.
         with connect_closing(Path(context['db'])) as conn, kb.write_txn(conn):
+            _confirm_fleet_claim(authority, context)
             # Either this exact attempt was already admitted to this session (retry after a
             # crash between session creation and admission), or the claim is still current
             # now; a reclaimed/closed task never reaches resume/submit.
@@ -147,22 +162,17 @@ async def run_task(connection, params):
     await connection.resume(ref, {})
     # Finite like the `chat -q` worker it replaced: nobody can answer an approval or clarify in a
     # card (approvals.single_query_mode applies). Never unattended: that is `-z`'s auto-approval.
-    # A retry of an attempt admitted before cards were finite resubmits its committed payload,
-    # so the store returns the original receipt instead of admission_conflict.
-    committed = None if saved is None else await asyncio.to_thread(store.admissions.find,
-        principal_id=connection.actor.subject, session_id=ref.session_id, request_id=request_id)
-    payload: dict = {'text': f'work kanban task {params["task_id"]}'}
-    if committed is None or 'finite' in committed.payload:
-        payload['finite'] = True
-    # The dispatcher's trusted producer marker (#134889 KB-8): nobody waits on a card attempt, so one
-    # lost across an owner restart settles interrupted instead of pausing the card session. An
-    # attempt main committed without it resubmits unmarked (same digest, original receipt).
-    card = None
-    if committed is None or 'kanban_card_v1' in committed.payload:
-        card = {'board': context.get('board'), 'task_id': params['task_id'], 'run_id': params['run_id']}
+    payload = {'text': f'work kanban task {params["task_id"]}', 'finite': True}
+    # A lost card attempt settles interrupted instead of pausing its session (#134889 KB-8).
+    card = {'board': context.get('board'), 'task_id': params['task_id'], 'run_id': params['run_id']}
     receipt = await authority.submit(connection.actor, Submission(request_id, ref, payload, 'queue'),
-                                     _kanban_card=card)
+                                     _kanban_card=card, _expected_fleet_version=context.get('fleet_execution_version'))
     return {'session_id': ref.session_id, 'receipt': asdict(receipt)}
+
+
+def _confirm_fleet_claim(authority, context):
+    if authority._current_fleet_version() != context.get('fleet_execution_version'):
+        raise AuthorityRefusal('stale_fleet_input')
 
 
 def bind_worker_context(frame):
@@ -173,6 +183,8 @@ def bind_worker_context(frame):
         return
     if frame['policy']['source'] != 'kanban':
         raise ValueError('invalid_kanban_policy')
+    from agent.estop import require_fleet_execution_version
+    require_fleet_execution_version(context.get('fleet_execution_version'))
     env = {'HERMES_KANBAN_TASK': context['task_id'], 'HERMES_KANBAN_BOARD': context['board'],
         'HERMES_KANBAN_DB': context['db'], 'HERMES_KANBAN_RUN_ID': str(context['run_id']),
         'HERMES_KANBAN_CLAIM_LOCK': context['claim_lock'], 'HERMES_KANBAN_WORKSPACE': context['workspace'],
@@ -409,18 +421,23 @@ def _stored_conversation(agent):
 
 
 def _run_task_turns(agent, frame, history, context):
+    from agent.estop import require_fleet_execution_version
     from agent.skill_commands import build_preloaded_skills_prompt
+
+    def run_turn(text, conversation):
+        require_fleet_execution_version(context.get('fleet_execution_version'))
+        return agent.run_conversation(text, conversation_history=conversation, turn_author=KANBAN_TURN_AUTHOR)
+
     skills, loaded, missing = build_preloaded_skills_prompt(context['skills'], task_id=agent.session_id)
     if missing and not loaded:
         raise ValueError('kanban_skills_unavailable')
     prompt = '\n\n'.join(p for p in (skills, context['context'], frame['text']) if p)
-    result = agent.run_conversation(prompt, conversation_history=history, turn_author=KANBAN_TURN_AUTHOR)
+    result = run_turn(prompt, history)
 
     def recover(nudge):
         nonlocal result
         prior = result.get('messages') if isinstance(result, dict) else None
-        result = agent.run_conversation(nudge, conversation_history=prior or _stored_conversation(agent),
-                                        turn_author=KANBAN_TURN_AUTHOR)
+        result = run_turn(nudge, prior or _stored_conversation(agent))
     # Same in-place retry as the one-shot CLI worker (agent/kanban_turn_recovery.py), but the
     # carrier is this frame's bound claim, never the owner process's environment.
     from agent.kanban_turn_recovery import recover_failed_kanban_turns
@@ -442,8 +459,7 @@ def _run_task_turns(agent, frame, history, context):
             kb.block_task(conn, context['task_id'], reason=reason, expected_run_id=context['run_id'])
     def turn(prompt):
         nonlocal result
-        result = agent.run_conversation(prompt, conversation_history=_stored_conversation(agent),
-                                        turn_author=KANBAN_TURN_AUTHOR)
+        result = run_turn(prompt, _stored_conversation(agent))
         return result.get('final_response', '')
     run_kanban_goal_loop(task_id=context['task_id'], goal_text=context['goal_text'], run_turn=turn,
         task_status_fn=status, block_fn=block, max_turns=context['goal_max_turns'] or DEFAULT_MAX_TURNS,

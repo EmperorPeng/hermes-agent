@@ -3814,7 +3814,7 @@ def _run_external_worker_payload(payload_path: Path, ack_path: Path) -> bool:
         reset_hermes_home_override,
         set_hermes_home_override,
     )
-    from persistence.authority.adele_worker_lifetime import hold_detached_cron_worker
+    from persistence.authority.adele_worker_lifetime import hold_worker_lifetime
 
     previous_multiplex = is_multiplex_active()
     home_token = secret_token = None
@@ -3825,7 +3825,7 @@ def _run_external_worker_payload(payload_path: Path, ack_path: Path) -> bool:
         fleet_version = job.get("_adele_stop_version")
         fleet_refusal = None
         try:
-            hold_detached_cron_worker(get_default_hermes_root().resolve())
+            hold_worker_lifetime(get_default_hermes_root().resolve(), "cron")
             require_fleet_execution_version(fleet_version)
         except OSError:
             logger.warning("Cron external worker could not establish its Adele lifetime lease", exc_info=True)

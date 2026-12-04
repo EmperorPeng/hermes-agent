@@ -87,6 +87,30 @@ def _host_local_lock(lock) -> bool:
     return bool(lock) and str(lock).startswith(kb._host_prefix())
 
 
+def hold_superseded_fleet_attempts(conn, state):
+    """Hold admitted local cards before the dispatcher can reclaim and respawn them."""
+    from hermes_cli import kanban_db as kb
+
+    rows = conn.execute(
+        "SELECT t.id, t.current_run_id, t.claim_lock FROM tasks t "
+        "WHERE t.status='running' AND EXISTS ("
+        "SELECT 1 FROM task_events e WHERE e.task_id=t.id "
+        "AND e.run_id=t.current_run_id AND e.kind='owner_admitted')"
+    ).fetchall()
+    for row in rows:
+        if not _host_local_lock(row["claim_lock"]):
+            continue
+        try:
+            version = kb.claim_fleet_execution_version(conn, row["id"], row["current_run_id"])
+        except (TypeError, ValueError):
+            version = None
+        if state.latched or version != state.execution_version:
+            kb.settle_fleet_stopped_claim(
+                conn, row["id"], row["current_run_id"], row["claim_lock"],
+                reason="Adele authorization changed after this card was admitted. Review its execution before retrying.",
+            )
+
+
 def bound_interpreter_gone(conn, task_id):
     """True when the owner bound an interpreter to the task's current run and it is dead."""
     bound = _latest_run_event(conn, task_id, 'worker_bound')

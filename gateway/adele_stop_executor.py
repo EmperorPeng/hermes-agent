@@ -15,7 +15,7 @@ from hermes_constants import get_default_hermes_root, get_hermes_home
 from persistence.authority.adele_stop import (
     GATEWAY_WORK_CATEGORIES,
     StopStateUnavailable,
-    read_detached_cron_presence,
+    read_detached_worker_presence,
     read_stop_state,
     record_gateway_observation,
 )
@@ -169,7 +169,9 @@ async def watch_gateway_stop(runner) -> None:
                 observer = GatewayStopObserver(runner)
             if next_version is not None:
                 remaining, attempted, failed = observer.observe()
-                remaining["detached_cron_workers"] = int(await asyncio.to_thread(read_detached_cron_presence, root))
+                detached = await asyncio.to_thread(read_detached_worker_presence, root)
+                remaining["detached_cron_workers"] = int(detached["cron"])
+                remaining["kanban_clients"] = int(detached["kanban"])
                 signal_attempted |= attempted
                 report = remaining, signal_attempted, failed
                 if (report != last_report or loop.time() >= next_heartbeat) and await asyncio.to_thread(

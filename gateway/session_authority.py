@@ -774,7 +774,8 @@ class SessionAuthority:
         return results
 
     async def submit(self, actor: SessionActor, request: Submission, *, queue_while_restarting=False,
-                     _kanban_card=None, replaces=None, supersedes=None, api_target=None, hosted=None):
+                     _kanban_card=None, _expected_fleet_version=_ANY_FLEET_VERSION,
+                     replaces=None, supersedes=None, api_target=None, hosted=None):
         """``queue_while_restarting``: the caller is an interactive client attached to a restart's
         after-turn wait, which commits the input queued for the next owner. Machine callers (a2a,
         kanban, hosted rooms) keep the plain ``runtime_draining`` refusal and retry against the next
@@ -793,12 +794,16 @@ class SessionAuthority:
             from gateway.session_ingress_media import capture_lease
             with capture_lease():  # captured bytes are held from capture until commit or refusal
                 return await self._submit(actor, request, queue_only=queue_while_restarting is True,
-                                          _kanban_card=_kanban_card, replaces=replaces, supersedes=supersedes,
+                                          _kanban_card=_kanban_card, expected_fleet_version=_expected_fleet_version,
+                                          replaces=replaces, supersedes=supersedes,
                                           api_target=api_target, hosted=hosted)
 
-    async def _submit(self, actor, request, *, queue_only=False, _kanban_card=None, replaces=None, supersedes=None,
+    async def _submit(self, actor, request, *, queue_only=False, _kanban_card=None,
+                      expected_fleet_version=_ANY_FLEET_VERSION, replaces=None, supersedes=None,
                       api_target=None, hosted=None):
         fleet_version = self._require_execution_open(queue_only=queue_only)
+        if expected_fleet_version is not _ANY_FLEET_VERSION and expected_fleet_version != fleet_version:
+            raise AuthorityRefusal('stale_fleet_input')
         if (request.intent != 'queue' or not {'text'} <= set(request.payload) <= {
                 'text', 'attachments', 'finite', 'unattended', 'surface', 'voice_context', 'interrupted',
                 'voice_turn', 'display_kind', 'title_preview', 'turn_author', 'api_text', 'model_override', 'clarify_batch',
