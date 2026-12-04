@@ -454,11 +454,12 @@ def _print_capped(header: str, lines: list[str], indent: str) -> None:
 _RUN_BACKUP_PREFIX = "hermes-backup-"
 
 
-def _resolve_backup_output_path(output: Optional[str]) -> Path:
+def _resolve_backup_output_path(output: Optional[str], *, prefix: str = _RUN_BACKUP_PREFIX) -> Path:
     """Turn ``--output`` (file, directory, or None) into a ``.zip`` path whose parent exists;
     an unwritable path exits with a one-line error, not a traceback."""
     out_path = None
-    default_name = f"{_RUN_BACKUP_PREFIX}{datetime.now().strftime('%Y-%m-%d-%H%M%S')}.zip"
+    stamp_format = "%Y-%m-%d-%H%M%S" if prefix == _RUN_BACKUP_PREFIX else "%Y-%m-%d-%H%M%S-%f"
+    default_name = f"{prefix}{datetime.now().strftime(stamp_format)}.zip"
     try:
         if output:
             out_path = Path(output).expanduser().resolve()
@@ -511,10 +512,68 @@ def run_backup(args) -> bool:
 
     try:
         with _backup_operation_lock(hermes_root):
+            if getattr(args, "include", None):
+                return _backup_selected_profile(args)
             return _run_backup_locked(args, hermes_root)
     except BackupInProgressError as exc:
         print(f"Error: {exc}")
         raise SystemExit(2) from exc
+
+
+def _selected_profile_path(home: Path, member: str) -> Path:
+    path = home
+    for part in member.split("/"):
+        path = path / part
+        if _is_link_path(path):
+            raise ValueError(f"Selected path is a link: {member}")
+    return path
+
+
+def _backup_selected_profile(args) -> bool:
+    import hashlib
+    from hermes_cli.backup_selection import SECTIONS, selection_comment
+
+    home = get_hermes_home()
+    sections = sorted(set(args.include))
+    profile_tag = hashlib.sha256(os.fsencode(home.resolve())).hexdigest()[:12]
+    prefix = "hermes-selected-" + profile_tag + "-" + "+".join(sections) + "-"
+    output = _resolve_backup_output_path(args.output, prefix=prefix)
+    files = []
+    try:
+        for section in sections:
+            found = False
+            for member in SECTIONS[section]:
+                path = _selected_profile_path(home, member)
+                try:
+                    mode = path.stat().st_mode
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(mode) or output == path.resolve():
+                    raise ValueError(f"Cannot back up selected file: {member}")
+                files.append((path, Path(member)))
+                found = True
+            if not found:
+                raise ValueError(f"No files found for selected group: {section}")
+
+        def failed_db(member):
+            raise OSError(f"Could not snapshot {member}")
+
+        def failed_file(member, error):
+            raise OSError(f"Could not archive {member}: {error}") from error
+
+        with _atomic_output_path(output) as staged, zipfile.ZipFile(
+                staged, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            archive.comment = selection_comment(sections)
+            _write_zip_entries(archive, files, output, on_db_failure=failed_db,
+                               on_error=failed_file, on_progress=lambda _: None, track_bytes=False)
+    except (OSError, ValueError) as exc:
+        print(f"Selected backup failed: {exc}")
+        return False
+    print(f"Backed up {len(files)} files from {home} to {output}")
+    keep = getattr(args, "keep", 0)
+    if keep and output.name.startswith(prefix):
+        _prune_prefixed_zips(output.parent, prefix, keep, "selected backup")
+    return True
 
 
 def _run_backup_locked(args, hermes_root: Path) -> bool:
@@ -665,6 +724,21 @@ def run_import(args) -> Optional[int]:
         prefix = _detect_prefix(zf)
         members = [n for n in zf.namelist() if not n.endswith("/")]
         file_count = len(members)
+        from hermes_cli.backup_selection import archive_selection
+        selected = archive_selection(zf)
+        selection_overwrites = False
+        if selected:
+            if getattr(args, "keep_host", False) or getattr(args, "messaging_off", False):
+                print("Selected profile archives do not support host transfer options.")
+                return 1
+            try:
+                for member in members:
+                    path = _selected_profile_path(hermes_root, member)
+                    selection_overwrites |= path.exists()
+            except (ValueError, OSError) as exc:
+                print(f"Cannot restore selection: {exc}")
+                return 1
+            print(f"Selected data groups: {', '.join(selected)}")
 
         print(f"Backup contains {file_count} files")
         print(f"Target: {display_hermes_home()}")
@@ -675,9 +749,11 @@ def run_import(args) -> Optional[int]:
         has_config = (hermes_root / "config.yaml").exists()  # config-reader: ok — profile marker for the backup scope (file tooling)
         has_env = (hermes_root / ".env").exists()
 
-        if (has_config or has_env) and not args.force:
+        needs_prompt = selection_overwrites if selected else (has_config or has_env)
+        if needs_prompt and not args.force:
             print()
-            print("Warning: Target directory already has Hermes configuration.")
+            if not selected:
+                print("Warning: Target directory already has Hermes configuration.")
             print("Importing will overwrite existing files with backup contents.")
             print()
             try:
@@ -708,7 +784,8 @@ def run_import(args) -> Optional[int]:
         try:
             with keep_host_import(args, zf, members, prefix, hermes_root) as keep_host:
                 restored, restored_external, errors, skipped_runtime, db_shrunk, kanban_shrunk = _import_members(
-                    zf, members, prefix, hermes_root, file_count, keep_host)
+                    zf, members, prefix, hermes_root, file_count, keep_host,
+                    allow_selected_overwrite=args.force or needs_prompt)
         except (OwnershipConflict, KeepHostRefused) as exc:
             print(f"\nImport refused; no files restored: {exc}")
             sys.exit(1)
@@ -739,6 +816,9 @@ def run_import(args) -> Optional[int]:
                 print(f"    {rel}")
             if len(skipped_runtime) > 10:
                 print(f"    ... and {len(skipped_runtime) - 10} more")
+
+        if selected:
+            return 1 if errors or skipped_runtime else 0
 
         # Post-import: restore profile wrapper scripts
         profiles_dir = hermes_root / "profiles"
@@ -804,6 +884,7 @@ def run_import(args) -> Optional[int]:
 
 def _import_members(
     zf: zipfile.ZipFile, members: list[str], prefix: str, hermes_root: Path, file_count: int, keep_host=None,
+    *, allow_selected_overwrite: bool = False,
 ) -> tuple[int, int, list[str], list[str], _ShrunkDbs, _ShrunkDbs]:
     """Reserve all affected profiles before publishing even the first config file."""
     from gateway.runtime_ownership import exclusive_maintenance
@@ -823,6 +904,18 @@ def _import_members(
             homes.update([target.absolute().parent, target.resolve().parent])
     homes.update(keep_host.homes() if keep_host else ())
     with exclusive_maintenance(homes):
+        from hermes_cli.backup_selection import archive_selection
+        if archive_selection(zf):
+            try:
+                for member in members:
+                    path = _selected_profile_path(hermes_root, member)
+                    if path.exists():
+                        if _is_non_regular_path(path):
+                            raise ValueError(f"Selected destination is not a regular file: {member}")
+                        if not allow_selected_overwrite:
+                            raise ValueError(f"Selected destination appeared during import. Retry to confirm: {member}")
+            except (OSError, ValueError) as exc:
+                return 0, 0, [str(exc)], [], [], []
         restore = keep_host.around(_import_members_exclusive) if keep_host else _import_members_exclusive
         return restore(zf, members, prefix, hermes_root, file_count)
 

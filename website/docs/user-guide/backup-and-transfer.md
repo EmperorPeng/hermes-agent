@@ -19,6 +19,12 @@ On a Webapp that Hermes Cloud itself serves, the section is called **Backup** an
 
 When restoring `state.db` over an existing profile, Hermes carries forward the destination database's permanent session deletion records. It removes matching sessions owned by that profile and their messages from a staging copy before publishing the database. Restore stops if a matching session has unsettled work, the snapshot cannot apply the deletion, or ownership is ambiguous. The original backup stays available. A fresh profile has no later deletion history to apply. Separate files in a whole-home backup have their own restore paths.
 
+### Back up selected profile data
+
+`hermes -p work backup --include memory --include persona -o work-notes.zip` archives the selected profile's available `MEMORY.md` and `USER.md` files (including legacy root locations) and its `SOUL.md`. Use `--include session-store` for the whole profile `state.db`, including all sessions and other records in that database. A selected group must contain at least one file. If a requested file cannot be read, the command leaves any previous output archive in place.
+
+Restore with `hermes -p work import work-notes.zip`. The import checks every member against the declared groups and prompts before replacing selected files. Automatically named archives use a separate retention series for each profile and combination of groups. These ZIP files are unencrypted.
+
 ## Transfer to Hermes Cloud
 
 1. Sign in to Nous Portal if the section asks you to. It then lists your Hermes Cloud agents.

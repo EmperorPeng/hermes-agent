@@ -459,6 +459,13 @@ def _validate_backup_zip(zf: zipfile.ZipFile) -> tuple[bool, str]:
     if not names:
         return False, "zip archive is empty"
 
+    from hermes_cli.backup_selection import archive_selection
+    try:
+        if archive_selection(zf):
+            return True, ""
+    except ValueError as exc:
+        return False, str(exc)
+
     # Look for telltale files that a hermes home would have
     markers = {"config.yaml", ".env", "state.db"}
     found = set()
