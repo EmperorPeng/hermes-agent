@@ -567,6 +567,10 @@ _SPECS = [
         _reason("Optional reason/note — recorded as a comment before unblocking. Quote multi-word reasons."),
         _TASK_IDS,
     ], help="Return blocked/scheduled tasks to ready, or todo while parents remain open"),
+    _cmd("return-manual-work", [_TASK_ID, _TENANT,
+         _arg("--cancel-request", required=True, help="Original signed cancellation request ID"),
+         _arg("--summary", required=True, help="Your changes and the next step for the assigned profile")],
+         help="Hand an acknowledged cancelled task back to its worker with your corrections"),
     _cmd("request-review", [
         _TASK_ID,
         _arg("--summary", help="What was implemented and how it was verified — shown to the reviewer."),
