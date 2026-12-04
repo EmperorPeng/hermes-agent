@@ -2500,6 +2500,12 @@ DEFAULT_CONFIG = {
         # capture_after mode: som = screenshot + overlays; ax = elements only, no PNG (faster);
         # vision = pixels only.
         "capture_after_mode": "som",
+        "capture_after_policy": {
+            "allow_apps": None,
+            "exclude_apps": ["1Password", "1Password.exe", "Bitwarden", "Bitwarden.exe",
+                             "KeePass", "KeePass.exe", "KeePassXC", "KeePassXC.exe"],
+            "exclude_title_contains": ["password", "passkey", "비밀번호", "암호"],
+        },
         # Optional profile-local copies, independent of transient capture delivery.
         "capture_cache": {"screenshots": False, "accessibility_trees": False},
         # Bound cua-driver's accessibility-tree WALK on every capture (get_window_state max_elements).

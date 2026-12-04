@@ -710,17 +710,57 @@ def _capture_response(cap: CaptureResult, max_elements: int = _DEFAULT_MAX_ELEME
         lines.append(f"  (response truncated to {len(v.visible)} of {v.total} elements; {detail})")
     return _text_capture_payload(v, "\n".join(lines), extra)
 
+def _permitted_follow_target(backend: ComputerUseBackend) -> Optional[dict]:
+    """Resolve a permitted window using discovery metadata before requesting any pixels or AX nodes."""
+    from hermes_cli.config import load_config_readonly
+
+    policy = load_config_readonly()["computer_use"]["capture_after_policy"]
+
+    def names(key):
+        values = policy[key]
+        if not isinstance(values, list) or not all(isinstance(v, str) and v.strip() for v in values):
+            raise ValueError("Invalid computer-use follow-up policy")
+        return {v.strip().casefold() for v in values}
+
+    allowed = None if policy["allow_apps"] is None else names("allow_apps")
+    excluded, sensitive = names("exclude_apps"), names("exclude_title_contains")
+    if allowed is not None and not allowed:
+        return None
+    exact = getattr(backend, "_last_target", None) or {}
+    target = (exact.get("pid"), exact.get("window_id"))
+    if not all(type(value) is int and value > 0 for value in target):
+        return None
+    rows = [row for row in backend.list_windows()
+            if (row.get("pid"), row.get("window_id")) == target and not row.get("off_screen")]
+    if len(rows) != 1:
+        return None
+    app = rows[0].get("app_name")
+    title = rows[0].get("title")
+    app = app.strip().casefold() if isinstance(app, str) else ""
+    title = title.strip().casefold() if isinstance(title, str) else ""
+    if not app or app in excluded or (allowed is not None and app not in allowed):
+        return None
+    if sensitive and (not title or any(fragment in title for fragment in sensitive)):
+        return None
+    return {"pid": target[0], "window_id": target[1]}
+
+
 def _maybe_follow_capture(backend: ComputerUseBackend, res: ActionResult, do_capture: bool,
                           fence: Callable[[], None] = lambda: None, session_id: Optional[str] = None) -> Any:
     # No follow-up capture after a failed action: a normal-looking screenshot would suggest success.
     if not do_capture or not res.ok:
         return _text_response(res)
+    fence()
     try:
-        # Recapture the exact window when known: on Linux several unrelated windows may share an app name, so
-        # app-only recapture can switch targets.
-        exact = {k: (getattr(backend, "_last_target", None) or {}).get(k) for k in ("pid", "window_id")}
-        cap = backend.capture(mode=_capture_after_mode(), **(exact if None not in exact.values()
-                                                            else {"app": getattr(backend, "_last_app", None)}))
+        target = _permitted_follow_target(backend)
+    except Exception as exc:
+        logger.debug("follow-up window policy unavailable (%s)", type(exc).__name__)
+        target = None
+    if target is None:
+        return json.dumps({**_action_payload(res), "follow_up_capture": "withheld"})
+    fence()
+    try:
+        cap = backend.capture(mode=_capture_after_mode(), **target)
     except Exception as e:
         logger.warning("follow-up capture failed (%s)", type(e).__name__)
         return _text_response(res)

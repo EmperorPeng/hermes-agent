@@ -183,8 +183,9 @@ _PROPERTIES: dict[str, Any] = {
     "capture_after": {
         "type": "boolean",
         "description": (
-            "If true, take a follow-up capture after the action and include it in the response. "
-            "Saves a round-trip when you need to verify an action's effect."
+            "Request a follow-up capture of the same window after the action. The profile's "
+            "capture_after_policy can withhold the image and elements while returning the action result. "
+            "If withheld, proceed with the action receipt or ask the operator before inspecting that window."
         ),
     },
 }
