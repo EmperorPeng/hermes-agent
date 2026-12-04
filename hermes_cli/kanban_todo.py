@@ -74,3 +74,28 @@ class ToDoSources:
     def tasks(self, user_id, list_id, limit):
         rows, more = self._collection(self._tasks_path(user_id, list_id), _TASK_FIELDS, limit)
         return {"user_id": user_id, "list_id": list_id, "more": more, "tasks": [_task_summary(row) for row in rows]}
+
+    def selection(self, user_id, list_id, task_id, revision):
+        """Re-read the selected task from its original account and list before local intake."""
+        path = self._tasks_path(user_id, list_id) + "/" + _todo_id(task_id)
+        row = self.graph._json(GRAPH + "/me/todo/lists" + path + "?" + urlencode({"$select": ",".join(_TASK_FIELDS)}))
+        if row.get("id") != task_id:
+            raise ValueError("Microsoft To Do returned a different task")
+        task = _task_summary(row)
+        if task["revision"] != revision:
+            raise ValueError("The selected To Do task has changed. Select its current revision.")
+        return task
+
+
+def track_selection(conn, user_id, list_id, task, *, tenant, disposition, category, link):
+    from hermes_cli.kanban_commitments import track
+
+    # A native To Do item is one action. The compound container keeps shared lists and
+    # separately signed-in identities distinct in the existing owner/tenant source key.
+    source = {"provider": "microsoft-todo", "container_id": json.dumps([user_id, list_id], separators=(",", ":")),
+              "item_id": task["id"], "revision": task["revision"], "action_key": "task"}
+    evidence = {key: task[key] for key in _TASK_FIELDS if key != "id"}
+    evidence["operator_disposition"] = disposition
+    return track(conn, {"source": source, "evidence": json.dumps(evidence, ensure_ascii=False, sort_keys=True),
+                        "title": task["title"], "tenant": tenant, "category": category,
+                        "disposition": disposition, "task_id": link})

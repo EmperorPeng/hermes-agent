@@ -9,7 +9,7 @@ from hermes_cli import kanban_db as kb
 from hermes_cli.profiles import current_profile_name
 
 
-PROVIDERS = ("outlook-mail", "outlook-event", "conversation", "project")
+PROVIDERS = ("outlook-mail", "outlook-event", "conversation", "project", "microsoft-todo")
 CATEGORIES = ("routine", "customer", "important-project")
 DISPOSITIONS = ("mine", "unclear", "mention", "other-owner")
 _SOURCE_KEY = "owner=? AND tenant=? AND provider=? AND container_id=? AND item_id=? AND action_key=?"

@@ -175,6 +175,22 @@ The results include task titles, status, importance, source due date with time z
 and a revision of the selected metadata. Both commands return up to 30 unique rows
 by default. Increase `--limit` when `more` is true. Browsing does not register work.
 
+To register an item as your personal commitment, supply its IDs and revision from
+the listing and pipe the same user's delegated token to
+`hermes kanban track-todo USER_ID LIST_ID ITEM_ID --revision REV --disposition mine`.
+Use `--tenant TENANT` for a tenant-scoped board commitment and `--task-id TASK_ID`
+to link a selected source to an existing card. The command re-reads the task in the
+original account and list. If its metadata changed, list the tasks again to choose
+the revision you want. `unclear`, `mention`, and `other-owner` follow the same
+intake rules as `track-work`. Use `--category customer` or `--category important-project`
+when signed closure is required.
+
+`work-detail` shows the recorded To Do title, status, importance, source due date and
+modification time in the evidence. Repeating an intake in the same profile and board tenant
+returns the existing card and identifies a later source revision. Use `update-work` to
+set a local deadline or priority. If a task moves lists, select the new source and use
+`--task-id` to attach it to the same card. All To Do access uses Graph reads.
+
 `hermes kanban track-work` accepts a JSON object on standard input. Use a stable action key
 for each distinct promise or request within the same source item. For example:
 
@@ -189,7 +205,7 @@ for each distinct promise or request within the same source item. For example:
 ```
 
 The current profile owns the record. Provide `tenant` to isolate a customer or project namespace.
-Source providers include `outlook-mail`, `outlook-event`, `conversation` and `project`.
+Source providers include `outlook-mail`, `outlook-event`, `conversation`, `project` and `microsoft-todo`.
 For Outlook, use the mailbox ID as the container, the immutable message or occurrence ID as the
 item, and the optional `revision` for the observed change key. Repeating the same source action
 returns its original task, including after closure. A changed revision is flagged for reconciliation.
