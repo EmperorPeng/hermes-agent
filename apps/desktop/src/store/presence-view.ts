@@ -13,32 +13,14 @@
 import { registryBackendScopeKey } from '@hermes/shared'
 
 import { sessionRpcOwner } from '@/app/contrib/session-rpc-dispatcher'
-import { routeSessionId } from '@/app/routes'
-import { findGroupOfPane } from '@/components/pane-shell/tree/model'
-import { $layoutTree, $paneVisible, isPaneVisible } from '@/components/pane-shell/tree/store'
 
 import { $gateway, gatewayRouteState } from './gateway'
 import { $primaryGatewayRoute } from './gateway-primary-route'
 import { isPrimaryRider } from './gateway-shared-route'
 import type { PresenceChannel, PresenceView } from './presence'
-import { $activeSessionId, $selectedStoredSessionId } from './session'
 import { isSessionOwnerRoute, type SessionOwnerScope, sessionRpcNeedsProfileRoute } from './session-request-router'
-import { $sessionStates, knownOwnerForSession } from './session-states'
-
-/** The runtime bound to the chat on this window's route, or null when a submit would have to resume
- *  or create one first (a draft, another page, a stale or cross-wired binding). */
-function boundRuntimeInView(): null | { runtimeId: string; storedId: string } {
-  // Desktop mounts HashRouter: the route on screen is `location.hash`.
-  const storedId = routeSessionId(window.location.hash.replace(/^#/, ''))
-  const runtimeId = $activeSessionId.get()
-
-  if (!storedId || !runtimeId || $selectedStoredSessionId.get() !== storedId) {
-    return null
-  }
-
-  // Ownership proof from the runtime's own state, as submit's cache check requires.
-  return $sessionStates.get()[runtimeId]?.storedSessionId === storedId ? { runtimeId, storedId } : null
-}
+import { knownOwnerForSession } from './session-states'
+import { boundRuntimeInView } from './visible-chat'
 
 /** The open socket a request for this owner would ride, or `undefined` when the backend could not
  *  tell this session from another one: a profile riding the shared primary socket is told apart only
@@ -60,22 +42,6 @@ function ownerChannel(owner: SessionOwnerScope): PresenceChannel | null | undefi
 
   return route.gateway
 }
-
-/** The pane that presents the chat on this window's route. */
-const MAIN_CHAT_PANE = 'workspace'
-
-/** Whether the chat on this window's route is the tab in front. Another tab of its zone (a second
- *  conversation, a preview, a tool) can cover it, and its zone can be minimized or collapsed, while
- *  the route and the main session stay the same. With no layout tree, or no zone holding the chat,
- *  nothing covers it, so it counts as in front. */
-export function mainChatShowing(): boolean {
-  const tree = $layoutTree.get()
-
-  return !tree || !findGroupOfPane(tree, MAIN_CHAT_PANE) || isPaneVisible(MAIN_CHAT_PANE)
-}
-
-/** The stores `mainChatShowing` reads, for a listener. */
-export const mainChatShowingStores = () => [$layoutTree, $paneVisible(MAIN_CHAT_PANE)] as const
 
 export function presenceView(): PresenceView {
   const bound = boundRuntimeInView()
