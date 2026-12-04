@@ -25,6 +25,15 @@ from hermes_cli.middleware import OBSERVER_SCHEMA_VERSION
 
 logger = logging.getLogger("hermes_cli.plugins")
 
+
+def _hook_model_scope(hook_name: str):
+    # Ingress callbacks can see a message before sender authorization. Neither
+    # these nor session lifecycle callbacks represent an admitted inference request.
+    if hook_name in {"pre_gateway_dispatch", "on_session_start", "on_session_open",
+                     "on_session_end", "on_session_finalize", "on_session_reset"}:
+        return local_model_scope()
+    return nullcontext()
+
 # Allowlist of agent-turn hot-path hooks bounded by plugins.hook_callback_timeout (fail-open:
 # abandon without join — joining reintroduced a shutdown hang). Unlisted hooks run synchronously.
 # Intentionally unbounded: on_session_finalize/reset (last-chance flush — abandon can lose state);
@@ -292,10 +301,7 @@ class PluginDispatchMixin:
         # unrelated adapter payloads into one monolithic compatibility contract.
         if hook_name != "gateway_platform_event":
             kwargs.setdefault("telemetry_schema_version", OBSERVER_SCHEMA_VERSION)
-        lifecycle = hook_name in {
-            "on_session_start", "on_session_open", "on_session_end", "on_session_finalize", "on_session_reset",
-        }
-        with local_model_scope() if lifecycle else nullcontext():
+        with _hook_model_scope(hook_name):
             return self._run_hook_callbacks(hook_name, self._hooks.get(hook_name, []), kwargs)
 
     def _run_hook_callbacks(self, hook_name: str, callbacks: Any, kwargs: dict[str, Any],
@@ -627,6 +633,10 @@ class PluginDispatchMixin:
         run inline. Bounded hooks keep ``plugins.hook_callback_timeout`` via ``asyncio.wait_for``
         (the coroutine is cancelled, not abandoned); a timed-out ``pre_tool_call`` fails closed.
         """
+        with _hook_model_scope(hook_name):
+            return await self._run_async_hook_callbacks(hook_name, kwargs)
+
+    async def _run_async_hook_callbacks(self, hook_name: str, kwargs: dict[str, Any]) -> list[Any]:
         from hermes_cli.plugins import _resolve_hook_callback_timeout
         if hook_name != "gateway_platform_event":
             kwargs.setdefault("telemetry_schema_version", OBSERVER_SCHEMA_VERSION)
