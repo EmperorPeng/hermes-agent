@@ -279,6 +279,42 @@ def to_legacy_export_dict(export: SessionExport | SessionLineageExport, *, sessi
     }
 
 
+def prepare_session_export(session: dict[str, Any], *, redact: bool = False) -> dict[str, Any]:
+    """Build a credential-filtered export copy, preserving references between sessions and rows."""
+    from agent.redaction.diagnostic import diagnostic_payload
+    from agent.redaction.transcript import export_session_id, transcript_value
+
+    aliases: dict[str, str] = {}
+
+    def reference(value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        if value not in aliases:
+            aliases[value] = export_session_id(value, filename=False)
+        return aliases[value]
+
+    def with_ids(record, keys):
+        return {**record, **{key: reference(record[key]) for key in keys if key in record}}
+
+    def snapshot(record):
+        row = with_ids(record, ("id", "session_id", "parent_session_id"))
+        if isinstance(record.get("messages"), list):
+            row["messages"] = [with_ids(m, ("session_id",)) if isinstance(m, dict) else m for m in record["messages"]]
+        if isinstance(record.get("lineage_session_ids"), list):
+            row["lineage_session_ids"] = [reference(i) for i in record["lineage_session_ids"]]
+        return row
+
+    data = snapshot(session)
+    if isinstance(session.get("segments"), list):
+        data["segments"] = [snapshot(s) if isinstance(s, dict) else s for s in session["segments"]]
+    projected, _ = diagnostic_payload(data)
+    safe = transcript_value(projected)
+    if redact:
+        from hermes_cli.session_export_md import redact_session_data
+        return redact_session_data(safe)
+    return safe
+
+
 def assert_exports_safe(store: Any, session_ids: Iterable[str], max_messages: Optional[int] = None) -> None:
     """``assert_export_safe`` for each id on *store* with the limit resolved once (``None`` reads
     ``sessions.max_export_messages``); 0 disables the guard without a read. The first session over the limit
@@ -330,7 +366,7 @@ Formats:
 Options:
   filename   optional output name/path (default: auto-named;
              CLI saves under ~/.hermes/sessions/saved/)
-  redact     scrub API keys, tokens, and credentials before writing
+  redact     apply additional masking, including phone numbers
 
 Examples:
   /save json
@@ -362,15 +398,16 @@ _SAVE_RENDERERS = {
 }
 
 
-def render_session_for_save(session: dict[str, Any], fmt: str) -> str:
+def render_session_for_save(session: dict[str, Any], fmt: str, *, redact: bool = False) -> str:
     """Render one exported session dict for /save."""
     renderer = _SAVE_RENDERERS.get(fmt)
     if renderer is None:
         raise ValueError(f"Unknown save format: {fmt!r}")
-    return renderer(session)
+    return renderer(prepare_session_export(session, redact=redact))
 
 
 def default_save_filename(session_id: str, fmt: str) -> str:
     """Default filename for a /save export of the given session."""
-    safe_id = "".join(ch for ch in str(session_id) if ch.isalnum() or ch in ("-", "_")) or "session"
+    from agent.redaction.transcript import export_session_id
+    safe_id = export_session_id(str(session_id))
     return f"hermes_session_{safe_id}.{fmt}"

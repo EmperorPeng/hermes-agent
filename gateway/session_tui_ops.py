@@ -114,10 +114,7 @@ async def export_session(connection, ref, params):
             raise AuthorityRefusal('export_too_large') from exc
         if not data:
             raise AuthorityRefusal('not_found')
-        if redact:
-            from hermes_cli.session_export_md import redact_session_data
-            data = redact_session_data(data)
-        return render_session_for_save(data, fmt)
+        return render_session_for_save(data, fmt, redact=redact)
     content = await asyncio.to_thread(render)
     return {'format': fmt, 'filename': default_save_filename(target, fmt), 'content': content}
 

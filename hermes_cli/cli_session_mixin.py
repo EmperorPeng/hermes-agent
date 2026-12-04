@@ -198,9 +198,8 @@ def _write_save(session_id, fmt, filename, render):
         path = saved_dir / f"hermes_conversation_{timestamp}.{fmt}"
 
     try:
-        content = render()
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(content)
+        from utils.files import atomic_write_text
+        atomic_write_text(path, render(), mode=0o600)
         label = {"json": "JSON", "md": t("cli.session.format_markdown"), "html": "HTML"}[fmt]
         print(t("cli.session.save_ok", path=path, label=label))
         if session_id:
@@ -750,11 +749,7 @@ class CLISessionMixin:
             session_data = {
                 "id": self.session_id, "model": self.model,
                 "started_at": self.session_start.timestamp(), "messages": self.conversation_history}
-        if redact:
-            from hermes_cli.session_export_md import redact_session_data
-
-            session_data = redact_session_data(session_data)
-        _write_save(self.session_id, fmt, filename, lambda: render_session_for_save(session_data, fmt))
+        _write_save(self.session_id, fmt, filename, lambda: render_session_for_save(session_data, fmt, redact=redact))
 
     def _publish_truncated_history(self, truncated: list, *, invalidate_prompt: bool) -> None:
         """Install a rewound history and mirror it onto the agent (flush index reset so the

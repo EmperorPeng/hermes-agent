@@ -2044,7 +2044,10 @@ def _(rid, params: dict, session: dict) -> dict:
                     "messages": list(session.get("history", []))}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_session_for_save(data, "json"), encoding="utf-8")
+        from utils.files import atomic_write_text
+        with _session_profile_runtime_scope(session, hydrate_secrets=False):
+            content = render_session_for_save(data, "json")
+        atomic_write_text(path, content, mode=0o600)
     except Exception as e:
         return _err(rid, 5011, f"failed to save {path}: {e}")
     return _ok(rid, {"file": str(path)})

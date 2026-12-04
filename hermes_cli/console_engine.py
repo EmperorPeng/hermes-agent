@@ -664,7 +664,7 @@ def _guard_exports(store, session_ids: list[str]) -> None:
 
 @_captured
 def _sessions_export(_engine: HermesConsoleEngine, args: list[str]) -> None:
-    from hermes_cli.session_export import export_projection, to_legacy_export_dict
+    from hermes_cli.session_export import export_projection, prepare_session_export, to_legacy_export_dict
     from persistence.conversation.sessions import SessionWindow
 
     ns = _parse("sessions export", args, "output", "--source", "--session-id")
@@ -684,13 +684,14 @@ def _sessions_export(_engine: HermesConsoleEngine, args: list[str]) -> None:
             _guard_exports(store, [entry.session.session_id for entry in found])
             rows = [to_legacy_export_dict(export)
                     for export in store.maintenance.export_all(source=ns.source, **export_projection(False))]
-        text = "\n".join(json.dumps(row, ensure_ascii=False) for row in rows)
+        text = "\n".join(json.dumps(prepare_session_export(row), ensure_ascii=False) for row in rows)
         if text:
             text += "\n"
         if ns.output == "-":
             sys.stdout.write(text)
         else:
-            Path(ns.output).expanduser().write_text(text, encoding="utf-8")
+            from utils.files import atomic_write_text
+            atomic_write_text(Path(ns.output).expanduser(), text, mode=0o600)
             print(f"Exported {len(rows)} session(s) to {ns.output}")
 
 

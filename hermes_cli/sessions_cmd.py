@@ -140,8 +140,8 @@ def _write_output(output, text, summary) -> None:
     if not output or output == "-":
         sys.stdout.write(text)
         return
-    with open(output, "w", encoding="utf-8") as f:
-        f.write(text)
+    from utils.files import atomic_write_text
+    atomic_write_text(output, text, mode=0o600)
     print(summary)
 
 
@@ -428,13 +428,12 @@ def _cmd_export(args, *, persistence=None):
         return _not_found(args.session_id)
 
     def _redact(data):
-        if not args.redact or data is None:
+        if data is None:
             return data
-        from hermes_cli.session_export_md import redact_session_data
-        return redact_session_data(data)
+        return prepare_session_export(data, redact=args.redact)
 
     from hermes_cli.session_export import (
-        SAVE_TRANSCRIPT_FORMATS, assert_exports_safe, export_projection, to_legacy_export_dict,
+        SAVE_TRANSCRIPT_FORMATS, assert_exports_safe, export_projection, prepare_session_export, to_legacy_export_dict,
     )
     # --only is a transcript view too (md/jsonl of what the user saw); md/qmd without --only go to _export_markdown.
     shown = args.format in SAVE_TRANSCRIPT_FORMATS or bool(getattr(args, "only", None))
@@ -636,6 +635,10 @@ def _export_markdown(store, args, filters, redact):
             for segment in (raw_data.get("segments") or [raw_data]) if segment.get("id")
         }
         data = redact(raw_data)
+        if args.delete_after_verified and not args.redact and data != raw_data:
+            # The operator requested a verified backup of the original. Keep every source row
+            # if the mandatory policy removed content from any file in this export.
+            snapshots = None
         path = write_session_markdown(data, output_dir, fmt=args.format, force=args.force)
         append_manifest_entry(output_dir, data, path, fmt=args.format)
         return data, path, snapshots
@@ -699,6 +702,9 @@ def _export_markdown_single(store, args, export_one, output_dir, lineage_is_logi
     # (expected_display), where no writer can slip between the check and the delete.
     expected_messages = {}
     for data, exported_path, snapshots in exported_items:
+        if snapshots is None:
+            print("The export omitted protected data. The original session and its delegates were retained.")
+            return 1
         ok, reason = verify_export_file(exported_path, data)
         if not ok:
             print(f"Export verification failed; not deleting session '{data.get('id')}': {reason}")

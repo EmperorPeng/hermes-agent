@@ -1076,15 +1076,12 @@ class GatewaySessionCommandsMixin:
             return str(e)
         if not export_data:
             return t("gateway.save.no_messages", session_id=session_id)
-        if redact:
-            from hermes_cli.session_export_md import redact_session_data
-            export_data = redact_session_data(export_data)
         temp_dir = tempfile.mkdtemp(prefix="hermes_save_")
         temp_path = os.path.join(temp_dir, filename)
         try:
             # Off-loop: render + write scale with transcript size (multi-MB) and would stall the loop.
             def _render_and_write() -> None:
-                rendered = render_session_for_save(export_data, fmt)
+                rendered = render_session_for_save(export_data, fmt, redact=redact)
                 with open(temp_path, "w", encoding="utf-8") as f:
                     f.write(rendered)
 

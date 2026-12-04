@@ -1,5 +1,7 @@
 """Credential filtering for durable conversation payloads."""
+import hashlib
 import json
+import re
 from typing import Any
 
 from agent.redact import is_secret_field_name, redact_for_egress
@@ -21,6 +23,17 @@ def redact_transcript_fields(row: dict[str, Any]) -> dict[str, Any]:
 
 def is_transcript_secret_field(key: object) -> bool:
     return isinstance(key, str) and (is_secret_field_name(key) or key.casefold() in _CREDENTIAL_HEADERS)
+
+
+def export_session_id(value: str, *, filename: bool = True) -> str:
+    """Use a stable pseudonym for a sensitive ID or an unsuitable generated filename."""
+    portable = re.fullmatch(r"[\w-]{1,96}", value) and not re.fullmatch(
+        r"CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³]", value, re.IGNORECASE
+    )
+    if (not filename or portable) and transcript_value(value, keep_phone_numbers=False) == value:
+        return value
+    digest = hashlib.sha256(value.encode("utf-8", errors="surrogatepass")).hexdigest()
+    return f"session-{digest[:24]}"
 
 
 class _DuplicateKey(ValueError):
@@ -50,6 +63,11 @@ def transcript_value(value: Any, *, keep_phone_numbers: bool = True, _depth: int
             safe_key = key
             if isinstance(key, str):
                 safe_key = redact_for_egress(key, urls=True, keep_phone_numbers=keep_phone_numbers)
+                base_key = safe_key
+                suffix = 2
+                while safe_key in result:
+                    safe_key = f"{base_key}#{suffix}"
+                    suffix += 1
                 if item is not None and is_transcript_secret_field(key):
                     result[safe_key] = _MASK
                     continue

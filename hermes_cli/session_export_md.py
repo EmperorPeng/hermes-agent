@@ -142,7 +142,8 @@ def safe_session_filename(session: dict[str, Any], *, fmt: str = "md") -> str:
     _check_fmt(fmt)
     title = str(session.get("title") or "session")
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", title).strip(".-_").lower() or "session"
-    return f"{_session_id(session)}-{slug[:60]}.{fmt}"
+    from agent.redaction.transcript import export_session_id
+    return f"{export_session_id(_session_id(session))}-{slug[:60]}.{fmt}"
 
 
 def file_sha256(path: Path | str) -> str:

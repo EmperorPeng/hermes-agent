@@ -8,16 +8,15 @@ programmatic callers use :func:`build_trace_jsonl` + :func:`_do_upload`."""
 from __future__ import annotations
 
 from pm import install_hint
-import hashlib
 import json
 import logging
 import os
-import re
 import uuid
 from datetime import datetime, timezone, UTC
 from typing import Any, Dict, List, Optional, Tuple
 
 from hermes_platform.resolver.git import inspect_git
+from agent.redaction.transcript import export_session_id as trace_export_id
 
 logger = logging.getLogger(__name__)
 
@@ -167,17 +166,6 @@ def build_trace_jsonl(messages: list[dict[str, Any]], *, session_id: str, model:
 
 
 # --- Upload ---
-
-def trace_export_id(session_id: str) -> str:
-    """Keep ordinary session names stable. A protected ID gets a single path-safe identifier."""
-    from agent.redaction.transcript import transcript_value
-    reserved = re.fullmatch(r"CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³]", session_id, re.IGNORECASE)
-    if (not reserved and re.fullmatch(r"[\w-]{1,96}", session_id)
-            and transcript_value(session_id, keep_phone_numbers=False) == session_id):
-        return session_id
-    digest = hashlib.sha256(session_id.encode("utf-8", errors="surrogatepass")).hexdigest()
-    return f"session-{digest[:24]}"
-
 
 def prepare_trace_export(jsonl: str) -> str:
     """Apply the mandatory policy to every complete record before file output or transport."""
