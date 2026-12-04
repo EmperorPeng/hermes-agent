@@ -17,6 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from agent.adele_model_policy import local_models_required
 from hermes_cli._subprocess_compat import windows_hide_flags
 from utils import is_truthy_value
 from speech.transcription.settings import (
@@ -121,7 +122,8 @@ def _prepare_audio_for_transcription(file_path: str) -> tuple[Optional[str], Opt
         return file_path, None, None
     if not _HAS_PILK:
         # pilk is a tiny silk-v3 codec binding — lazy-installed on first .silk voice note.
-        _lazy_ensure_quietly("silk")
+        if not local_models_required():
+            _lazy_ensure_quietly("silk")
         if not _safe_find_spec("pilk"):
             return None, None, _error_result(
                 "Unsupported format: .silk. Install the optional 'pilk' dependency to enable WeChat voice transcription."
