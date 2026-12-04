@@ -1307,11 +1307,24 @@ def _cmd_find_learn_docs(args):
 
 
 def _cmd_service_health_issues(args):
-    from hermes_cli.kanban_service_health import ServiceHealth
+    from hermes_cli.kanban_service_health import ServiceHealth, ServiceHealthAccessError
     if os.environ.get("HERMES_KANBAN_TASK"):
         raise ValueError("Select the Microsoft 365 organization from an operator session")
+    issue_id = getattr(args, "issue_id", None)
+    if issue_id is not None and args.limit is not None:
+        raise ValueError("--limit applies only to a list. To inspect one notice, supply --issue-id alone.")
     service = ServiceHealth(_graph_file_session(), args.organization_id)
-    _print_json(service.issues(args.limit), ascii=True)
+    if issue_id is None:
+        result = service.issues(30 if args.limit is None else args.limit)
+    else:
+        try:
+            issue = service.current_issue(issue_id)
+        except ServiceHealthAccessError as exc:
+            if exc.status == 404:
+                raise ValueError("Issue not found or inaccessible in the verified Microsoft 365 organization (HTTP 404).") from None
+            raise
+        result = {"organization_id": service.organization, "user_id": service.user_id, "issue": issue}
+    _print_json(result, ascii=True)
     return 0
 
 
@@ -2507,6 +2520,17 @@ def run_slash(rest: str) -> str:
 
     if getattr(args, "kanban_action", None) == "record-project-entry":
         return "Pipe the entry JSON into hermes kanban record-project-entry CUSTOMER PROJECT --tenant TENANT in a local terminal."
+
+    if getattr(args, "kanban_action", None) in {"service-health-issues", "attach-service-health", "check-service-health"}:
+        commands = {
+            "service-health-issues": "service-health-issues ORGANIZATION_ID"
+                                   + (" --issue-id ISSUE_ID" if getattr(args, "issue_id", None) is not None else ""),
+            "attach-service-health": "attach-service-health TASK_ID ORGANIZATION_ID USER_ID ISSUE_ID --revision REV --tenant TENANT",
+            "check-service-health": "check-service-health TASK_ID --tenant TENANT",
+        }
+        return ("M365 서비스 공지는 로컬 터미널에서 조회하세요. 선택한 조직에 권한이 있는 위임 Graph 토큰을 "
+                f"hermes kanban {commands[args.kanban_action]} 명령의 표준 입력으로 전달하세요. "
+                "토큰을 채팅에 입력하지 마세요.")
 
     if getattr(args, "kanban_action", None) == "find-meeting-times":
         return ("로컬 터미널에서 근무시간과 참여자를 선택하세요. 로그인된 Azure CLI 예시:\n"
