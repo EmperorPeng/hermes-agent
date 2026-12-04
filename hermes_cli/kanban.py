@@ -211,7 +211,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "import-document-source",
-    "import-drive-source", "import-outlook-source", "track-work", "update-work", "correct-work-source",
+    "import-drive-source", "import-outlook-source", "track-work", "update-work", "correct-work-source", "support-log",
     "gc",
 })
 
@@ -1021,6 +1021,23 @@ def _cmd_work_plan(args):
     return 0
 
 
+def _cmd_support_log(args):
+    from hermes_cli.kanban_support import record_entry
+    _worker_run_id_for(args.task_id)
+    data = _work_input()
+    with kbc.connect_closing() as conn:
+        _print_json(record_entry(conn, args.task_id, args.tenant, data), ascii=True)
+    return 0
+
+
+def _cmd_support_status(args):
+    from hermes_cli.kanban_support import support_status
+    with kbc.connect_closing() as conn:
+        conn.execute("BEGIN")
+        _print_json(support_status(conn, args.task_id, args.tenant), ascii=True)
+    return 0
+
+
 def _cmd_work_detail(args):
     from hermes_cli.kanban_commitments import detail
     with kbc.connect_closing() as conn:
@@ -1583,6 +1600,8 @@ _HANDLERS = {
     "work-brief": _cmd_work_brief,
     "work-plan": _cmd_work_plan,
     "work-detail": _cmd_work_detail,
+    "support-log": _cmd_support_log,
+    "support-status": _cmd_support_status,
     "update-work": _cmd_update_work,
     "correct-work-source": _cmd_correct_work_source,
     "save-document": _cmd_save_document,

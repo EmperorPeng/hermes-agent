@@ -1,0 +1,130 @@
+"""Customer support evidence, distinct investigation approaches and escalation state."""
+
+import json
+import time
+from datetime import datetime
+
+from hermes_cli import kanban_db as kb
+from hermes_cli.kanban_commitments import _identity, _text, detail
+
+
+SOURCES = ("microsoft", "internal", "test", "community", "customer-environment", "past-case")
+KINDS = ("inquiry", "hypothesis", "evidence", "attempt", "missing-information", "risk",
+         "resume", "resolution", "reopen", "reply-draft")
+
+
+def customer_case(conn, task_id, tenant, *, writable=False):
+    case = detail(conn, task_id, tenant)
+    if case["category"] != "customer" or not case["operator_review"]:
+        raise ValueError("Select a customer commitment with signed closure")
+    if writable and case["status"] in ("done", "archived"):
+        raise ValueError("This support case is closed")
+    return case
+
+
+def _instant(value):
+    stamp = datetime.fromisoformat(_text(value, "investigation timestamp").replace("Z", "+00:00"))
+    if stamp.utcoffset() is None:
+        raise ValueError("Investigation timestamps require a UTC offset")
+    return int(stamp.timestamp())
+
+
+def _payload(data):
+    if not isinstance(data, dict) or data.get("kind") not in KINDS:
+        raise ValueError("Choose a supported investigation entry kind")
+    kind = data["kind"]
+    payload = {"kind": kind, "summary": kb.redact_review_value(_text(data.get("summary"), "summary", 4000))}
+    allowed = {"key", "kind", "summary"}
+    if kind == "evidence":
+        allowed.update(("source_type", "reference", "claim"))
+        if data.get("source_type") not in SOURCES:
+            raise ValueError("Choose a supported evidence source type")
+        payload.update(source_type=data["source_type"], reference=_identity(data.get("reference"), "source reference"))
+        if "claim" in data:
+            payload["claim"] = _identity(data["claim"], "claim key")
+    elif kind == "attempt":
+        allowed.update(("method", "started_at", "ended_at"))
+        method = " ".join(_identity(data.get("method"), "method key").casefold().split())
+        start, end = _instant(data.get("started_at")), _instant(data.get("ended_at"))
+        if not start < end <= int(time.time()):
+            raise ValueError("Report a completed investigation interval with a positive duration")
+        payload.update(method=method, started_at=start, ended_at=end)
+    if data.keys() - allowed:
+        raise ValueError("Unrecognized fields for this support entry kind")
+    return payload
+
+
+def record_entry(conn, task_id, tenant, data):
+    payload = _payload(data)
+    key = _identity(data.get("key"), "entry key")
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    with kb.write_txn(conn):
+        case = customer_case(conn, task_id, tenant)
+        prior = conn.execute("SELECT id,payload FROM task_support_entries WHERE task_id=? AND entry_key=?",
+                             (task_id, key)).fetchone()
+        if prior:
+            if prior["payload"] != encoded:
+                raise ValueError("The entry key already identifies a different observation")
+            return {"entry_id": prior["id"], "result": "existing"}
+        if case["status"] in ("done", "archived"):
+            raise ValueError("This support case is closed")
+        entries = history(conn, task_id)
+        state = investigation(entries)
+        if payload["kind"] == "reopen" and state["state"] != "resolved":
+            raise ValueError("Only a resolved investigation can start a new episode")
+        if payload["kind"] in ("attempt", "missing-information", "risk") and state["state"] == "resolved":
+            raise ValueError("Reopen the investigation before recording new investigative work")
+        if payload["kind"] == "resume" and state["state"] not in ("missing-information", "risk"):
+            raise ValueError("Resume an investigation that was waiting for information or risk review")
+        row = conn.execute("INSERT INTO task_support_entries(task_id,entry_key,payload,recorded_at) VALUES(?,?,?,?)",
+                           (task_id, key, encoded, int(time.time())))
+        kb._append_event(conn, task_id, "support_entry_recorded", {"id": row.lastrowid, "kind": payload["kind"]})
+        return {"entry_id": row.lastrowid, "result": "recorded"}
+
+
+def history(conn, task_id):
+    return [{"id": row["id"], "key": row["entry_key"], "recorded_at": row["recorded_at"], **json.loads(row["payload"])}
+            for row in conn.execute("SELECT * FROM task_support_entries WHERE task_id=? ORDER BY id", (task_id,))]
+
+
+def investigation(entries):
+    state = "investigating"
+    intervals, methods = [], set()
+    for entry in entries:
+        kind = entry["kind"]
+        if kind == "reopen":
+            intervals.clear()
+            methods.clear()
+            state = "investigating"
+        elif kind == "attempt":
+            intervals.append((entry["started_at"], entry["ended_at"]))
+            methods.add(entry["method"])
+        elif kind in ("missing-information", "risk"):
+            state = kind
+        elif kind == "resume":
+            state = "investigating"
+        elif kind == "resolution":
+            state = "resolved"
+    seconds, covered = 0, None
+    for start, end in sorted(intervals):
+        seconds += max(0, end - (max(start, covered) if covered is not None else start))
+        covered = end if covered is None else max(covered, end)
+    action = {"missing-information": "ask_for_information", "risk": "report_risk", "resolved": "record_follow_up"}.get(state)
+    if not action:
+        action = "report_unresolved" if seconds >= 600 and len(methods) >= 5 else "continue_investigation"
+    return {"state": state, "investigation_seconds": seconds, "distinct_methods": sorted(methods), "next_action": action}
+
+
+def support_status(conn, task_id, tenant):
+    case = customer_case(conn, task_id, tenant)
+    entries = history(conn, task_id)
+    groups = {}
+    for entry in entries:
+        if entry["kind"] == "evidence" and "claim" in entry:
+            groups.setdefault(entry["claim"], []).append(entry)
+    precedence = {"microsoft": 1, "internal": 2, "test": 3}
+    evidence = {claim: [{"entry_id": row["id"], "source_type": row["source_type"],
+                         "documented_precedence": precedence.get(row["source_type"])}
+                        for row in rows] for claim, rows in groups.items()}
+    return {"task_id": task_id, "tenant": tenant, "card_status": case["status"], "sources": case["sources"],
+            "investigation": investigation(entries), "entries": entries, "evidence_by_claim": evidence}

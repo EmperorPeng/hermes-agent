@@ -226,6 +226,24 @@ calendar periods, work that would finish late, and tasks needing more capacity o
 Delegated tasks and tasks waiting for a reply or approval stay visible as follow-ups.
 The command reads calendar availability and leaves the user's calendar untouched.
 
+## Customer support history
+
+For a personal commitment with category `customer`, pipe a JSON record to
+`hermes kanban support-log TASK_ID [--tenant TENANT]`. Each observation has a stable
+`key`, `kind` and `summary`. Reusing the key returns the original entry for an identical submission.
+Use `inquiry`, `hypothesis`, `evidence`, `attempt`, `reply-draft` or `resolution` to
+distinguish customer reports, proposed explanations, research and outcomes.
+
+Evidence requires `reference` and `source_type` (microsoft, internal, test, community,
+customer-environment or past-case). Add a common `claim` identifier to compare observations.
+`support-status` keeps the sources visible, including conflicting observations.
+For an attempt, supply a stable `method` and the actual `started_at` and `ended_at` timestamps
+with UTC offsets. Overlapping intervals count once. Repeating a method adds time but leaves
+the distinct-method count unchanged. An unresolved investigation reaches the reporting
+threshold after both ten minutes and five distinct approaches. Use `missing-information`
+or `risk` for immediate escalation, `resume` to continue, and `reopen` to start a new
+investigation episode after resolution. Final card closure still requires the operator's signature.
+
 ## Core concepts
 
 - **Board** — a standalone queue of tasks with its own SQLite DB, workspaces
