@@ -247,6 +247,33 @@ planning fields as `track-work`. The batch commits together, and replaying the
 same source action returns its existing card. Only selected quotes become local
 source evidence. Outlook receives read requests for the selected item.
 
+### Personal mail triage and reply drafts
+
+Select an incoming message with `find-outlook-mail`, then open it in the
+operator terminal using the delegated Graph token on stdin:
+
+```powershell
+az account get-access-token --resource-type ms-graph --query accessToken -o tsv | hermes kanban review-personal-mail MAILBOX_ID ITEM_ID --change-key CHANGE_KEY --tenant TENANT
+```
+
+Hermes verifies the mailbox, organization and message revision. With your
+confirmation it checks Sent Items for a directly addressed reply linked to this
+message's Internet Message ID. A found reply ends intake. A clean lookup means
+that this mailbox currently has no matching sent record. Classify the item as
+your responsibility, ambiguous, a mention or another person's responsibility.
+For your own reply, choose an exact quote, an answer or information request,
+and the importance and urgency for the personal card. The sender's importance
+flag supplies the suggested importance. You can replace the suggested wording
+before saving the draft.
+
+Use `--task-id TASK_ID` to attach the reply to an existing open personal card.
+Saving checks the original revision and sent evidence again. It writes the
+reviewed wording to the local board. In chat, use
+`/kanban personal-mail-drafts TASK_ID --tenant TENANT` to see the draft and
+its recorded source revision. To revise it, use the same local review command
+with `--replace DRAFT_ID`. Sending and closing the card remain separate operator
+actions. Signed closure rules for customer and important project cards still apply.
+
 To register a promise from a Teams meeting, use `find-teams-transcripts MEETING_ID`
 to select the account, meeting and transcript segment. Pipe a delegated Graph token
 from the same account to the local terminal review:

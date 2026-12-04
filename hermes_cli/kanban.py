@@ -216,6 +216,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log", "prepare-work-document",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "apply-work-source", "record-project-entry", "project-history", "link-work-project-entry",
+    "review-personal-mail", "personal-mail-drafts",
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence",
     "service-health-issues", "attach-service-health", "check-service-health",
     "inspect-outlook-work", "track-outlook-work", "review-outlook-work", "review-teams-work",
@@ -978,6 +979,20 @@ def _cmd_meeting_times(args):
         with kbc.connect_closing() as conn:
             conn.execute("BEGIN")
             _print_json(card_candidates(conn, args.task_id, args.tenant), ascii=True)
+    return 0
+
+
+def _cmd_personal_mail(args):
+    from hermes_cli.kanban_personal_mail import drafts, review
+    pinned = os.environ.get("HERMES_TENANT")
+    if os.environ.get("HERMES_KANBAN_TASK") or (pinned and args.tenant != pinned):
+        raise ValueError("Use an operator session in the selected tenant")
+    if args.kanban_action == "review-personal-mail":
+        review(_graph_file_session, kbc.connect_closing, args)
+    else:
+        with kbc.connect_closing() as conn:
+            conn.execute("BEGIN")
+            _print_json(drafts(conn, args.task_id, args.tenant), ascii=True)
     return 0
 
 
@@ -2144,6 +2159,8 @@ _HANDLERS = {
     "import-drive-source": _cmd_import_drive_source,
     "find-outlook-mail": _cmd_find_outlook_mail,
     "review-outlook-work": _cmd_review_outlook_work,
+    "review-personal-mail": _cmd_personal_mail,
+    "personal-mail-drafts": _cmd_personal_mail,
     "inspect-outlook-work": _cmd_inspect_outlook_work,
     "track-outlook-work": _cmd_track_outlook_work,
     "todo-lists": _cmd_todo_lists,
@@ -2223,6 +2240,7 @@ Common subcommands:
   `log <id>`            Worker log
 
 Use `/kanban review-outlook-work mail` or `meeting` for local Outlook review instructions.
+Use `/kanban personal-mail-drafts TASK_ID --tenant TENANT` to read local reply drafts.
 Use `/kanban review-teams-work -h` for personal commitments from a meeting transcript.
 Use `/kanban find-meeting-times --tenant TENANT` to coordinate required participants' calendars.
 Run `/kanban <subcommand> -h` for arguments. \
@@ -2302,6 +2320,12 @@ def run_slash(rest: str) -> str:
         return ("Teams 회의 약속은 로컬 터미널에서 검토하세요. 로그인된 Azure CLI 예시:\n"
                 "az account get-access-token --resource-type ms-graph --query accessToken -o tsv "
                 "| hermes kanban review-teams-work USER_ID MEETING_ID TRANSCRIPT_ID --tenant TENANT")
+
+    if getattr(args, "kanban_action", None) == "review-personal-mail":
+        return ("개인 메일은 로컬 터미널에서 검토하세요. 로그인된 Azure CLI 예시:\n"
+                "az account get-access-token --resource-type ms-graph --query accessToken -o tsv "
+                "| hermes kanban review-personal-mail MAILBOX_ID ITEM_ID --change-key CHANGE_KEY --tenant TENANT\n"
+                "저장한 초안은 /kanban personal-mail-drafts TASK_ID --tenant TENANT에서 확인하세요.")
 
     if getattr(args, "kanban_action", None) in {"review-outlook-work", "inspect-outlook-work", "track-outlook-work"}:
         return ("Outlook 약속은 로컬 터미널에서 검토하세요. 로그인된 Azure CLI에서 다음 명령을 사용하세요.\n"
