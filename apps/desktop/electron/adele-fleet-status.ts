@@ -9,7 +9,7 @@ export type AdeleFleetStatus =
   | { state: 'unconfigured'; configPath: string }
   | { state: 'unconfirmed'; code: 'invalid_target' | 'gateway_unconfirmed' }
   | { state: 'available'; fleet: string; distro: string; checkedAt: number; generation: number | null;
-      latched: boolean; remaining: Remaining; validUntil: number | null }
+      latched: boolean; remaining: Remaining; validUntil: number | null; authority: string | null; observationsDigest: string | null }
 
 export type AdeleStopReceipt =
   | { state: 'canceled' }
@@ -164,7 +164,7 @@ export async function currentAdeleTaskScope(userData: string): Promise<string | 
 
 type ReadAction = 'status' | 'stop-receipt' | 'task-status' | 'task-runs' | 'presence-status' | 'work-measurements' | 'card-project-records' | 'card-meeting-candidates'
   | 'card-approval-history'
-type ControlAction = ReadAction | 'stop' | 'presence-set' | 'task-cancel-prepare' | 'task-stop-prepare' |
+type ControlAction = ReadAction | 'stop' | 'review' | 'rearm' | 'presence-set' | 'task-cancel-prepare' | 'task-stop-prepare' |
   'task-cancel' | 'task-stop-check' | 'document-inspect' | 'document-publish' | 'work-document-brief' | 'work-document-prepare' | 'document-passages'
 
 export async function invokeAdeleControl(target: Target, action: ControlAction, args: string[], requestId: string, signed?: string) {
@@ -241,13 +241,20 @@ export async function readAdelePresence(userData: string, profile: unknown): Pro
   }
 }
 
-export async function readSignedFields(file: string, fields: readonly string[]): Promise<Record<string, string>> {
+export function readSignedFields(file: string, fields: readonly string[]): Promise<Record<string, string>>
+export function readSignedFields(file: string, fields: readonly string[], generation: true): Promise<Record<string, string | number> & {
+  fleet_id: string; key_id: string; request_id: string; authority_epoch: string; generation: number
+}>
+export async function readSignedFields(file: string, fields: readonly string[], generation = false) {
   const raw = await readLocalJsonText(file, 16 * 1024)
   const value = JSON.parse(raw)
-  // Both decisions are flat objects of strings. Counting tokens also catches a
-  // duplicated key that JSON.parse would otherwise silently replace.
-  if (!value || Object.keys(value).length !== fields.length || !fields.every(k => typeof value[k] === 'string') ||
-      raw.match(/"(?:[^"\\]|\\.)*"/g)?.length !== fields.length * 2 || !/^[A-Za-z0-9+/]{86}==$/.test(value.signature)) {
+  // Count string tokens to reject duplicate keys. Recovery also binds one exact JSON integer.
+  const quoted = /"(?:[^"\\]|\\.)*"/g
+  if (!value || Object.keys(value).length !== fields.length ||
+      !fields.every(k => typeof value[k] === (generation && k === 'generation' ? 'number' : 'string')) ||
+      raw.match(quoted)?.length !== fields.length * 2 - (generation ? 1 : 0) || !/^[A-Za-z0-9+/]{86}==$/.test(value.signature) ||
+      (generation && (!Number.isSafeInteger(value.generation) || value.generation < 1 || value.generation >= Number.MAX_SAFE_INTEGER ||
+        !/:\s*[1-9]\d*\s*[,}]/.test(raw.replace(quoted, '""'))))) {
     throw new Error('Invalid signed file')
   }
   return value
@@ -387,7 +394,9 @@ export async function readAdeleFleetStatus(userData: string): Promise<AdeleFleet
     return { state: 'available', fleet: target.fleet_id, distro: target.distro, checkedAt,
       generation: stop?.generation ?? null, latched: stop?.latched ?? false,
       remaining: stop?.latched ? (fresh ? work.state : 'unconfirmed') : 'not_applicable',
-      validUntil: fresh ? expiry : null }
+      validUntil: fresh ? expiry : null, authority: stop?.authority_epoch ?? null,
+      observationsDigest: fresh && work.state === 'no_work_observed' && typeof result.observations_digest === 'string' &&
+        /^[a-f0-9]{64}$/.test(result.observations_digest) ? result.observations_digest : null }
   } catch {
     return { state: 'unconfirmed', code: 'gateway_unconfirmed' }
   }

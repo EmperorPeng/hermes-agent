@@ -51,7 +51,7 @@ import { personalWorkDocuments } from './adele-work-documents'
 import { readCardProjectRecords } from './adele-card-project-records'
 import { readCardMeetingTimes } from './adele-card-meeting-times'
 import { readWorkMeasurements } from './adele-work-measurements'
-import { submitEmergencyStop } from './adele-emergency-stop'
+import { submitEmergencyStop, submitFleetRecovery } from './adele-emergency-stop'
 import { readCardApprovalHistory } from './adele-card-approval-history'
 import { searchDocumentPassages } from './adele-document-passages'
 import { desktopDocument } from './adele-document-publication'
@@ -14036,6 +14036,11 @@ ipcMain.handle('hermes:adele:stop-receipt', async event => {
 ipcMain.handle('hermes:adele:submit-emergency-stop', (event, language) => {
   adeleOperatorWindow(event)
   return submitEmergencyStop(app.getPath('userData'), () => adeleOperatorWindow(event), language)
+})
+
+ipcMain.handle('hermes:adele:submit-fleet-recovery', (event, action, language) => {
+  adeleOperatorWindow(event)
+  return submitFleetRecovery(app.getPath('userData'), () => adeleOperatorWindow(event), action, language)
 })
 
 ipcMain.handle('hermes:adele:task-approval-receipt', async (event, board, taskId) => {

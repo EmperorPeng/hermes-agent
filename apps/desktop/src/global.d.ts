@@ -11,7 +11,7 @@ import type { MeetingCard, MeetingCandidates } from '../electron/adele-card-meet
 import type { BriefInput, BriefOutput } from '../electron/adele-work-documents'
 import type { MeasurementDays, MeasurementResult } from '../electron/adele-work-measurements'
 import type { ApprovalCard, ApprovalHistory } from '../electron/adele-card-approval-history'
-import type { FleetStopResult } from '../electron/adele-emergency-stop'
+import type { FleetRecoveryResult, FleetStopResult, RecoveryAction } from '../electron/adele-emergency-stop'
 import type { PassageResult, PassageSearch } from '../electron/adele-document-passages'
 import type { DocumentAction, DocumentResult, DocumentSelection } from '../electron/adele-document-publication'
 import type { ScreenshotApi } from '../electron/command-screenshot-types'
@@ -557,6 +557,7 @@ declare global {
       compareAdeleTaskApproval?: (board: string, taskId: string) => Promise<AdeleTaskStatus | { state: 'canceled' }>
       readAdeleStopReceipt?: () => Promise<AdeleStopReceipt>
       submitAdeleEmergencyStop?: (language: 'ko' | 'en') => Promise<FleetStopResult>
+      submitAdeleFleetRecovery?: (action: RecoveryAction, language: 'ko' | 'en') => Promise<FleetRecoveryResult>
       getRecentLogs: () => Promise<{ path: string; lines: string[] }>
       /** Persist a renderer error-boundary catch to desktop.log (fire-and-forget). */
       reportRendererError?: (report: {
