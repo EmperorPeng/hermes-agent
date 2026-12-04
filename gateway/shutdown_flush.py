@@ -23,7 +23,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional
 from agent.redaction.transcript import transcript_value
-from agent.redaction.computer_use import computer_use_storage_row
+from agent.redaction.computer_use import computer_use_history_view, computer_use_storage_row
 from hermes_dir_acl import make_user_dir
 from persistence.core.errors import PersistenceError
 
@@ -560,14 +560,12 @@ def flush_agent_history_to_file(session_id: Optional[str], history: list) -> Non
         for _m in history:
             try:
                 plain = isinstance(_m, (dict, list, str, int, float, bool, type(None)))
-                if isinstance(_m, dict):
-                    _m = computer_use_storage_row(_m)
                 snapshot.append(_m if plain else str(_m))
             except Exception:
                 continue
         _write_payload(flush_dir, {
             "reason": AGENT_HISTORY_REASON, "issue": "#72680",
-            "session_id": session_id, "count": len(snapshot), "messages": transcript_value(snapshot),
+            "session_id": session_id, "count": len(snapshot), "messages": transcript_value(computer_use_history_view(snapshot)),
         })
         logger.warning("Preserved %d in-memory message(s) for session %s "
                        "(possible FTS corruption — recover after repairing state.db)",

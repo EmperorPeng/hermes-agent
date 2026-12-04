@@ -36,7 +36,7 @@ def computer_use_storage_row(row: dict[str, Any], *, paired_name: str | None = N
     """Return a receipt for a computer-use result identified by its row or its paired call."""
     if row.get("role") != "tool" or "computer_use" not in (row.get("tool_name"), row.get("name"), paired_name):
         return row
-    stored = {**row, "content": _action_receipt(row.get("content"))}
+    stored = {**row, "tool_name": "computer_use", "content": _action_receipt(row.get("content"))}
     # These transient copies can accompany a live row sent to the shutdown recovery spool.
     stored.pop("_canonical_row", None)
     stored.pop("_canonical_content", None)
@@ -57,3 +57,33 @@ def computer_use_storage_row(row: dict[str, Any], *, paired_name: str | None = N
         keep = {"data_use": metadata["data_use"]} if isinstance(metadata, dict) and "data_use" in metadata else None
         stored["display_metadata"] = json.dumps(keep) if encoded and keep else keep
     return stored
+
+
+def computer_use_history_view(messages: list[dict[str, Any]], start: int = 0,
+                              end: int | None = None) -> list[dict[str, Any]]:
+    """Project the requested slice, resolving unnamed results against their assistant call."""
+    from session_rules.turns import _tc_field, tool_call_id_variants, tool_result_id_variants
+
+    screen_ids: set[str] = set()
+    end = len(messages) if end is None else end
+    first = start
+    while first > 0 and first < end and isinstance(messages[first], dict) and messages[first].get("role") == "tool":
+        first -= 1
+    result = []
+    for index in range(first, end):
+        message = messages[index]
+        role = message.get("role") if isinstance(message, dict) else None
+        if role == "assistant":
+            screen_ids = {
+                key for call in message.get("tool_calls") or ()
+                if _tc_field(_tc_field(call, "function"), "name") == "computer_use"
+                for key in tool_call_id_variants(call)
+            }
+        elif role == "tool" and index >= start:
+            paired = bool(screen_ids and screen_ids.intersection(tool_result_id_variants(message.get("tool_call_id"))))
+            message = computer_use_storage_row(message, paired_name="computer_use" if paired else None)
+        elif role != "tool":
+            screen_ids.clear()
+        if index >= start:
+            result.append(message)
+    return result

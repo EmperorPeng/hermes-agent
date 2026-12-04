@@ -16,6 +16,7 @@ from agent.context_compressor_telemetry import _safe_int
 from agent.conversation_compression_scaffolding import is_user_role_scaffolding
 from session_rules.turns import record_absorbed_message
 from agent.message_metadata import typed_ask_text
+from agent.redaction.computer_use import computer_use_history_view
 from agent.model_metadata import estimate_messages_tokens_rough, estimate_tokens_rough
 
 # Log name parity with the origin module.
@@ -314,7 +315,8 @@ class MicroCompactionMixin:
         # Cumulative iff it subsumes an earlier marker; captured before summarizing.
         _cumulative = bool(self._micro_compact_rolling_summary.strip())
 
-        exchange_text = self._serialize_for_summary(messages[exchange_start:exchange_end])
+        exchange = computer_use_history_view(messages, exchange_start, exchange_end)
+        exchange_text = self._serialize_for_summary(exchange)
         _exchange_tokens = estimate_tokens_rough(exchange_text)
         self._micro_language_ref = self._micro_language_reference(messages)
         updated_summary = self._micro_summarize_one(exchange_text)

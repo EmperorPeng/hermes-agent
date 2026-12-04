@@ -24,6 +24,7 @@ from agent.message_metadata import (
 from session_rules.turns import message_uid_or_none, _durable_content, _is_ephemeral_scaffolding
 from agent.transcript_repair import sync_flushed_message_markers
 from agent.redaction.transcript import redact_transcript_fields
+from agent.redaction.computer_use import computer_use_history_view
 from persistence.conversation.messages import NewMessage, RowDisposition
 from session_rules.turns import _EPHEMERAL_SCAFFOLDING_FLAGS, _IMAGE_PART_TYPES
 
@@ -324,7 +325,11 @@ def _db_flush_collect(agent, messages: list[dict], conversation_history: Optiona
             # minted (same-batch pairing happens inside the insert).
             if (tool_uid := tool_call_uid_from_history(messages, msg_idx, tool_uid_owners)) is not None:
                 msg[TOOL_CALL_UID] = tool_uid
-        row = _db_flush_row(agent, msg, ov_idx == msg_idx or msg is pending_cli_message)
+        source = msg
+        if msg.get("role") == "tool" and not (msg.get("tool_name") or msg.get("name")):
+            # Some restored histories keep only the provider call id on the result.
+            source = computer_use_history_view(messages, msg_idx, msg_idx + 1)[0]
+        row = _db_flush_row(agent, source, ov_idx == msg_idx or msg is pending_cli_message)
         if uid is not None and uid in store_uids:
             row[RESTORED_FROM_STORE] = True
         batch_rows.append(row)

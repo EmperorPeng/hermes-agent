@@ -356,7 +356,8 @@ trajectory, it substitutes a short receipt. The receipt retains available
 success, error, verification and effect indicators. On resume, capture the
 current screen before acting. These rules apply to tool results written
 after the update. They do not remove earlier records or text the assistant
-has quoted in its own messages.
+has quoted in its own messages. Hermes also uses the receipt when creating
+its own context summaries, including prepared, fallback and rolling summaries.
 
 When the desktop runs inside the terminal sandbox, observations and retries
 use the sandbox's MCP connection. Reconnecting uses the same launch target.

@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from agent.context_compressor_tail import tail_cut_progress_floor
 from agent.prepared_compaction import PreparedCompaction, PreparedSummary
+from agent.redaction.computer_use import computer_use_history_view
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ def summary_view(
     reads. The pre-summary prune shapes only the boundaries and the kept head/tail; results being summarized
     are never pointers, stubs or dedup references (the summarizer's own input budget bounds them)."""
     if len(originals) != len(plan):
-        return plan
+        return computer_use_history_view(plan)
     from agent.context_compressor import _tool_calls_by_id
 
     calls = _tool_calls_by_id(originals)
@@ -40,7 +41,9 @@ def summary_view(
         else pruned
         for pruned, original in zip(plan[start:end], originals[start:end])
     ]
-    return [*plan[:start], *window, *plan[end:]]
+    # Handoff recovery may extend the summary beyond the initial window. Project the whole summary
+    # view, including its preserved head/tail, without modifying the plan used for live context.
+    return computer_use_history_view([*plan[:start], *window, *plan[end:]])
 
 
 class CompactionWindowMixin:
