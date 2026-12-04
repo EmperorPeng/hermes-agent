@@ -305,6 +305,11 @@ def briefing(conn, *, tenant=None, horizon_hours=24, now=None, history_days=None
         work.append((order, item))
     result = {"as_of": datetime.fromtimestamp(now, timezone.utc).isoformat(), "horizon_hours": horizon_hours,
               "tenant": tenant, "items": [item for _, item in sorted(work, key=lambda pair: pair[0])]}
+    from hermes_cli.kanban_work_research import for_work
+    research = for_work(conn, tenant, result["items"])
+    for item in result["items"]:
+        if item["id"] in research:
+            item["official_research"] = research[item["id"]]
     if include_projects and work:
         from hermes_cli.kanban_project_history import linked_records
         projects = linked_records(conn, owner, tenant)
