@@ -351,6 +351,8 @@ _SPECS = [
          _arg("--versioned", action="store_true", help="Keep a final copy named by review event and content hash")],
          help="Save the signed DOCX to a project folder and return its receipt (JSON)"),
     _cmd("track-work", help="Register an identified personal commitment from JSON on stdin"),
+    _cmd("review-outlook-work", [_arg("kind", choices=("mail", "meeting")), _TENANT],
+         help="Choose and review personal commitments in a local terminal (delegated Graph token on stdin)"),
     _cmd("inspect-outlook-work", _OUTLOOK_WORK, help="Inspect redacted passages of a selected personal-work source"),
     _cmd("track-outlook-work", [*_OUTLOOK_WORK, _arg("--actions-file", required=True, help="Local JSON action selections")],
          help="Verify the Outlook revision and register or link the operator's selected commitments"),
