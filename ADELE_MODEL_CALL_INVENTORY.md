@@ -24,6 +24,7 @@
 | 플러그인의 세션 시작·열기·종료·최종 처리·초기화 훅 | `PluginDispatchMixin.invoke_hook` → 플러그인 콜백 → `ctx.llm` → 동기·비동기 보조 모델 호출 | 호스트가 훅 실행 범위에 로컬 정책을 바인딩한다. 중첩 호출과 호스트가 컨텍스트를 복사한 작업 스레드에도 적용한다. |
 | 그룹 음성의 호출어 사전 판별 | Telegram·WhatsApp·Photon·BlueBubbles → `spoken_mention_clips` → `transcribe_one_clip` → `transcribe_audio` | 사용자 호출 여부가 확인되기 전에는 설치된 faster-whisper와 캐시된 모델로만 판별한다. 사전 판별에 실패하면 해당 메시지를 접수하지 않는다. |
 | 유휴 시간에 시작하는 스킬 정리(Q.067·068) | `maybe_run_curator` → `run_curator_review(trigger="scheduled")` → `_consolidation_pass` → `_run_llm_review` → 자식 `AIAgent` | 후보 선별과 사용 이력에 따른 상태 변경은 로컬 규칙으로 수행한다. 자동 통합은 자식 생성 전 로컬 모델 주소를 확정한다. 로컬 경로를 확인할 수 없거나 별도 기억 공급자의 체크포인트가 필수이면 통합을 보류하고 사유를 기록한다. |
+| 등록된 플러그인의 주기적 유휴 작업(Q.067·068) | `run_plugin_idle_tasks` → `_execute` → 등록 콜백 → `ctx.llm.complete/acomplete` | 호스트 작업 스레드에서 콜백이 실행되는 동안 로컬 정책을 유지한다. 콜백 밖까지 전달된 경로 거절은 작업별 `deferred` 상태로 기록하고 설정 주기를 따른다. |
 
 호스트가 관리하는 보조 LLM 호출은 명시된 로컬 Chat Completions 서버와 모델을 사용하고, 루프백에 연결된 HTTP 클라이언트를 확인한다. 기본 모델을 상속할 때도 같은 조건을 적용한다. 오류가 발생하면 다른 모델 공급자 탐색이나 계정 교체 없이 호출자에게 반환한다. 외부 MCP 서버 자체의 추론과 루프백 서버의 외부 재전송은 이 경계 밖에 있다. 이번 변경은 소스 경로를 대조했으며 실행 시험은 보류했다.
 
