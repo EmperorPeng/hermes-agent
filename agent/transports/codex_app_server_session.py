@@ -620,6 +620,9 @@ class CodexAppServerSession:
                 params["serviceTier"] = service_tier
             ts = self._request_under_usage_slot(result, slot, fleet_version, "turn/start", params)
             if ts is not None:
+                turn = ts.get("turn") if isinstance(ts, dict) else None
+                if isinstance(turn, dict):
+                    slot.identify_turn(result.thread_id, turn.get("id"))
                 self._service_tier_sent = service_tier
                 self._run_started_turn(result, ts, turn_timeout, notification_poll_timeout, post_tool_quiet_timeout,
                                        fleet_version=fleet_version)
@@ -818,6 +821,8 @@ class CodexAppServerSession:
                 if observed_turn_id is None:
                     logger.debug("ignoring compact turn/started without a turn id")
                     return False
+                if observed_thread_id == result.thread_id:
+                    slot.identify_turn(result.thread_id, observed_turn_id)
                 result.turn_id = str(observed_turn_id)
             elif observed_turn_id is not None or method in {"item/completed", "turn/completed"}:
                 # Before the new turn/started, terminal/projectable events are stale or unattributable.
