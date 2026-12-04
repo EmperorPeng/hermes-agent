@@ -164,19 +164,106 @@ def _safe_stderr():  # type: ignore[return]
 
 
 class _RedactingStdio:
-    """Text stream proxy that redacts each write: a detached gateway's stdout/stderr IS a
-    persisted log (``logs/gateway-stdio.log``), and agent status lines (provider error echoes)
-    reach it through ``print``, never through ``RedactingFormatter``."""
+    """Filter complete text lines before they reach a detached gateway's persisted stdout/stderr."""
+
+    _MAX_LINE = 65536
 
     def __init__(self, stream):
         self._stream = stream
+        self._pending = io.StringIO()
+        self._lock = threading.RLock()
+        self._oversized = False
+        self._private_key = False
+        self._profile = None
+        self._exact = None
+
+    def _drop_partial(self):
+        if self._pending.tell() or self._oversized:
+            self._stream.write("[incomplete log line omitted]\n")
+            self._pending.seek(0)
+            self._pending.truncate()
+            self._oversized = False
+
+    def _emit_line(self, newline):
+        from agent.redact_partial_keys import _PEM_BODY_LINE_RE, _PEM_TRAILER_RE, _PRIVATE_KEY_ARMOR_RE
+        from agent.redact import redact_for_egress
+
+        line = self._pending.getvalue()
+        self._pending.seek(0)
+        self._pending.truncate()
+        armor = list(_PRIVATE_KEY_ARMOR_RE.finditer(line))
+        if armor:
+            self._private_key = armor[-1].group(1) == "BEGIN"
+            output = "[private key omitted]"
+        elif self._private_key and (not line.strip() or _PEM_BODY_LINE_RE.fullmatch(line.strip())
+                                    or _PEM_TRAILER_RE.fullmatch(line.strip())
+                                    or line.startswith(("Proc-Type:", "DEK-Info:"))):
+            output = "[private key omitted]"
+        elif self._oversized:
+            # The part we discarded could have started a PEM block.
+            self._private_key = True
+            output = "[oversized log line omitted]"
+        else:
+            self._private_key = False
+            output = redact_for_egress(line, urls=True)
+        self._oversized = False
+        self._stream.write(output + newline)
+
+    def _write_lines(self, text):
+        start = 0
+        while start < len(text):
+            end = text.find("\n", start)
+            stop = len(text) if end < 0 else end
+            remaining = self._MAX_LINE - self._pending.tell()
+            self._pending.write(text[start:min(stop, start + remaining)])
+            self._oversized |= stop - start > remaining
+            if end < 0:
+                break
+            self._emit_line("\n")
+            start = end + 1
 
     def write(self, text):
-        from agent.redact import redact_for_egress
-        if isinstance(text, str):
-            self._stream.write(redact_for_egress(text, urls=True))
-            return len(text)
-        return self._stream.write(text)
+        if not isinstance(text, str):
+            raise TypeError("a text log stream requires str")
+        from agent.redaction.exact_stream import ExactValueStreamScrubber
+        from hermes_constants import hermes_home_key
+
+        with self._lock:
+            profile = hermes_home_key()
+            if self._profile != profile:
+                self._drop_partial()
+                self._profile = profile
+                self._exact = ExactValueStreamScrubber()
+            self._write_lines(self._exact.feed(text))
+        return len(text)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        # A flush can occur between "Bearer " and its value. Publish only complete lines.
+        with self._lock:
+            self._stream.flush()
+
+    def _finish(self):
+        from hermes_constants import hermes_home_key
+
+        with self._lock:
+            if self._stream.closed or self._exact is None:
+                return
+            if self._profile == hermes_home_key():
+                self._write_lines(self._exact.flush())
+                if self._pending.tell() or self._oversized:
+                    self._emit_line("")
+            else:
+                self._drop_partial()
+            self._stream.flush()
+
+    def close(self):
+        with self._lock:
+            self._finish()
+            self._stream.close()
 
     def __getattr__(self, name):
         return getattr(self._stream, name)
@@ -187,7 +274,9 @@ def redact_detached_stdio() -> None:
     for name in ("stdout", "stderr"):
         stream = getattr(sys, name)
         if stream is not None and not isinstance(stream, _RedactingStdio):
-            setattr(sys, name, _RedactingStdio(stream))
+            proxy = _RedactingStdio(stream)
+            setattr(sys, name, proxy)
+            atexit.register(proxy._finish)
 
 
 def _is_windows_concurrent_log_lock_timeout(exc: BaseException | None) -> bool:
