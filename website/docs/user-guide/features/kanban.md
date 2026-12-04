@@ -294,6 +294,15 @@ The command reads calendar availability and leaves the user's calendar untouched
 
 ## Customer support history
 
+To inspect Microsoft 365 service health, pipe a delegated work or school Graph token to
+`hermes kanban service-health-issues ORGANIZATION_ID` from the operator session. The command
+uses `User.Read` to confirm the signed-in user and organization ID, then uses
+`ServiceHealth.Read.All` to list incidents and advisories. It returns the issue ID, service,
+title, status, modification time and selected metadata revision. Increase `--limit` if
+`more` is true. The command reads summary fields only. See Microsoft's
+[service health issue list API](https://learn.microsoft.com/en-us/graph/api/serviceannouncement-list-issues?view=graph-rest-1.0)
+and [organization identity permissions](https://learn.microsoft.com/en-us/graph/api/organization-list?view=graph-rest-1.0).
+
 Run `hermes kanban find-learn-docs "PUBLIC SEARCH TERMS"` from the operator session.
 With the Hermes `mcp` extra installed, the command discovers the documentation search
 tool on Microsoft's public Learn MCP server. Only the search terms are supplied to

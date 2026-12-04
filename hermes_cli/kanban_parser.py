@@ -380,6 +380,8 @@ _SPECS = [
          _TENANT, _arg("--until", help="Future timestamp for snooze or poor-timing")],
          help="Record feedback about one work suggestion"),
     _cmd("support-log", [_TASK_ID, _TENANT], help="Record a customer support observation or investigation interval from JSON on stdin"),
+    _cmd("service-health-issues", [_arg("organization_id", help="Expected Microsoft Entra organization GUID"),
+         _arg("--limit", type=int, default=30)], help="List service health advisories and incidents from the selected organization"),
     _cmd("find-learn-docs", [_arg("query", help="Public search terms chosen by the operator"), _arg("--limit", type=int, default=10)],
          help="Search official Microsoft Learn articles anonymously"),
     _cmd("inspect-learn-doc", [_arg("url")], help="Inspect the selected public Learn article, update dates and revision"),
