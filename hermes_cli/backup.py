@@ -368,7 +368,17 @@ def _snapshot_db(src: Path, dst: Path) -> bool:
     """WAL-safe snapshot of the database *src* into *dst*: a store file through its store admin, any other database
     with ``_safe_copy_db``; False, with *dst* removed, when none can be made."""
     if not _is_store_file(src):
-        return _safe_copy_db(src, dst)
+        if not _safe_copy_db(src, dst):
+            return False
+        from hermes_cli.backup_kanban_search import strip_staged_search
+        import sqlite3
+        try:
+            strip_staged_search(dst)
+        except (OSError, sqlite3.Error) as exc:
+            logger.warning("Could not prepare staged database for backup (%s)", type(exc).__name__)
+            dst.unlink(missing_ok=True)
+            return False
+        return True
     admin = open_store_admin(src)
     return not isinstance(admin, AdminUnsupported) and admin.backup_to(dst)
 

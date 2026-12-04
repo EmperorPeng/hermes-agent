@@ -396,6 +396,8 @@ outside the preparation limits use the ordinary search path.
 Removing an attachment or archiving, reopening or deleting its card clears its prepared data.
 Use `prepare-project-search CUSTOMER PROJECT --tenant TENANT --forget` to clear the project's
 filters and turn off automatic preparation. Its signed documents remain available for ordinary search.
+Hermes backup and restore also clear the filters and project opt-ins from transferred boards.
+Enable preparation again on the destination board to rebuild them from its retained documents.
 
 To find other signed handoffs that may need updating, run
 `hermes kanban document-dependents PRODUCTION_ID --tenant sales`. It matches cited source

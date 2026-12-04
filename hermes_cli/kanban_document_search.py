@@ -54,6 +54,7 @@ def search_body(conn, tenant, customer, project, document_type, query, limit, be
     from hermes_cli.kanban_document_search_index import index_reader
     excludes = index_reader(conn, tenant, customer, project, terms)
     matches, cache, skipped = [], {}, {}
+    excluded = 0
     for card, versions in project_reviews(conn, tenant, customer, project):
         if (before is not None and card["approval_event_id"] >= before
                 or document_type and card["filing"]["document_type"] != document_type):
@@ -80,6 +81,7 @@ def search_body(conn, tenant, customer, project, document_type, query, limit, be
                 approval = plan["approval_event_id"] if plan and role != "output" else card["approval_event_id"]
                 if excludes(task_id, file, approval):
                     cache[key] = ("match", [])
+                    excluded += 1
                     continue
                 try:
                     cache[key] = _passages(conn, task_id, file, terms)
@@ -100,6 +102,7 @@ def search_body(conn, tenant, customer, project, document_type, query, limit, be
                 break
         if results:
             if len(matches) == limit:
-                return {"documents": matches, "next_before": matches[-1]["approval_event_id"], "skipped": skipped}
+                return {"documents": matches, "next_before": matches[-1]["approval_event_id"], "skipped": skipped,
+                        "excluded_without_reading": excluded}
             matches.append({**card, "passages": results, "more_passages": extra})
-    return {"documents": matches, "next_before": None, "skipped": skipped}
+    return {"documents": matches, "next_before": None, "skipped": skipped, "excluded_without_reading": excluded}
