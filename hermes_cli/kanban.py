@@ -1009,6 +1009,14 @@ def _cmd_track_todo(args):
     return 0
 
 
+def _cmd_inspect_outlook_work(args):
+    from hermes_cli.kanban_outlook_work import inspect_selection
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Select the Outlook source in an operator session")
+    _print_json(inspect_selection(_graph_file_session(), args), ascii=True)
+    return 0
+
+
 def _cmd_find_teams_transcripts(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_teams_transcripts import TeamsTranscripts
 
@@ -1964,6 +1972,7 @@ _HANDLERS = {
     "find-drive-sources": _cmd_find_drive_sources,
     "import-drive-source": _cmd_import_drive_source,
     "find-outlook-mail": _cmd_find_outlook_mail,
+    "inspect-outlook-work": _cmd_inspect_outlook_work,
     "todo-lists": _cmd_todo_lists,
     "todo-tasks": _cmd_todo_tasks,
     "planner-tasks": _cmd_planner_tasks,

@@ -148,8 +148,7 @@ class OutlookSources:
         suffix = "/" + _COLLECTION[kind] + "/" + _outlook_id(item_id)
         return GRAPH + "/me" + suffix, GRAPH + "/users/" + _segment(mailbox) + suffix
 
-    def capture(self, conn, task_id, kind, mailbox, item_id, change_key, author):
-        require_open_plan(conn, task_id)
+    def selected_snapshot(self, kind, mailbox, item_id, change_key):
         url, uri = self._addresses(kind, mailbox, item_id)
         fields = (*_COMMON, *_SUMMARY[kind], "lastModifiedDateTime", "body")
         item = self.graph._json(url + "?$select=" + ",".join(fields), prefer=_PREFER + ', outlook.body-content-type="text"')
@@ -169,10 +168,15 @@ class OutlookSources:
             snapshot["body"] = "".join(parser.parts).strip()
         else:
             snapshot["body"] = body["content"]
-        data = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
-        suffix = hashlib.sha256(uri.encode("ascii")).hexdigest()[:16]
         origin = {"uri": uri, "provider": "outlook", "kind": kind, "mailbox_id": mailbox, "item_id": item_id,
                   "change_key": change_key, "last_modified": item.get("lastModifiedDateTime")}
+        return snapshot, origin
+
+    def capture(self, conn, task_id, kind, mailbox, item_id, change_key, author):
+        require_open_plan(conn, task_id)
+        snapshot, origin = self.selected_snapshot(kind, mailbox, item_id, change_key)
+        data = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
+        suffix = hashlib.sha256(origin["uri"].encode("ascii")).hexdigest()[:16]
         return store_source_snapshot(conn, task_id, f"outlook-{kind}-{suffix}.json", data, "application/json", origin, author)
 
     def compare_source(self, version):

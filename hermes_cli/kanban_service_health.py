@@ -1,9 +1,9 @@
 """Read service incidents and advisories for an explicitly selected Microsoft 365 organization."""
 
-from uuid import UUID
 from urllib.parse import urlencode
 
 from hermes_cli import kanban_db as kb
+from hermes_cli.kanban_graph_identity import DifferentOrganization, directory_id, mapped_organization, verify_organization
 from hermes_cli.kanban_graph_sources import GRAPH, GraphRequestError, _segment, collect_graph_items
 from hermes_cli.kanban_operator_review import review_digest
 
@@ -14,26 +14,9 @@ _FIELDS = ("id", "title", "service", "classification", "status", "isResolved", "
 _SELECT = "?" + urlencode({"$select": ",".join(_FIELDS)})
 
 
-def directory_id(value):
-    if not isinstance(value, str):
-        raise ValueError("Supply the Microsoft Entra organization GUID")
-    try:
-        return str(UUID(value))
-    except ValueError:
-        raise ValueError("Supply the Microsoft Entra organization GUID") from None
-
-
 def case_organization(tenant):
     """Resolve only an operator-configured alias or an exact Entra directory ID."""
-    from hermes_cli.config import load_config_readonly
-    try:
-        return directory_id(tenant)
-    except ValueError:
-        config = load_config_readonly().get("kanban")
-        aliases = config.get("service_health_organizations", {}) if isinstance(config, dict) else {}
-        if not isinstance(aliases, dict) or (tenant or "") not in aliases:
-            raise ValueError("Map this board tenant to its Entra GUID in kanban.service_health_organizations") from None
-        return directory_id(aliases[tenant or ""])
+    return mapped_organization(tenant, "service_health_organizations")
 
 
 class ServiceHealthAccessError(ValueError):
@@ -45,22 +28,12 @@ class ServiceHealthAccessError(ValueError):
         self.status = status
 
 
-class DifferentOrganization(ValueError):
-    pass
-
-
 class ServiceHealth:
     def __init__(self, graph, organization):
         self.graph = graph
         self.organization = directory_id(organization)
         self.user_id = directory_id(self._read(GRAPH + "/me?$select=id").get("id"))
-        directory = self._read(GRAPH + "/organization?$select=id")
-        organizations = directory.get("value")
-        if (directory.get("@odata.nextLink") or not isinstance(organizations, list)
-                or len(organizations) != 1 or not isinstance(organizations[0], dict)):
-            raise ValueError("Microsoft Graph did not confirm a single organization identity")
-        if directory_id(organizations[0].get("id")) != self.organization:
-            raise DifferentOrganization("The delegated account is not operating in the selected organization")
+        verify_organization(self._read, self.organization)
 
     def _read(self, url):
         try:

@@ -168,6 +168,16 @@ They also coexist inside one run. A kanban task executes in an isolated managed 
 
 ## Track personal commitments
 
+Choose a message with `find-outlook-mail` or a calendar occurrence with
+`find-outlook-meetings`. To read that selection locally, pipe the same user's delegated
+Graph token into `hermes kanban inspect-outlook-work mail|meeting MAILBOX_ID ITEM_ID
+--change-key CHANGE_KEY [--tenant TENANT]`. It returns the subject and numbered,
+redacted body passages from that exact version. Reading an item does not register a task.
+Body access requires delegated `Mail.Read` or `Calendars.Read`, plus `User.Read`
+for identity. A tenant-scoped board checks the Graph organization GUID. Configure
+`kanban.outlook_work_organizations` for local aliases; unscoped intake checks the
+signed-in mailbox without claiming an organization.
+
 Use `hermes kanban planner-tasks [--limit N]` to list basic Microsoft Planner tasks
 assigned to the signed-in work or school account. Pipe a delegated Microsoft Graph token
 with `User.Read` and `Tasks.Read` on stdin. Each result contains the plan and task IDs,
