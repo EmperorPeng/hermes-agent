@@ -361,6 +361,12 @@ revision you intend to keep. `hermes kanban document-history TASK_ID` lists thes
 submitted reviews, signed finals and project save receipts in event order. It works before
 the first review. Drafts stay on the card until a version is reviewed, approved and explicitly saved.
 
+To reopen a project copy from its receipt, run
+`hermes kanban document-status TASK_ID --saved-event SAVE_EVENT_ID` on the host with the saved
+folder. Use the ID returned by `save-document`, the saved entry's event ID in `document-history`,
+or `save_event_id` in `document-status`. This checks the review and file URI recorded at the
+time of saving, even if the configured project directory or the latest review has since changed.
+
 Find signed plans and handoffs for a project with
 `hermes kanban find-project-documents Contoso Renewal --tenant sales --query "proposal"`.
 Results contain the last signed classification, approval time and current card state, the

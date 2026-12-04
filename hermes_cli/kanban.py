@@ -1314,6 +1314,10 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
     check_teams = getattr(args, "check_teams_sources", False)
     compare_remote = check_remote or check_outlook or check_teams
     versioned = getattr(args, "versioned", False)
+    save_event = getattr(args, "saved_event", None)
+    saved_directory = getattr(args, "saved_directory", None)
+    if save_event is not None and (saved_directory or versioned):
+        raise ValueError("--saved-event already selects the exact published copy")
     if versioned and not getattr(args, "saved_directory", None):
         raise ValueError("--versioned requires --saved-directory when inspecting a published copy")
     with _document_board_snapshot() as conn:
@@ -1321,7 +1325,11 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
             from hermes_cli.kanban_document_history import history
             _print_json(history(conn, args.task_id), ascii=True)
             return 0
-        status = document_status(conn, args.task_id, args.review_event)
+        review_event = args.review_event
+        if save_event is not None:
+            from hermes_cli.kanban_document_storage import receipt_review_event
+            review_event = receipt_review_event(conn, args.task_id, save_event, review_event)
+        status = document_status(conn, args.task_id, review_event)
         if directory or compare_remote:
             derived = derived_production_cards(conn, status)
     if directory or compare_remote:
@@ -1337,8 +1345,10 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
             from hermes_cli.kanban_teams_transcripts import TeamsTranscripts
             readers["teams-transcript"] = TeamsTranscripts(graph).compare_source
         status["source_impact"] = source_impact(status, directory, readers, derived)
-    saved_directory = getattr(args, "saved_directory", None)
-    if saved_directory:
+    if save_event is not None:
+        from hermes_cli.kanban_document_storage import reopen_receipt
+        status["project_copy"] = reopen_receipt(status, save_event)
+    elif saved_directory:
         from hermes_cli.kanban_document_storage import reopen_project_copy
         status["project_copy"] = reopen_project_copy(status, saved_directory, versioned=versioned)
     _print_json(status, ascii=True)

@@ -446,7 +446,7 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
             entry.update(status="unavailable", error=str(exc))
         files.append(entry)
     saved = conn.execute(
-        "SELECT payload FROM task_events WHERE task_id=? AND kind='document_saved' "
+        "SELECT id,payload FROM task_events WHERE task_id=? AND kind='document_saved' "
         "AND json_extract(payload,'$.review_event_id')=? ORDER BY id", (task_id, review["id"]),
     )
     from hermes_cli.kanban_document_quality import quality_status
@@ -455,7 +455,7 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
             **({"design_review": versions["design_review"]} if "design_review" in versions else {}),
             "review_run_id": review["run_id"], "approval_event_id": approval[0] if approval else None,
             "plan": plan, "render": render, "files_match": all(entry["status"] == "match" for entry in files), "files": files,
-            "saved_copies": [json.loads(row[0]) for row in saved],
+            "saved_copies": [{**json.loads(row[1]), "save_event_id": row[0]} for row in saved],
             **({"production_recipe": versions["production_recipe"]} if "production_recipe" in versions else {}),
             **{key: versions[key] for key in ("producer_review_required", "self_review", "authoring_receipt_required",
                                               "authoring") if key in versions},
