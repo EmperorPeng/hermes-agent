@@ -28,6 +28,14 @@ def _task_summary(row):
             "revision": hashlib.sha256(canonical).hexdigest()}
 
 
+def read_task(graph, list_id, task_id):
+    path = "/" + _todo_id(list_id) + "/tasks/" + _todo_id(task_id)
+    row = graph._json(GRAPH + "/me/todo/lists" + path + "?" + urlencode({"$select": ",".join(_TASK_FIELDS)}))
+    if row.get("id") != task_id:
+        raise ValueError("Microsoft To Do returned a different task")
+    return _task_summary(row)
+
+
 class ToDoSources:
     def __init__(self, graph):
         self.graph = graph
@@ -55,11 +63,9 @@ class ToDoSources:
 
     def selection(self, user_id, list_id, task_id, revision):
         """Re-read the selected task from its original account and list before local intake."""
-        path = self._tasks_path(user_id, list_id) + "/" + _todo_id(task_id)
-        row = self.graph._json(GRAPH + "/me/todo/lists" + path + "?" + urlencode({"$select": ",".join(_TASK_FIELDS)}))
-        if row.get("id") != task_id:
-            raise ValueError("Microsoft To Do returned a different task")
-        task = _task_summary(row)
+        if user_id != self.user_id:
+            raise ValueError("The selected To Do list belongs to a different signed-in user")
+        task = read_task(self.graph, list_id, task_id)
         if task["revision"] != revision:
             raise ValueError("The selected To Do task has changed. Select its current revision.")
         return task
