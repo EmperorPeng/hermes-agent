@@ -28,6 +28,7 @@ from tools.kanban_tools_schemas import (
     KANBAN_LIST_DEFAULT_LIMIT, KANBAN_LIST_MAX_LIMIT, KANBAN_LIST_SCHEMA, KANBAN_REQUEST_CHANGES_SCHEMA,
     KANBAN_REQUEST_REVIEW_SCHEMA, KANBAN_SCHEDULE_SCHEMA, KANBAN_SHOW_SCHEMA, KANBAN_UNBLOCK_SCHEMA,
     KANBAN_TRACK_WORK_SCHEMA, KANBAN_WORK_BRIEF_SCHEMA, KANBAN_DOCUMENT_STATUS_SCHEMA, KANBAN_START_DOCUMENT_SCHEMA,
+    KANBAN_PREPARE_WORK_DOCUMENT_SCHEMA,
     KANBAN_PUBLISH_DOCUMENT_SCHEMA)
 
 logger = logging.getLogger(__name__)
@@ -828,6 +829,16 @@ def _handle_work_brief(args: dict, **kw) -> str:
         return _ok(**briefing(conn, tenant=tenant, horizon_hours=args.get("horizon_hours", 24)))
 
 
+@_kanban_handler("kanban_prepare_work_document")
+def _handle_prepare_work_document(args: dict, **kw) -> str:
+    from hermes_cli.kanban_work_documents import prepare
+
+    _require_orchestrator_tool("kanban_prepare_work_document")
+    _reject_delegated_child_mutation("kanban_prepare_work_document")
+    with _document_tool_board(args), _board(None) as (_, conn):
+        return _ok(**prepare(conn, _require_task_id(args), _require_text(args, "proposal_id"), _document_tenant(args)))
+
+
 @_kanban_handler("kanban_list")
 def _handle_list(args: dict, **kw) -> str:
     """Task summaries with the same core filters as the CLI."""
@@ -1432,12 +1443,13 @@ def _handle_link(args: dict, **kw) -> str:
 
 # kanban_list / kanban_unblock route the board and are hidden from task workers.
 _ORCHESTRATOR_TOOLS = frozenset({"kanban_list", "kanban_unblock", "kanban_track_work", "kanban_work_brief",
-                                 "kanban_start_document", "kanban_publish_document"})
+                                 "kanban_start_document", "kanban_publish_document", "kanban_prepare_work_document"})
 _TOOLS = (
     ("kanban_show", KANBAN_SHOW_SCHEMA, _handle_show, "📋"),
     ("kanban_list", KANBAN_LIST_SCHEMA, _handle_list, "📋"),
     ("kanban_track_work", KANBAN_TRACK_WORK_SCHEMA, _handle_track_work, "📋"),
     ("kanban_work_brief", KANBAN_WORK_BRIEF_SCHEMA, _handle_work_brief, "📋"),
+    ("kanban_prepare_work_document", KANBAN_PREPARE_WORK_DOCUMENT_SCHEMA, _handle_prepare_work_document, "📄"),
     ("kanban_document_status", KANBAN_DOCUMENT_STATUS_SCHEMA, _handle_document_status, "📄"),
     ("kanban_start_document", KANBAN_START_DOCUMENT_SCHEMA, _handle_start_document, "📄"),
     ("kanban_publish_document", KANBAN_PUBLISH_DOCUMENT_SCHEMA, _handle_publish_document, "📄"),

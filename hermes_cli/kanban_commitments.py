@@ -256,6 +256,7 @@ def correct_source(conn, task_id, change, tenant=None, *, allow_nested=False):
 
 
 def briefing(conn, *, tenant=None, horizon_hours=24, now=None):
+    from hermes_cli.kanban_work_documents import suggestion
     horizon = _integer(horizon_hours, "horizon_hours", 1, 24 * 366) * 3600
     now = int(time.time()) if now is None else now
     owner = _owner()
@@ -291,6 +292,8 @@ def briefing(conn, *, tenant=None, horizon_hours=24, now=None):
         if row["status"] == "triage":
             flags.append("needs_clarification")
         item["flags"] = flags
+        if document := suggestion(conn, item, tenant):
+            item["document_suggestion"] = document
         deadline_risk = 0 if "overdue" in flags else 1 if "insufficient_time" in flags else 2 if "due_soon" in flags else 3
         order = (deadline_risk, -row["importance"], -row["urgency"], due if due is not None else float("inf"), row["id"])
         work.append((order, item))

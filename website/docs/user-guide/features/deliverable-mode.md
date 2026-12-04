@@ -466,6 +466,19 @@ reports `not_saved`. Each result other than `match` sets a nonzero exit status.
 Add `--review-event ID` to inspect an earlier handoff. To restore a missing copy, run
 `save-document` for the signed document and destination folder.
 
+### Prepare a document from personal work
+
+`hermes kanban work-brief --tenant TENANT` includes a `document_suggestion` on eligible
+commitments whose titles explicitly call for drafting a report, proposal or meeting minutes
+in Korean or English. Pick the commitment and its proposal ID, then run
+`hermes kanban prepare-work-document TASK_ID --tenant TENANT --proposal PROPOSAL_ID`.
+In chat, select the proposal from the personal work briefing to use the same operation.
+
+The receipt identifies the new document plan and its editable JSON outline. It contains the
+task, known deadline, source passages and document sections. Reusing the same selection
+returns the same plan. A revised source or deadline requires a fresh briefing to prepare a
+new revision. Use the existing signed plan, production review and publication flow for the DOCX.
+
 ## Connecting more services with MCP
 
 Beyond the artifact-delivery pipeline, the agent can reach into other

@@ -213,7 +213,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "record-document-draft",
     "import-document-source",
-    "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log",
+    "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log", "prepare-work-document",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "apply-work-source",
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence",
@@ -1070,8 +1070,23 @@ def _cmd_track_work(args):
 
 def _cmd_work_brief(args):
     from hermes_cli.kanban_commitments import briefing
+    pinned = os.environ.get("HERMES_TENANT")
+    if pinned and args.tenant and args.tenant != pinned:
+        raise ValueError("Use the assigned tenant")
     with kbc.connect_closing() as conn:
-        _print_json(briefing(conn, tenant=args.tenant, horizon_hours=args.hours), ascii=True)
+        _print_json(briefing(conn, tenant=args.tenant or pinned, horizon_hours=args.hours), ascii=True)
+    return 0
+
+
+def _cmd_prepare_work_document(args):
+    from hermes_cli.kanban_work_documents import prepare
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Prepare a personal document from an operator session")
+    pinned = os.environ.get("HERMES_TENANT")
+    if pinned and args.tenant and args.tenant != pinned:
+        raise ValueError("Use the assigned tenant")
+    with kbc.connect_closing() as conn:
+        _print_json(prepare(conn, args.task_id, args.proposal, args.tenant or pinned), ascii=True)
     return 0
 
 
@@ -1975,6 +1990,7 @@ _HANDLERS = {
     "import-outlook-source": _cmd_import_outlook_source,
     "track-work": _cmd_track_work,
     "work-brief": _cmd_work_brief,
+    "prepare-work-document": _cmd_prepare_work_document,
     "work-attention": _cmd_work_attention,
     "work-presence": _cmd_work_attention,
     "work-feedback": _cmd_work_attention,

@@ -101,10 +101,17 @@ KANBAN_TRACK_WORK_SCHEMA = _schema(
 
 KANBAN_WORK_BRIEF_SCHEMA = _schema(
     "kanban_work_brief", "Read personal commitments for this profile and tenant, including overdue work, "
-    "deadlines at risk given estimated effort, outstanding replies and operator approvals.",
+    "deadlines at risk given estimated effort, outstanding replies, operator approvals and proposed document drafts.",
     {"tenant": _prop("string", "Customer or project namespace."),
      "horizon_hours": _prop("integer", "Upcoming deadline window in hours. Defaults to 24.")}, [],
 )
+
+KANBAN_PREPARE_WORK_DOCUMENT_SCHEMA = _schema(
+    "kanban_prepare_work_document", "Prepare the editable outline for a document proposal the user selected from "
+    "kanban_work_brief. The plan and captured evidence stay on the board for review.",
+    {"task_id": _prop("string", "Personal commitment ID."),
+     "proposal_id": _prop("string", "Exact document_suggestion proposal ID."),
+     "tenant": _prop("string", "Tenant of the selected commitment.")}, ["task_id", "proposal_id"])
 
 KANBAN_SHOW_SCHEMA = _schema(
     "kanban_show",
