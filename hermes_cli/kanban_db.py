@@ -984,6 +984,10 @@ CREATE TABLE IF NOT EXISTS task_support_crm_corrections (
     PRIMARY KEY(task_id,correction_key)
 );
 CREATE INDEX IF NOT EXISTS idx_commitments_owner ON task_commitments(owner, due_at);
+CREATE TABLE IF NOT EXISTS work_plan_preferences (
+    owner TEXT NOT NULL, tenant TEXT NOT NULL, preferences TEXT NOT NULL,
+    PRIMARY KEY(owner, tenant)
+);
 CREATE TABLE IF NOT EXISTS work_attention_presence (
     owner TEXT NOT NULL, tenant TEXT NOT NULL, mode TEXT NOT NULL, until_at INTEGER,
     PRIMARY KEY(owner, tenant)
