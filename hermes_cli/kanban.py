@@ -1163,6 +1163,17 @@ def _cmd_attach_learn_evidence(args):
     return 0
 
 
+def _cmd_check_learn_evidence(args):
+    from hermes_cli.kanban_learn_review import checks
+    from hermes_cli.kanban_support import customer_case, history
+    with kbc.connect_closing() as conn:
+        conn.execute("BEGIN")
+        case = customer_case(conn, args.task_id, args.tenant)
+        entries = history(conn, args.task_id)
+    _print_json({"task_id": args.task_id, **checks(case, entries)}, ascii=True)
+    return 0
+
+
 def _cmd_support_log(args):
     from hermes_cli.kanban_support import record_entry
     _worker_run_id_for(args.task_id)
@@ -1898,6 +1909,7 @@ _HANDLERS = {
     "support-log": _cmd_support_log,
     "find-learn-docs": _cmd_find_learn_docs,
     "inspect-learn-doc": _cmd_inspect_learn_doc,
+    "check-learn-evidence": _cmd_check_learn_evidence,
     "attach-learn-evidence": _cmd_attach_learn_evidence,
     "support-status": _cmd_support_status,
     "support-brief": _cmd_support_brief,

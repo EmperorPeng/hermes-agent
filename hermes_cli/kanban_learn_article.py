@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 from http.client import HTTPException
 import re
 from urllib.error import HTTPError
+from urllib.parse import urljoin
 from urllib.request import ProxyHandler, Request, build_opener
 
 from hermes_cli.kanban_graph_sources import _NoRedirect
@@ -51,6 +52,13 @@ class _Article(HTMLParser):
             self.text.append(data)
 
 
+class LearnHttpError(ValueError):
+    def __init__(self, status, location):
+        super().__init__(f"Microsoft Learn article unavailable (HTTP {status}). Select a current article URL.")
+        self.status = status
+        self.location = location
+
+
 def inspect_article(url):
     selected = article_url(url)
     request = Request(selected, headers={"Accept": "text/html"})
@@ -63,7 +71,13 @@ def inspect_article(url):
             body = response.read(limit + 1)
     except HTTPError as exc:
         with exc:
-            raise ValueError(f"Microsoft Learn article unavailable (HTTP {exc.code}). Select a current article URL.") from None
+            location = None
+            if exc.code in (301, 302, 303, 307, 308) and exc.headers.get("Location"):
+                try:
+                    location = article_url(urljoin(selected, exc.headers["Location"]))
+                except ValueError:
+                    pass
+            raise LearnHttpError(exc.code, location) from None
     except (OSError, HTTPException):
         raise ValueError("Could not read the selected Microsoft Learn article") from None
     if len(body) > limit:
