@@ -214,6 +214,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "record-document-draft",
     "import-document-source", "import-test-evidence", "link-document-copy", "search-project-passages", "prepare-project-search",
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log", "prepare-work-document",
+    "ask-support-information", "mark-support-question-delivered", "receive-support-information", "resume-support-information",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "apply-work-source", "record-project-entry", "project-history", "link-work-project-entry",
     "review-personal-mail", "personal-mail-drafts",
@@ -1355,12 +1356,65 @@ def _cmd_review_learn_evidence(args):
     return 0
 
 
+def _support_tenant(args):
+    pinned = os.environ.get("HERMES_TENANT")
+    if pinned and args.tenant and pinned != args.tenant:
+        raise ValueError("Use the assigned tenant")
+    return args.tenant or pinned
+
+
+def _cmd_support_information(args):
+    from hermes_cli.kanban_support import customer_case, history, investigation, record_entry
+    tenant = _support_tenant(args)
+    _worker_run_id_for(args.task_id)
+    event = None
+    evidence = None
+    if args.kanban_action == "ask-support-information":
+        event = {"kind": "missing-information", "key": args.key, "summary": args.reason,
+                 "question": args.question, "requested_from": args.contact}
+    elif args.kanban_action == "mark-support-question-delivered":
+        event = {"kind": "information-delivered", "key": args.key, "request_key": args.request,
+                 "summary": args.summary, "reference": args.reference, "observed_at": args.observed_at}
+    elif args.kanban_action == "receive-support-information":
+        from hermes_cli.kanban_operator_review import review_digest
+        keys = list(args.evidence or [])
+        if bool(args.reference) != bool(args.source_type):
+            raise ValueError("Provide both --reference and --source-type for newly received material")
+        if args.reference:
+            evidence_key = "received-" + review_digest([args.task_id, args.request, args.key])
+            evidence = {"kind": "evidence", "key": evidence_key, "summary": args.summary,
+                        "source_type": args.source_type, "reference": args.reference}
+            keys.append(evidence_key)
+        event = {"kind": "information-received", "key": args.key, "request_key": args.request, "summary": args.summary,
+                 "received_from": args.contact, "observed_at": args.observed_at, "evidence_keys": keys}
+    elif args.kanban_action == "resume-support-information":
+        event = {"kind": "resume", "key": args.key, "request_key": args.request, "summary": args.reason,
+                 "receipt_keys": args.receipt}
+    with kbc.connect_closing() as conn:
+        written = None
+        if event:
+            with kb.write_txn(conn):
+                if evidence:
+                    record_entry(conn, args.task_id, tenant, evidence, allow_nested=True)
+                written = record_entry(conn, args.task_id, tenant, event, allow_nested=True)
+        conn.execute("BEGIN")
+        customer_case(conn, args.task_id, tenant)
+        state = investigation(history(conn, args.task_id))
+    questions = state["information_requests"]
+    if event:
+        selected = event.get("request_key", event["key"])
+        questions = [q for q in questions if q["request_key"] == selected]
+    _print_json({"task_id": args.task_id, "next_action": state["next_action"], "questions": questions,
+                 **({"entry": written} if written else {})})
+    return 0
+
+
 def _cmd_support_log(args):
     from hermes_cli.kanban_support import record_entry
     _worker_run_id_for(args.task_id)
     data = _work_input()
     with kbc.connect_closing() as conn:
-        _print_json(record_entry(conn, args.task_id, args.tenant, data), ascii=True)
+        _print_json(record_entry(conn, args.task_id, _support_tenant(args), data), ascii=True)
     return 0
 
 
@@ -2190,6 +2244,11 @@ _HANDLERS = {
     "check-work-sources": _cmd_check_work_sources,
     "apply-work-source": _cmd_check_work_sources,
     "support-log": _cmd_support_log,
+    "support-information": _cmd_support_information,
+    "ask-support-information": _cmd_support_information,
+    "mark-support-question-delivered": _cmd_support_information,
+    "receive-support-information": _cmd_support_information,
+    "resume-support-information": _cmd_support_information,
     "find-learn-docs": _cmd_find_learn_docs,
     "service-health-issues": _cmd_service_health_issues,
     "attach-service-health": _cmd_attach_service_health,
