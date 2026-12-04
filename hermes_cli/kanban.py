@@ -1497,6 +1497,7 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
     check_outlook = getattr(args, "check_outlook_sources", False)
     check_teams = getattr(args, "check_teams_sources", False)
     compare_remote = check_remote or check_outlook or check_teams
+    check_tests = getattr(args, "check_test_sources", False)
     versioned = getattr(args, "versioned", False)
     save_event = getattr(args, "saved_event", None)
     saved_directory = getattr(args, "saved_directory", None)
@@ -1517,10 +1518,17 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
         if status["handoff_integrity"] == "changed":
             _print_json(status, ascii=True)
             return 1
-        if directory or compare_remote:
-            derived = derived_production_cards(conn, status)
-    if directory or compare_remote:
         readers = {}
+        if check_tests:
+            from hermes_cli.kanban_document_evidence import source_reader
+            task = kb.get_task(conn, args.task_id)
+            if os.environ.get("HERMES_TENANT") and os.environ["HERMES_TENANT"] != task.tenant:
+                raise ValueError("No matching document in this tenant")
+            compare = source_reader(task)
+            readers.update({"junit-case": compare, "junit-capture": compare})
+        if directory or compare_remote or check_tests:
+            derived = derived_production_cards(conn, status)
+    if directory or compare_remote or check_tests:
         graph = _graph_file_session() if compare_remote else None
         if check_remote:
             graph.require_user()
