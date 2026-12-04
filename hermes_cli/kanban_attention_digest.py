@@ -14,7 +14,7 @@ def _dispatch(conn, tenant, hours, at, remind_minutes, emit):
     stamp = int(current.timestamp())
     day = current.date().isoformat()
     scope = (_owner(), tenant or "", at)
-    items = briefing(conn, tenant=tenant, horizon_hours=hours, now=stamp)["items"]
+    items = briefing(conn, tenant=tenant, horizon_hours=hours, now=stamp, include_suggestions=False)["items"]
     report = attention.feed(conn, tenant, hours, 0, now=stamp, items=items, remind_minutes=remind_minutes)
     presence = report["presence"]
     urgent_tasks = set()
