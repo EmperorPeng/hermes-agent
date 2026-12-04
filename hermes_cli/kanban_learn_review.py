@@ -66,3 +66,12 @@ def checks(case, entries, key=None):
         result.append(impact)
     return {"sources": result, "drafts_without_citation_information": [
         draft["key"] for draft in drafts if "evidence_keys" not in draft]}
+
+
+def review(case, entries, evidence_key, observation_id, decision):
+    observations = checks(case, entries, evidence_key)["sources"]
+    if len(observations) != 1 or observations[0]["observation_id"] != observation_id:
+        raise ValueError("The selected Learn evidence or observation changed. Check its current impact again.")
+    if decision not in ("retain", "revise", "defer"):
+        raise ValueError("Choose retain, revise or defer for the cited evidence")
+    return {**observations[0], "decision": decision}

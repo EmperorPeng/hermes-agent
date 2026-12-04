@@ -215,7 +215,8 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "import-document-source",
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
-    "apply-work-source", "find-learn-docs", "attach-learn-evidence",
+    "apply-work-source",
+    "find-learn-docs", "attach-learn-evidence", "review-learn-evidence",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
 })
 
@@ -1175,6 +1176,23 @@ def _cmd_check_learn_evidence(args):
     return 0
 
 
+def _cmd_review_learn_evidence(args):
+    from hermes_cli.kanban_learn_review import review
+    from hermes_cli.kanban_support import customer_case, history, record_entry
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Review Learn evidence from the operator session")
+    data = _work_input()
+    with kbc.connect_closing() as conn:
+        conn.execute("BEGIN")
+        case = customer_case(conn, args.task_id, args.tenant)
+        entries = history(conn, args.task_id)
+    assessment = review(case, entries, args.evidence_key, args.observation, args.decision)
+    with kbc.connect_closing() as conn:
+        receipt = record_entry(conn, args.task_id, args.tenant, data, learn_review=assessment)
+    _print_json(receipt, ascii=True)
+    return 0
+
+
 def _cmd_support_log(args):
     from hermes_cli.kanban_support import record_entry
     _worker_run_id_for(args.task_id)
@@ -1926,6 +1944,7 @@ _HANDLERS = {
     "find-learn-docs": _cmd_find_learn_docs,
     "inspect-learn-doc": _cmd_inspect_learn_doc,
     "check-learn-evidence": _cmd_check_learn_evidence,
+    "review-learn-evidence": _cmd_review_learn_evidence,
     "attach-learn-evidence": _cmd_attach_learn_evidence,
     "support-status": _cmd_support_status,
     "support-brief": _cmd_support_brief,

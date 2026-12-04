@@ -323,6 +323,14 @@ Each result identifies its evidence key, claim and citing draft keys. When recor
 `reply-draft`, include `evidence_keys` to identify the local evidence it cites. Drafts
 created without citation information are listed separately.
 
+To record your assessment, pipe a local JSON object containing a fresh `key` and your
+`summary` to `hermes kanban review-learn-evidence TASK_ID EVIDENCE_KEY --observation ID
+--decision revise [--tenant TENANT]`. Choose `retain`, `revise` or `defer` and use the observation ID from the check.
+Hermes rechecks only the selected article and compares its state and draft citations with
+that observation. The review becomes a new case entry. The original evidence, source pin
+and draft text remain available. `support-brief` shows the latest review for the current
+episode's evidence and for older sources explicitly cited or selected for the reply.
+
 For a personal commitment with category `customer`, pipe a JSON record to
 `hermes kanban support-log TASK_ID [--tenant TENANT]`. Each observation has a stable
 `key`, `kind` and `summary`. Reusing the key returns the original entry for an identical submission.
