@@ -214,6 +214,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "import-document-source",
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
+    "apply-work-source",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
 })
 
@@ -1218,12 +1219,27 @@ def _cmd_work_detail(args):
 
 
 def _cmd_check_work_sources(args):
+    from hermes_cli.kanban_work_reconcile import apply, card_for_comparison, proposal
     from hermes_cli.kanban_work_sources import compare_sources, tracked_sources
 
+    apply_id = getattr(args, "proposal", None)
+    if apply_id is not None and os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Applying personal work source changes requires an operator session")
     with kbc.connect_closing() as conn:
         conn.execute("BEGIN")
-        sources = tracked_sources(conn, args.task_id, args.tenant)
-    results = compare_sources(_graph_file_session(), sources) if sources else []
+        case = card_for_comparison(conn, args.task_id, args.tenant)
+        sources = tracked_sources(conn, case)
+    results = compare_sources(_graph_file_session(), sources, include_unchanged=True) if sources else []
+    for result in results:
+        result["proposal"] = proposal(case, result)
+    if apply_id is not None:
+        match = next((row for row in results if row["proposal"] and row["proposal"]["id"] == apply_id), None)
+        if match is None:
+            raise ValueError("The proposed card or source version is unavailable. Check the sources again.")
+        with kbc.connect_closing() as conn:
+            receipt = apply(conn, args.task_id, args.tenant, match, apply_id, args.field)
+        _print_json({"task_id": args.task_id, "applied": receipt}, ascii=True)
+        return 0
     _print_json({"task_id": args.task_id, "tenant": args.tenant, "sources": results}, ascii=True)
     return 0
 
@@ -1860,6 +1876,7 @@ _HANDLERS = {
     "work-plan": _cmd_work_plan,
     "work-detail": _cmd_work_detail,
     "check-work-sources": _cmd_check_work_sources,
+    "apply-work-source": _cmd_check_work_sources,
     "support-log": _cmd_support_log,
     "support-status": _cmd_support_status,
     "support-brief": _cmd_support_brief,

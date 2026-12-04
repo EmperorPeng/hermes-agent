@@ -24,7 +24,7 @@ def _task_summary(row):
     if not isinstance(metadata["title"], str) or not isinstance(metadata["lastModifiedDateTime"], str):
         raise ValueError("Microsoft To Do did not return a task title and modification timestamp")
     canonical = json.dumps(metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-    return {**metadata, "title": kb.redact_review_value(metadata["title"]),
+    return {**metadata, "due_reported": "dueDateTime" in row, "title": kb.redact_review_value(metadata["title"]),
             "revision": hashlib.sha256(canonical).hexdigest()}
 
 

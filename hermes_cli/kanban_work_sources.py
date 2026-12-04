@@ -3,16 +3,14 @@
 import json
 
 from hermes_cli import kanban_planner, kanban_todo
-from hermes_cli.kanban_commitments import detail
 from hermes_cli.kanban_graph_sources import GRAPH, GraphRequestError, _segment
 
 
-def tracked_sources(conn, task_id, tenant):
-    case = detail(conn, task_id, tenant)
+def tracked_sources(conn, case):
     return [dict(row) for row in conn.execute(
         "SELECT provider, container_id, item_id, action_key, revision FROM task_commitment_sources "
         "WHERE owner=? AND tenant=? AND task_id=? AND provider IN ('microsoft-todo','microsoft-planner') "
-        "ORDER BY provider, container_id, item_id, action_key", (case["owner"], tenant or "", task_id))]
+        "ORDER BY provider, container_id, item_id, action_key", (case["owner"], case["tenant"] or "", case["task_id"]))]
 
 
 def _failure(error, operation):
@@ -24,7 +22,7 @@ def _failure(error, operation):
     return {"state": "unavailable", "operation": operation}
 
 
-def _compare(graph, user_id, source):
+def _compare(graph, user_id, source, include_unchanged):
     try:
         pair = json.loads(source["container_id"])
     except (TypeError, ValueError, RecursionError):
@@ -45,17 +43,18 @@ def _compare(graph, user_id, source):
     except (ValueError, RecursionError) as exc:
         return _failure(exc, "read_source")
     current = task["revision"]
-    if source["revision"] == current:
+    if source["revision"] == current and not include_unchanged:
         return {"state": "unchanged", "observed_revision": current}
-    return {"state": "changed" if source["revision"] else "unversioned", "observed_revision": current,
+    state = "unchanged" if source["revision"] == current else "changed"
+    return {"state": state if source["revision"] else "unversioned", "observed_revision": current,
             "observed": {key: value for key, value in task.items() if key not in ("id", "revision")}}
 
 
-def compare_sources(graph, sources):
+def compare_sources(graph, sources, *, include_unchanged=False):
     try:
         user_id = graph._json(GRAPH + "/me?$select=id").get("id")
         _segment(user_id)
     except (ValueError, RecursionError) as exc:
         failure = _failure(exc, "read_account")
         return [{**source, **failure} for source in sources]
-    return [{**source, **_compare(graph, user_id, source)} for source in sources]
+    return [{**source, **_compare(graph, user_id, source, include_unchanged)} for source in sources]

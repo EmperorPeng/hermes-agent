@@ -189,11 +189,11 @@ def detail(conn, task_id, tenant=None):
             "operator_review": task.operator_review, "tenant": task.tenant}
 
 
-def update(conn, task_id, changes, tenant=None):
+def update(conn, task_id, changes, tenant=None, *, allow_nested=False):
     fields = {"importance", "urgency", "due_at", "estimate_minutes", "awaiting_reply_from", "category"}
     if not isinstance(changes, dict) or not changes or changes.keys() - fields:
         raise ValueError("Specify planning fields to update: " + ", ".join(sorted(fields)))
-    with kb.write_txn(conn):
+    with kb.write_txn(conn, allow_nested=allow_nested):
         item = detail(conn, task_id, tenant)
         if item["status"] in ("done", "archived"):
             raise ValueError("Only open commitments can be updated")
@@ -216,14 +216,14 @@ def update(conn, task_id, changes, tenant=None):
         return detail(conn, task_id, tenant)
 
 
-def correct_source(conn, task_id, change, tenant=None):
+def correct_source(conn, task_id, change, tenant=None, *, allow_nested=False):
     if not isinstance(change, dict) or "expected_revision" not in change:
         raise ValueError("Provide the recorded expected_revision (null for an unversioned source)")
     if change.keys() - {"source", "expected_revision", "task_id", "evidence", "reason"}:
         raise ValueError("Unrecognized source correction field")
     reason = kb.redact_review_value(_text(change.get("reason"), "correction reason", 2000))
     destination = _identity(change.get("task_id", task_id), "destination task")
-    with kb.write_txn(conn):
+    with kb.write_txn(conn, allow_nested=allow_nested):
         old_task = detail(conn, task_id, tenant)
         new_task = old_task if destination == task_id else detail(conn, destination, tenant)
         identity, revision = _source(conn, change.get("source"), tenant or "", None)
