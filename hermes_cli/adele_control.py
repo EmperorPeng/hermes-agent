@@ -20,6 +20,7 @@ _VERBS = {
     "stop-receipt": "adele-stop-receipt",
     "task-status": "adele-task-status",
     "task-runs": "adele-task-runs",
+    "presence-status": "adele-personal-presence",
     "task-stop-check": "adele-kanban-run-stop-inspect",
     "task-cancel": "adele-kanban-run-cancel",
     "task-review": "adele-task-review",
@@ -31,7 +32,7 @@ _VERBS = {
     "reconcile-tool": "adele-tool-dispatch-reconcile",
     "observe-tool-exit": "adele-tool-exit-observe",
 }
-_READ_ACTIONS = {"status", "task-status", "task-runs", "task-review", "stop-receipt"}
+_READ_ACTIONS = {"status", "task-status", "task-runs", "task-review", "stop-receipt", "presence-status"}
 _RUN_PROPOSALS = {"task-stop-prepare": "task-stop-check", "task-cancel-prepare": "task-cancel"}
 _MAX_REQUEST = 16 * 1024
 _MAX_REPLY = 512 * 1024
@@ -46,9 +47,30 @@ def valid_status_request_id(value) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", value) is not None
 
 
+def valid_board(board) -> bool:
+    return isinstance(board, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", board) is not None
+
+
 def valid_task_target(board, task_id) -> bool:
-    return (isinstance(board, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", board) is not None
-            and _identifier(task_id) and task_id.isprintable())
+    return valid_board(board) and _identifier(task_id) and task_id.isprintable()
+
+
+def valid_presence_snapshot(result, profile):
+    observed, tenant = result.get("presence"), result.get("tenant")
+    if (not isinstance(observed, dict) or result.get("profile") != profile or not valid_board(result.get("board"))
+            or not isinstance(tenant, str) or len(tenant) > 256 or (tenant and not tenant.isprintable())
+            or set(observed) != {"as_of", "mode", "source", "next_change", "configured", "configured_until"}):
+        return False
+    mode, source, now = observed["mode"], observed["source"], observed["as_of"]
+    configured, until, change = observed["configured"], observed["configured_until"], observed["next_change"]
+    if (type(now) is not int or now < 0 or configured not in ("auto", "available", "focus", "meeting", "away")
+            or any(x is not None and (type(x) is not int or x < 0) for x in (until, change))
+            or (configured == "auto" and until is not None) or (change is not None and change <= now)):
+        return False
+    if configured != "auto" and (until is None or until > now):
+        return source == "operator" and mode == configured and change == until
+    return ((source == "default" and mode == "available" and change is None) or
+            (source == "outlook" and mode in ("available", "away", "busy", "meeting") and change is not None))
 
 
 def valid_history_cursor(value):
@@ -223,7 +245,8 @@ def _local_request(args, params) -> dict:
                 return _response(args, params, "unconfirmed", code="stop_receipt_unavailable")
             known = {"review_key_unavailable", "stop_not_observed", "stop_receipt_mismatch"}
             return _response(args, params, "unconfirmed", code=code if code in known else "stop_receipt_unavailable")
-        code = {"task-status": "task_status_unavailable", "task-runs": "task_status_unavailable", "task-review": "task_review_unavailable"}.get(
+        code = {"task-status": "task_status_unavailable", "task-runs": "task_status_unavailable", "task-review": "task_review_unavailable",
+                "presence-status": "presence_unavailable"}.get(
             args.action, "stop_state_unavailable")
         if args.action == "task-review" and result.get("code") == "review_key_unavailable":
             code = "review_key_unavailable"
@@ -267,6 +290,8 @@ def _valid_stop_state(stop) -> bool:
 def _available_status(action, params, result) -> bool:
     if result.get("state") != "available":
         return False
+    if action == "presence-status":
+        return valid_presence_snapshot(result, params["profile"])
     if action == "status":
         return "stop" in result and (result["stop"] is None or _valid_stop_state(result["stop"]))
     if action == "stop-receipt":
@@ -419,6 +444,8 @@ def _forward_to_wsl(args, params) -> dict:
             command.extend([f"--board={params['board']}", f"--task-id={params['task_id']}"])
         if args.action == "task-runs":
             command.append(f"--cursor={params['cursor']}")
+        if args.action == "presence-status":
+            command.append(f"--presence-profile={params['profile']}")
         if args.action == "stop-receipt":
             command.extend([f"--stop-request-id={params['stop_request_id']}", f"--reason-sha256={params['reason_sha256']}"])
         if args.action in ("task-review", "stop-receipt"):
@@ -495,6 +522,13 @@ def _stop_status(args, correlation) -> dict:
 
 def _execute(args) -> dict:
     params = {}
+    profile = getattr(args, "presence_profile", None)
+    if args.action == "presence-status":
+        if not _identifier(profile) or not profile.isprintable():
+            return _response(args, params, "invalid_request", code="invalid_target")
+        params["profile"] = profile
+    elif profile is not None:
+        return _response(args, params, "invalid_request", code="invalid_target")
     if args.request_id is not None:
         if args.action not in _READ_ACTIONS | {"approval-status", "stop-status"} | _RUN_PROPOSALS.keys() or not valid_status_request_id(args.request_id):
             return _response(args, params, "invalid_request", code="invalid_status_request_id")
@@ -550,6 +584,8 @@ def _execute(args) -> dict:
         return _stop_status(args, params)
     if args.action in _READ_ACTIONS:
         params["fleet_id"] = args.fleet_id
+        if args.action == "presence-status" and "request_id" not in params:
+            params["request_id"] = uuid4().hex
     else:
         try:
             params = _read_signed_request(args.fleet_id)
@@ -578,6 +614,7 @@ def _add_arguments(parser) -> None:
     parser.add_argument("--board", help="Explicit Kanban board slug for a card query")
     parser.add_argument("--task-id", help="Kanban card ID for a card query")
     parser.add_argument("--cursor", help="Continuation from task-runs (first page when omitted)")
+    parser.add_argument("--presence-profile", help="Expected local operator profile for presence-status")
     parser.add_argument("--run-id", help="Exact assigned run ID for task-stop-prepare or task-cancel-prepare")
     parser.add_argument("--key-id", help="Operator key for task-review, stop-receipt or a locally prepared proposal")
     parser.add_argument("--stop-request-id", help="Original emergency stop request ID for stop-receipt")
