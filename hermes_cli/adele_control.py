@@ -169,8 +169,23 @@ def _available_status(action, params, result) -> bool:
             or "last_event_id" not in task):
         return False
     event = task["last_event_id"]
+    if event is not None and (type(event) is not int or event <= 0):
+        return False
     return (task.get("work_state") == card_work_state(task["status"], task["operator_review"])
-            and (event is None or (type(event) is int and event > 0)))
+            and _valid_completion_receipt(task))
+
+
+def _valid_completion_receipt(task) -> bool:
+    receipt = task.get("completion_receipt")
+    if receipt is None:
+        return True  # Older Gateways can still report the card state.
+    if (not isinstance(receipt, dict) or not task["operator_review"] or task["status"] not in ("done", "archived")
+            or type(task["last_event_id"]) is not int or not _identifier(receipt.get("request_id"))):
+        return False
+    review_event, event = receipt.get("review_event_id"), receipt.get("event_id")
+    return (type(review_event) is int and type(event) is int and 0 < review_event < event <= task["last_event_id"]
+            and all(isinstance(receipt.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", receipt[k])
+                    for k in ("review_digest", "decision_sha256")))
 
 
 def _matches_stop_receipt(action, params, result) -> bool:

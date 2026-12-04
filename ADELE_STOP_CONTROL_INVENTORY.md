@@ -75,6 +75,8 @@ Windows에서 `hermes adele-control task-status --board default --task-id t_1234
 
 `outcome=available`이면 `result.board`와 `result.task_id`가 요청과 일치한다. `result.task`에는 카드의 원래 `status`, 공통 `work_state`, 운영자 완료 승인 대상 여부인 `operator_review`, 마지막 카드 이벤트 번호 `last_event_id`가 들어간다. 운영자 승인 대상 카드가 검토 단계에 들어가면 `work_state`는 `awaiting_approval`이다. 읽을 수 있는 보드에 카드가 없으면 `task`는 `null`이다. 보드를 열 수 없거나 응답을 대조할 수 없으면 `outcome=unconfirmed`이다.
 
+운영자 승인 후 응답이 끊기면 같은 보드·카드를 다시 조회한다. 완료되거나 보관된 카드의 `completion_receipt`는 보드에 기록된 마지막 완료 승인의 `request_id`, `review_digest`, `review_event_id`, `event_id`, `decision_sha256`를 담는다. 앱은 보관해 둔 원래 서명 요청과 이 값들을 대조할 수 있다. `decision_sha256`의 입력은 서명을 포함한 결정 객체 전체를 Python의 `json.dumps(decision, ensure_ascii=True, sort_keys=True, separators=(",", ":"))`로 직렬화한 ASCII 바이트다. 영수증이 없거나 이전 Gateway가 필드를 생략한 경우 카드 상태만 확인할 수 있다.
+
 ### 중지 요청 후 상태 표시
 
 WSL과 Windows는 접수 영수증의 작업별 필드를 대조한다. 중지는 잠금이 설정된 세대, 복구 검토는 요청한 권위 식별자·세대와 발급된 검토 번호, 재가동은 같은 권위의 다음 세대·잠금 해제·서명한 검토 번호를 확인한다. Codex 사용량 보류 해제는 서명에 포함된 보류 번호와 일치해야 한다. 재가동 응답에 검토 번호가 없는 이전 Gateway를 사용하는 경우에는 `unconfirmed`로 처리하므로 현재 상태를 다시 조회한다.

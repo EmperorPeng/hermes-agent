@@ -210,7 +210,7 @@ def register_control_verbs(server, home: Path) -> None:
             return {"state": "unavailable", "code": "target_unverified"}
         identity = dict(params)
         try:
-            task = read_task_status(root, params["board"], params["task_id"])
+            task = read_task_status(root, policy["fleet_id"], params["board"], params["task_id"])
         except (ValueError, OSError, RuntimeError, sqlite3.Error):
             return {"state": "unavailable", "code": "task_status_unavailable", **identity}
         return {"state": "available", "task": task, **identity}

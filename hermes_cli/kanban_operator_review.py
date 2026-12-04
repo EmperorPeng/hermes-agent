@@ -15,7 +15,23 @@ class OperatorReviewRequired(ValueError):
     pass
 
 
-def read_task_status(fleet_root: Path, board: str, task_id: str) -> dict | None:
+def _completion_receipt(conn, fleet_id, task_id):
+    row = conn.execute(
+        "SELECT id, payload FROM task_events WHERE task_id=? AND kind='operator_completion_approved' "
+        "ORDER BY id DESC LIMIT 1", (task_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    payload = json.loads(row[1])
+    decision = payload.get("decision") if isinstance(payload, dict) else None
+    if not isinstance(decision, dict) or decision.get("fleet_id") != fleet_id or decision.get("task_id") != task_id:
+        raise ValueError("Stored approval belongs to an unverified task or fleet")
+    return {"event_id": row[0], "review_event_id": payload.get("review_event"),
+            "request_id": decision.get("request_id"), "review_digest": decision.get("review_digest"),
+            "decision_sha256": review_digest(decision)}
+
+
+def read_task_status(fleet_root: Path, fleet_id: str, board: str, task_id: str) -> dict | None:
     """Read card state and its event cursor from one snapshot of the selected fleet board."""
     from hermes_cli import kanban_db as kb
     from session_rules.work_state import card_work_state
@@ -36,13 +52,14 @@ def read_task_status(fleet_root: Path, board: str, task_id: str) -> dict | None:
             f"SELECT status, {review_column}, (SELECT MAX(id) FROM task_events WHERE task_id=tasks.id) "
             "FROM tasks WHERE id=?", (task_id,),
         ).fetchone()
-    if row is None:
-        return None
-    status, review, last_event_id = row
+        if row is None:
+            return None
+        status, review, last_event_id = row
+        receipt = _completion_receipt(conn, fleet_id, task_id) if review and status in ("done", "archived") else None
     if not isinstance(status, str) or not status.strip() or review not in (0, 1):
         raise ValueError("Invalid Kanban task state")
     return {"status": status, "operator_review": bool(review), "work_state": card_work_state(status, bool(review)),
-            "last_event_id": last_event_id}
+            "last_event_id": last_event_id, "completion_receipt": receipt}
 
 
 def snapshot(conn, task_id):
