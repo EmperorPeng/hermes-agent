@@ -1,5 +1,6 @@
 """Publish the approved DOCX to an existing project directory and record the saved version."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,9 @@ import stat
 from tempfile import NamedTemporaryFile
 
 from hermes_cli import kanban_db as kb
-from hermes_cli.kanban_document_review import CONTRACT, _approved_review, _attachment_version, _task_directory
+from hermes_cli.kanban_document_review import (
+    CONTRACT, _approved_review, _attachment_version, _read_docx, _task_directory, read_version_bytes,
+)
 
 
 def _matches(path: Path, data: bytes) -> bool:
@@ -73,3 +76,39 @@ def save_document(conn, task_id: str, directory: str) -> dict:
         receipt = {**binding, "output": expected, "uri": uri}
         kb._append_event(conn, task_id, "document_saved", receipt)
         return receipt
+
+
+def reopen_project_copy(review: dict, directory: str) -> dict:
+    """Compare a project copy to its signed handoff, without restoring or replacing the file."""
+    output = next((item["expected"] for item in review["files"] if item["role"] == "output"), None)
+    if not output:
+        raise ValueError("Choose a DOCX production review to inspect its project copy")
+    if not review["approval_event_id"]:
+        return {"status": "awaiting_approval"}
+    filename = output["filename"]
+    if Path(filename).name != filename or Path(filename).suffix.lower() != ".docx":
+        raise ValueError("The reviewed output does not identify a DOCX filename")
+    try:
+        path = Path(directory).expanduser().resolve() / filename
+    except (OSError, RuntimeError, ValueError) as exc:
+        return {"status": "unavailable", "error": str(exc)}
+    uri = path.as_uri()
+    receipt = next((item for item in review["saved_copies"] if item["uri"] == uri
+                    and item["approval_event_id"] == review["approval_event_id"]
+                    and item["output"] == output), None)
+    if receipt is None:
+        return {"status": "not_saved", "uri": uri}
+    result = {"uri": uri, "expected_sha256": output["sha256"], "expected_size": output["size"]}
+    try:
+        if path.is_symlink():
+            raise ValueError("The project copy was replaced by a symbolic link")
+        data = read_version_bytes(path)
+        result.update(observed_sha256=hashlib.sha256(data).hexdigest(), observed_size=len(data))
+        if result["observed_sha256"] != output["sha256"] or len(data) != output["size"]:
+            return {**result, "status": "changed"}
+        _read_docx(data)
+    except FileNotFoundError:
+        return {**result, "status": "missing"}
+    except (OSError, RuntimeError, ValueError) as exc:
+        return {**result, "status": "unavailable", "error": str(exc)}
+    return {**result, "status": "match"}

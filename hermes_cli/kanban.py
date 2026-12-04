@@ -1135,8 +1135,13 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
             from hermes_cli.kanban_outlook_sources import OutlookSources
             readers["outlook"] = OutlookSources(graph).compare_source
         status["source_impact"] = source_impact(status, directory, readers, derived)
+    saved_directory = getattr(args, "saved_directory", None)
+    if saved_directory:
+        from hermes_cli.kanban_document_storage import reopen_project_copy
+        status["project_copy"] = reopen_project_copy(status, saved_directory)
     _print_json(status, ascii=True)
-    return 0 if status["files_match"] and status.get("source_impact", {}).get("status", "match") == "match" else 1
+    requested_checks = (status[key]["status"] for key in ("source_impact", "project_copy") if key in status)
+    return 0 if status["files_match"] and all(state == "match" for state in requested_checks) else 1
 
 
 def _cmd_approve_completion(args: argparse.Namespace) -> int:

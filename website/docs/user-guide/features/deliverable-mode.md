@@ -265,9 +265,15 @@ compares it with the approved version, and checks the saved bytes before returni
 with the file URI, SHA-256, size, attachment ID, and review and approval event IDs. An existing
 identical copy can be reused. A different file with the same name stops the save.
 
-`document-status` lists the receipts for the selected review in `saved_copies`. Each receipt
-describes the project copy at the time it was saved. Repeat `save-document` with the same folder
-to check the project copy again or restore a missing copy from the approved board attachment.
+`document-status` lists the receipts for the selected review in `saved_copies`. To check the
+file in the project folder today, run `hermes kanban document-status TASK_ID --saved-directory DIRECTORY`.
+This read-only check ties the destination to the selected review's approval and save receipt.
+It compares the file size and SHA-256 and reopens the Word body for a matching copy.
+The `project_copy.status` field reports `match`, `changed`, `missing`, or `unavailable`.
+An unsigned handoff reports `awaiting_approval`. A folder with no matching save receipt
+reports `not_saved`. Each result other than `match` sets a nonzero exit status.
+Add `--review-event ID` to inspect an earlier handoff. To restore a missing copy, run
+`save-document` for the signed document and destination folder.
 
 ## Connecting more services with MCP
 
