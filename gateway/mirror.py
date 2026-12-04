@@ -144,6 +144,9 @@ def _append_to_sqlite(session_id: str, message: dict) -> None:
     """
     from persistence.conversation.messages import NewMessage
     from persistence_assembly import open_persistence, profile_scope
+    from agent.redaction.transcript import transcript_value
 
     with open_persistence(profile_scope()) as store:
-        store.messages.append(session_id, NewMessage(role=message.get("role", "assistant"), content=message.get("content")))
+        store.messages.append(session_id, NewMessage(
+            role=message.get("role", "assistant"), content=transcript_value(message.get("content")),
+        ))

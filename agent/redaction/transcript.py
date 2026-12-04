@@ -7,6 +7,15 @@ from agent.redact import is_secret_field_name, redact_for_egress
 
 _MASK = "[redacted]"
 _CREDENTIAL_HEADERS = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"}
+_TRANSCRIPT_PAYLOAD_FIELDS = (
+    "content", "api_content", "tool_calls", "display_metadata", "reasoning", "reasoning_content",
+    "reasoning_details", "codex_reasoning_items", "codex_message_items",
+)
+
+
+def redact_transcript_fields(row: dict[str, Any]) -> dict[str, Any]:
+    """Project message payloads for storage, carrying row identity and routing fields through."""
+    return {key: transcript_value(item) if key in _TRANSCRIPT_PAYLOAD_FIELDS else item for key, item in row.items()}
 
 
 def is_transcript_secret_field(key: object) -> bool:

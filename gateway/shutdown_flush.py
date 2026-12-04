@@ -22,6 +22,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional
+from agent.redaction.transcript import transcript_value
 from hermes_dir_acl import make_user_dir
 from persistence.core.errors import PersistenceError
 
@@ -58,7 +59,7 @@ def _write_payload(flush_dir: Path, payload: dict[str, Any]) -> Path:
     """Atomically write one private, uniquely named recovery payload; return its path."""
     from utils import atomic_json_write
     final_path = flush_dir / f"pending-{uuid.uuid4().hex}.json"
-    atomic_json_write(final_path, payload, mode=0o600, default=str)
+    atomic_json_write(final_path, payload, mode=0o600, default=lambda obj: transcript_value(str(obj)))
     if os.name == "posix":
         # Persist the directory entry too; keep the published file (the only recovery copy) even if
         # fsync fails.
@@ -84,8 +85,8 @@ def _flush_value(flush_dir: Path, kind: str, session_key: str, value: Any, **ext
             return False
         source = _source_dict(value)
         if source is not None:
-            extra["source"] = source
-        _write_payload(flush_dir, {"session_key": session_key, **extra, "data": serialised})
+            extra["source"] = transcript_value(source)
+        _write_payload(flush_dir, {"session_key": session_key, **extra, "data": transcript_value(serialised)})
         return True
     except Exception as exc:
         logger.debug("Failed to flush %s message for %s: %s", kind, session_key, exc)
@@ -154,7 +155,7 @@ def spool_dropped_transcript_message(session_id: str, message: dict[str, Any]) -
         return _write_payload(_get_flush_dir(), {
             "session_key": session_id, "reason": TRANSCRIPT_CAP_DROP_REASON, "ts": int(time.time()),
             "seq": next(_TRANSCRIPT_SPOOL_SEQ),
-            "data": {"session_id": session_id, "message": message},
+            "data": {"session_id": session_id, "message": transcript_value(message)},
         })
     except Exception as exc:
         logger.debug("Failed to spool cap-dropped transcript message for %s: %s", session_id, exc)
@@ -495,7 +496,7 @@ def _recover_one_payload(persistence, path: Path, payload: dict[str, Any], *,
                        "session_key-to-id resolution failed. "
                        "The message text is preserved in %s", session_key, path)
         return False
-    target.messages.append(session_id, NewMessage(role="user", content=text,
+    target.messages.append(session_id, NewMessage(role="user", content=transcript_value(text),
                                                   timestamp=payload.get("ts", int(time.time()))))
     return True
 
@@ -563,7 +564,7 @@ def flush_agent_history_to_file(session_id: Optional[str], history: list) -> Non
                 continue
         _write_payload(flush_dir, {
             "reason": AGENT_HISTORY_REASON, "issue": "#72680",
-            "session_id": session_id, "count": len(snapshot), "messages": snapshot,
+            "session_id": session_id, "count": len(snapshot), "messages": transcript_value(snapshot),
         })
         logger.warning("Preserved %d in-memory message(s) for session %s "
                        "(possible FTS corruption — recover after repairing state.db)",

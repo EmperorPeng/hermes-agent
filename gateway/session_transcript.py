@@ -90,7 +90,8 @@ def transcript_append_kwargs(session_id: str, message: dict[str, Any], *, fallba
     }
     for key in _BOUND_TEXT_KEYS:
         kwargs[key] = _bindable_text(kwargs[key])
-    return kwargs
+    from agent.redaction.transcript import redact_transcript_fields
+    return redact_transcript_fields(kwargs)
 
 
 class SessionTranscriptMixin:
