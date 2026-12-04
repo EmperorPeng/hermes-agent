@@ -132,7 +132,7 @@ def dependents(conn, task_id, tenant, attachment_id):
         if not output:
             raise ValueError("On a plan, select a cited source or template with --source-attachment")
         origins = _project_copies(conn, task_id, filing)
-        reference = {"role": "published_output", "sha256": output["sha256"]}
+        reference = {"role": "published_output", "attachment_id": output["attachment_id"], "sha256": output["sha256"]}
     else:
         selected = next(((role, f) for role, f in cited_files(versions) if f["attachment_id"] == attachment_id), None)
         if not selected:
@@ -152,19 +152,30 @@ def dependents(conn, task_id, tenant, attachment_id):
                         if file["sha256"] in hashes:
                             origins.setdefault(alias, set()).add(file["sha256"])
     matches = []
-    if origins:
-        for card, target in project_reviews(conn, tenant, filing["customer"], filing["project"]):
-            if card["task_id"] == task_id:
-                continue
-            inputs = []
-            for role, version in cited_files(target):
-                key = _source_key(version.get("origin"))
-                if key in origins:
-                    inputs.append({"role": role, "attachment_id": version["attachment_id"],
-                                   "filename": version["filename"], "origin": version["origin"],
-                                   "same_as_reference": version["sha256"] == reference["sha256"],
-                                   "recorded_version_match": version["sha256"] in origins[key]})
-            if inputs:
-                matches.append({**card, "matching_inputs": inputs, "output": target["output"],
-                                "input_task_id": (target.get("plan") or card)["task_id"]})
+    scope = {k: filing[k] for k in ("tenant", "customer", "project")}
+    for card, target in project_reviews(conn, tenant, filing["customer"], filing["project"]):
+        if card["task_id"] == task_id:
+            continue
+        inputs = []
+        for role, version in cited_files(target):
+            origin = version.get("origin") or {}
+            key = _source_key(origin)
+            if key in origins:
+                inputs.append({"role": role, "attachment_id": version["attachment_id"],
+                               "filename": version["filename"], "origin": origin,
+                               "same_as_reference": version["sha256"] == reference["sha256"],
+                               "recorded_version_match": version["sha256"] in origins[key]})
+            elif origin.get("provider") == "kanban-project-passage" and card["handoff_integrity"] == "match":
+                citation = origin["citation"]
+                if (citation["scope"] != scope or citation["source_task_id"] != task_id or
+                        citation["source_attachment_id"] != reference["attachment_id"]):
+                    continue
+                same_file = citation["source_sha256"] == reference["sha256"]
+                inputs.append({"role": role, "attachment_id": version["attachment_id"], "filename": version["filename"],
+                               "source_approval_event_id": citation["approval_event_id"], "paragraph": citation["paragraph"],
+                               "same_as_reference": same_file,
+                               "recorded_version_match": same_file and citation["approval_event_id"] == binding["approval_event_id"]})
+        if inputs:
+            matches.append({**card, "matching_inputs": inputs, "output": target["output"],
+                            "input_task_id": (target.get("plan") or card)["task_id"]})
     return {**binding, "reference": reference, "traceable_origins": len(origins), "dependents": matches}
