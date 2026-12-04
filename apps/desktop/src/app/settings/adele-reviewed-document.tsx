@@ -11,7 +11,11 @@ const words = {
       changed: 'Windows에서 다시 읽은 파일이 승인본과 달라 열기를 중단했습니다.',
       unavailable: 'Windows에서 파일이나 상위 폴더를 잠그고 검증할 수 없습니다.',
       failed: 'Windows가 이 파일의 기본 문서 앱을 시작하지 못했습니다.', unconfirmed: 'Windows의 열기 요청 결과를 확인할 수 없습니다.' },
-    title: '검수한 DOCX', publish: '서명 승인본 저장', inspect: '저장 영수증 및 실제 파일 확인',
+    title: '검수한 DOCX', publish: '서명 승인본 저장', inspect: '저장본·인용 업무 상태 확인',
+    sources: '승인 문서가 인용한 개인 업무', checked: '확인 시각', noAccess: 'Gateway에서 인용 업무 상태를 제공하지 않았습니다.',
+    unreadable: '인용 업무 기록을 확인할 수 없습니다.', noSources: '이 승인 버전에 연결된 개인 업무 인용이 없습니다.',
+    counts: ['승인 버전과 일치', '변경됨', '확인 불가'], revisit: '작성 근거가 달라졌습니다. 이 문서에 반영할 변경이 있는지 검토하세요.',
+    earliest: '확인된 미완료 원업무 중 가장 이른 현재 기한', overdue: '기한 지남', soon: '24시간 이내',
     not_saved: '이 서명 위치의 저장 영수증이 없습니다.', match: '저장본을 다시 열어 승인 문서와 일치함을 확인했습니다.',
     changed: '저장본 내용이 승인 문서와 다릅니다.', missing: '저장 당시 위치에 파일이 없습니다.',
     unavailable: '저장본을 열어 확인할 수 없습니다.', canceled: '취소했습니다.',
@@ -27,7 +31,11 @@ const words = {
       changed: 'The Windows copy differed from the approval when checked again. Opening was stopped.',
       unavailable: 'Windows could not lock and verify the file and its parent directories.',
       failed: 'Windows could not start the default document app for this file.', unconfirmed: 'Could not confirm the result of the Windows open request.' },
-    title: 'Reviewed DOCX', publish: 'Save signed approval copy', inspect: 'Check save receipt and project copy',
+    title: 'Reviewed DOCX', publish: 'Save signed approval copy', inspect: 'Check saved copy and cited work',
+    sources: 'Personal work cited by this approved version', checked: 'Checked', noAccess: 'The Gateway did not provide cited work status.',
+    unreadable: 'Could not inspect cited work records.', noSources: 'No personal work citations are linked to this approved version.',
+    counts: ['Match the approved version', 'Changed', 'Unavailable'], revisit: 'The underlying work changed. Review this document for updates.',
+    earliest: 'Earliest current deadline among verified open work items', overdue: 'Overdue', soon: 'Within 24 hours',
     not_saved: 'No save receipt exists for this approved destination.', match: 'The saved file reopened and matches the approved DOCX.',
     changed: 'The saved file differs from the approved DOCX.', missing: 'The file is missing from the recorded location.',
     unavailable: 'The saved copy could not be reopened.', canceled: 'Canceled.',
@@ -45,6 +53,8 @@ export function AdeleReviewedDocument({ selection, busy, onBusy }: {
   const language = locale.startsWith('ko') ? 'ko' : 'en'
   const copy = words[language]
   const [result, setResult] = useState<DocumentResult | null>(null)
+  const work = result?.state === 'available' ? result.workSources : undefined
+  const time = (epoch: number) => new Date(epoch * 1000).toLocaleString(locale)
   async function run(action: DocumentAction) {
     const control = window.hermesDesktop?.reviewedAdeleDocument
     if (!control || busy) { return }
@@ -73,6 +83,16 @@ export function AdeleReviewedDocument({ selection, busy, onBusy }: {
       {result.saved !== null && <p>{copy.receipt} · #{result.saved}</p>}
       <p className="break-all">{copy.uri} · {result.uri}</p>
       <p className="break-all">{copy.hash} · {result.sha256}</p>
+      {work !== undefined && <div className="mt-2 grid gap-1">
+        <p>{copy.sources}{work && <> · {copy.checked} · {time(work.checked)}</>}</p>
+        {work === null ? <p>{copy.noAccess}</p> : work.state === 'unavailable' ? <p>{copy.unreadable}</p> :
+          work.match + work.changed + work.unknown === 0 ? <p>{copy.noSources}</p> : <>
+            <p>{copy.counts[0]} {work.match} · {copy.counts[1]} {work.changed} · {copy.counts[2]} {work.unknown}</p>
+            {work.changed > 0 && <p>{copy.revisit}</p>}
+            {work.earliestDue !== null && <p>{copy.earliest} · {time(work.earliestDue)}
+              {work.earliestDue < work.checked ? ` · ${copy.overdue}` : work.earliestDue - work.checked <= 86400 ? ` · ${copy.soon}` : ''}</p>}
+          </>}
+      </div>}
     </> : copy[result.state]}</div>}
   </fieldset>
 }
