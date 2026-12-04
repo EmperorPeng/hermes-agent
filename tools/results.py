@@ -989,6 +989,14 @@ def maybe_persist_tool_result(content: str, tool_name: str, tool_use_id: str, en
         threshold = config.resolve_threshold(tool_name)
     if threshold == float("inf") or len(content) <= threshold:
         return content
+    if tool_name == "computer_use":
+        # Window titles, element labels and vision descriptions can all reproduce screen content.
+        # Only the capture tool's explicit cache settings govern standalone observation files.
+        notice = "\n[Computer-use output truncated. Observe the current screen before repeating input.]"
+        if len(content) <= max(config.preview_size, len(notice)):
+            return content
+        preview, _ = generate_preview(content, max(0, config.preview_size - len(notice)))
+        return preview + notice
     # The size decision above stays on the raw inline result (that is what cost context); the file
     # and the preview carry the pageable text inside an MCP envelope (#90426).
     page = _pageable_text(content)
@@ -1066,14 +1074,15 @@ def _content_text_size(content) -> int:
     return len(content or "")
 
 
-def _spill_largest_text_part(parts: list, tool_use_id: str, env, config: BudgetConfig) -> tuple[list, int]:
+def _spill_largest_text_part(parts: list, tool_use_id: str, env, config: BudgetConfig,
+                             tool_name: str = _BUDGET_TOOL_NAME) -> tuple[list, int]:
     """Persist the largest non-persisted text part of a multimodal list; ``(new parts, chars saved)``."""
     texts = [(i, p["text"]) for i, p in enumerate(parts) if isinstance(p, dict) and p.get("type") == "text"
              and isinstance(p.get("text"), str) and PERSISTED_OUTPUT_TAG not in p["text"]]
     if not texts:
         return parts, 0
     idx, text = max(texts, key=lambda t: len(t[1]))
-    replacement = maybe_persist_tool_result(content=text, tool_name=_BUDGET_TOOL_NAME,
+    replacement = maybe_persist_tool_result(content=text, tool_name=tool_name,
                                             tool_use_id=f"{tool_use_id}_part{idx}", env=env, config=config, threshold=0)
     if replacement == text:
         return parts, 0
@@ -1097,20 +1106,21 @@ def enforce_turn_budget(tool_messages: list[dict], env=None,
             break
         content = tool_messages[idx]["content"]
         tool_use_id = tool_messages[idx].get("tool_call_id", f"budget_{idx}")
+        tool_name = tool_messages[idx].get("tool_name") or tool_messages[idx].get("name") or _BUDGET_TOOL_NAME
         if isinstance(content, list):
-            parts, saved = _spill_largest_text_part(content, tool_use_id, env, config)
+            parts, saved = _spill_largest_text_part(content, tool_use_id, env, config, tool_name)
             if saved:
                 total_size -= saved
                 tool_messages[idx]["content"] = parts
-                logger.info("Budget enforcement: persisted a text part of tool result %s (%d chars)", tool_use_id, saved)
+                logger.info("Budget enforcement: reduced a text part of tool result %s by %d chars", tool_use_id, saved)
             continue
         replacement = maybe_persist_tool_result(
-            content=content, tool_name=_BUDGET_TOOL_NAME, tool_use_id=tool_use_id,
+            content=content, tool_name=tool_name, tool_use_id=tool_use_id,
             env=env, config=config, threshold=0)
         if replacement != content:
             total_size += len(replacement) - size
             tool_messages[idx]["content"] = replacement
-            logger.info("Budget enforcement: persisted tool result %s (%d chars)",
+            logger.info("Budget enforcement: reduced tool result %s (originally %d chars)",
                         tool_use_id, size)
     return tool_messages
 

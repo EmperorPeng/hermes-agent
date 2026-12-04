@@ -347,6 +347,11 @@ image capture requires inline output. Window captures in accessibility mode
 request only the tree on drivers that advertise this option. For accessibility
 elements on the desktop shell, use `app="desktop"`.
 
+When computer-use output exceeds the per-result or per-turn text budget,
+Hermes shortens the text inline. It does not create a separate tool-output
+file containing the window titles, element labels or vision description.
+The conversation transcript can still contain the text shown to the model.
+
 When the desktop runs inside the terminal sandbox, observations and retries
 use the sandbox's MCP connection. Reconnecting uses the same launch target.
 If the sandbox cannot provide a frame, capture fails there. This placement
