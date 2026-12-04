@@ -5298,10 +5298,16 @@ def resolve_provider_client(
 def get_text_auxiliary_client(task: str = "", *, main_runtime: Optional[dict[str, Any]] = None) -> tuple[Optional[OpenAI], Optional[str]]:
     """Return (client, default_model_slug) for text-only aux tasks; ``task`` selects auxiliary.<task> overrides."""
     provider, model, base_url, api_key, api_mode = _resolve_task_provider_model(task or None)
-    return resolve_provider_client(
+    if local_models_required():
+        provider, model, base_url, api_key, api_mode = resolve_local_auxiliary_route(
+            provider, model, base_url, api_key, api_mode, main_runtime)
+    client, default_model = resolve_provider_client(
         provider, model=model, explicit_base_url=base_url, explicit_api_key=api_key,
         api_mode=api_mode, main_runtime=main_runtime,
     )
+    if local_models_required() and client is not None:
+        _require_local_auxiliary_client(client, base_url)
+    return client, default_model
 
 
 _VISION_AUTO_PROVIDER_ORDER = ("openrouter", "nous", "deepinfra")
@@ -7267,6 +7273,14 @@ def resolve_local_auxiliary_route(provider, model, base_url, api_key, api_mode, 
     return "custom", model, base_url, key, "chat_completions"
 
 
+def _require_local_auxiliary_client(client, base_url):
+    boundary = model_http_boundary(base_url)
+    http = getattr(client, "_client", None)
+    if (boundary is None or not boundary.loopback or getattr(http, "_adele_model_boundary", None) != boundary
+            or model_http_boundary(str(getattr(client, "base_url", ""))) != boundary):
+        raise ModelRouteDenied("Adèle could not bind the automatic request to the configured local HTTP origin")
+
+
 def _prepare_aux_request(
     task: Optional[str], *, provider: Optional[str], model: Optional[str], base_url: Optional[str],
     api_key: Optional[str], main_runtime: dict[str, Any], messages: list,
@@ -7294,11 +7308,7 @@ def _prepare_aux_request(
         resolved_api_mode=resolved_api_mode, main_runtime=main_runtime, async_mode=async_mode,
     )
     if local_models_required():
-        boundary = model_http_boundary(resolved_base_url)
-        http = getattr(client, "_client", None)
-        if (boundary is None or not boundary.loopback or getattr(http, "_adele_model_boundary", None) != boundary
-                or model_http_boundary(str(getattr(client, "base_url", ""))) != boundary):
-            raise ModelRouteDenied("Adèle could not bind the automatic request to the configured local HTTP origin")
+        _require_local_auxiliary_client(client, resolved_base_url)
     effective_timeout = _effective_aux_timeout(task, timeout)
     # Codex-Responses-only: real SDK clients reject an unrecognized ``no_progress_timeout``
     # kwarg, so only resolve/forward it when the route is actually a Codex stream (#108104).
