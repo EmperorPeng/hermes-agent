@@ -1131,6 +1131,38 @@ class DockerEnvironment(BaseEnvironment):
     def _is_container_gone(self, output: str) -> bool:
         return any(p in output for p in self._NO_CONTAINER_PATTERNS)
 
+    def review_target(self, cwd: str):
+        from terminal_backends.docker_review import DockerReviewTarget, DockerReviewUnavailable
+
+        if not self._container_id or not self._snapshot_ready:
+            raise DockerReviewUnavailable("Docker review requires an active container with initialized shell state.")
+        _, unset, forwarded = self._build_runtime_env_args_with_unsets()
+        return DockerReviewTarget.capture(
+            self._docker_exe, self._container_id, cwd or self.cwd, tuple(self._shell_state_paths()),
+            forwarded=forwarded, unset=unset,
+        )
+
+    def _execute_reviewed(self, command: str, cwd: str, target, **kwargs) -> dict:
+        from terminal_backends.docker_review import DockerReviewUnavailable
+
+        if cwd != target.cwd or kwargs.pop("allow_cwd_fallback", False):
+            raise DockerReviewUnavailable("The launch would change the approved Docker working directory.")
+
+        def spawn(script, *, login, timeout, stdin_data):
+            if (login or not self._container_id or not target.container_id.startswith(self._container_id)
+                    or tuple(self._shell_state_paths()) != target.snapshots):
+                raise DockerReviewUnavailable("The approved Docker container or shell state changed.")
+            flags, unset, forwarded = self._build_runtime_env_args_with_unsets()
+            argv, client_env = target.exec_command(
+                prepend_unset(script, unset), flags, has_stdin=stdin_data is not None,
+                forwarded=forwarded, unset=unset,
+            )
+            return _popen_bash(argv, stdin_data, env=client_env)
+
+        # Native exec opened the directory checked by the in-container guard.
+        # The shell wrapper keeps that directory without reopening its pathname.
+        return super().execute(command, ".", _spawn_script=spawn, **kwargs)
+
     def _recreate_container(self) -> bool:
         """Recreate a container removed out-of-band: label-based reuse first (another process
         may have recreated it), else a fresh one from the saved image/run-args. False when
@@ -1179,9 +1211,11 @@ class DockerEnvironment(BaseEnvironment):
         self._mark_recreated()
         return True
 
-    def execute(self, command: str, cwd: str = "", **kwargs) -> dict:
+    def execute(self, command: str, cwd: str = "", *, review_target=None, **kwargs) -> dict:
         """Execute a command; if the container was removed out-of-band (idle reaper,
-        docker prune, OOM, daemon restart) recreate it and retry once."""
+        docker prune, OOM, daemon restart) recreate it and retry once for ordinary execution."""
+        if review_target is not None:
+            return self._execute_reviewed(command, cwd, review_target, **kwargs)
         result = super().execute(command, cwd, **kwargs)
         if (
             result.get("returncode", 0) != 0

@@ -764,7 +764,9 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
         rewrite_compound_background: bool = True,
         bounded_capture: bool = False,
         yield_handler: Callable[[ProcessHandle, str, str], dict] | None = None,
-        allow_cwd_fallback: bool = False) -> dict:
+        allow_cwd_fallback: bool = False,
+        _spawn_script: Callable[..., ProcessHandle] | None = None,
+    ) -> dict:
         """Execute a command, return {"output": str, "returncode": int}. ``bounded_capture=True``
         caps retention at ``tool_output.max_bytes`` WHILE draining; only the foreground terminal
         tool may set it — internal full-fidelity consumers (file-op ``cat`` reads feeding the
@@ -781,6 +783,9 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
         ``workdir``) may set it, since it tells the model; every other caller fails at ``cd``
         instead (exit 126), because a file op's relative path would silently resolve against the
         ancestor and read or write a different file.
+
+        A verified backend launch can supply ``_spawn_script`` to bind this invocation's native
+        spawn to its reviewed environment.
         """
         self._before_execute()
 
@@ -824,7 +829,8 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
                 return {"output": "[host is exiting: command not started]", "returncode": 130}
             spawned = None
             try:
-                spawned = self._run_bash(wrapped, login=login, timeout=effective_timeout, stdin_data=effective_stdin)
+                spawn_script = _spawn_script if _spawn_script is not None else self._run_bash
+                spawned = spawn_script(wrapped, login=login, timeout=effective_timeout, stdin_data=effective_stdin)
             finally:
                 fenced = _leave_foreground_spawn(self, spawned)
             proc_holder.append(spawned)

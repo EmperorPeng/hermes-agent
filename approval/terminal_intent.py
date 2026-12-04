@@ -1,4 +1,4 @@
-"""Bind a terminal review to an executable local environment and directory."""
+"""Bind a terminal review to an executable environment and directory."""
 
 from __future__ import annotations
 
@@ -47,9 +47,7 @@ class TerminalExecution:
         except FleetExecutionBlocked as exc:
             raise ToolIntentError(str(exc)) from exc
 
-    def _details(self, cwd: str) -> dict:
-        if self._env_type != "local":
-            raise ToolIntentError("This terminal backend cannot verify an exact target for human approval.")
+    def _local_details(self, cwd: str) -> dict:
         from terminal_backends.local import LocalEnvironment, _msys_to_windows_path
 
         if not isinstance(self._env, LocalEnvironment) or not self._env._session_id:
@@ -69,23 +67,46 @@ class TerminalExecution:
         except (OSError, RuntimeError) as exc:
             raise ToolIntentError("The terminal's working directory or shell state could not be verified.") from exc
         return {
-            "command": self._command,
             "working_directory": str(resolved),
             "directory_identity": [info.st_dev, info.st_ino],
+            "shell_state_version": digest([snapshots, self._env.env]),
+        }
+
+    def _target(self, cwd: str):
+        docker_target = None
+        if self._env_type == "local":
+            details = self._local_details(cwd)
+        elif self._env_type == "docker":
+            from terminal_backends.docker import DockerEnvironment
+            from terminal_backends.docker_review import DockerReviewUnavailable
+
+            if not isinstance(self._env, DockerEnvironment):
+                raise ToolIntentError("The Docker terminal session could not be identified.")
+            try:
+                docker_target = self._env.review_target(cwd)
+            except DockerReviewUnavailable as exc:
+                raise ToolIntentError(str(exc)) from exc
+            except (OSError, RuntimeError) as exc:
+                raise ToolIntentError("The Docker endpoint or execution target could not be verified.") from exc
+            details = docker_target.details()
+        else:
+            raise ToolIntentError("This terminal backend cannot verify an exact target for human approval.")
+        return ({
+            "command": self._command,
             "backend": self._env_type,
             "terminal_session": self._env._session_id,
-            "shell_state_version": digest([snapshots, self._env.env]),
             "background": self._background,
             "timeout": None if self._background else self._timeout,
             "pty": self._pty,
-        }
+            **details,
+        }, docker_target)
 
     def review(self, cwd: str, description: str, keys: list[str]) -> dict:
         from approval.context import _approval_session_id, _approval_tool_call_id, _approval_turn_id
 
         try:
             self.require_current()
-            details = self._details(cwd)
+            details, _ = self._target(cwd)
             denial = self._approval.review(
                 "terminal", details, description, "|".join(keys),
                 session_id=self._session_id or _approval_session_id.get(),
@@ -103,16 +124,17 @@ class TerminalExecution:
     def launch(self, cwd: str, launch):
         self.require_current()
         if not self.reviewed:
-            return launch(cwd, False)
-        details = self._details(cwd)
+            return launch(cwd, False, None)
+        details, docker_target = self._target(cwd)
 
         def verify_target():
             self._verify_review_target(details["working_directory"])
             self.require_current()
-            if self._details(cwd) != details:
+            if self._target(cwd)[0] != details:
                 raise ToolIntentError("The terminal target changed before launch. Request a new review.")
 
         return self._approval.dispatch_verified(
-            "terminal", details, lambda approved: launch(approved["working_directory"], True),
+            "terminal", details,
+            lambda approved: launch(approved["working_directory"], True, docker_target),
             before_execute=verify_target,
         )

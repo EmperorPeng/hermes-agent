@@ -1457,15 +1457,16 @@ def _run_foreground(
             # internal env.execute() consumers stay unbounded.
             # Only the session's inherited cwd may fall back (the result tells the model); a
             # ``workdir`` the model named is refused, or a typo would run ``rm -f ./*`` a level up.
-            def launch(target_cwd: str, reviewed: bool):
+            def launch(target_cwd: str, reviewed: bool, docker_target):
                 return env.execute(
                     command, timeout=effective_timeout, cwd=target_cwd, bounded_capture=True,
                     allow_cwd_fallback=not workdir and not reviewed,
+                    **({"review_target": docker_target} if docker_target is not None else {}),
                     **_yield_kwargs(command, env_type=env_type, cwd=target_cwd, effective_task_id=eff,
                                     task_id=task_id, session_key=session_key),
                 )
 
-            result = execution.launch(command_cwd, launch) if execution else launch(command_cwd, False)
+            result = execution.launch(command_cwd, launch) if execution else launch(command_cwd, False, None)
             break
         except ToolIntentError:
             raise
@@ -1700,7 +1701,7 @@ def terminal_tool(
                 execution = TerminalExecution(
                     command, env, env_type, fleet_version=fleet_version, task_id=task_id,
                     session_id=session_id, background=background, timeout=plan.effective_timeout,
-                    pty=background and pty and not pty_disabled,
+                    pty=env_type == "local" and background and pty and not pty_disabled,
                     verify_review_target=verify_review_target,
                 )
 

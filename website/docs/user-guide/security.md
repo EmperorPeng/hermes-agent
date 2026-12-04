@@ -167,7 +167,9 @@ The floor also fails closed on a command whose shell quoting cannot be parsed (`
 
 ### Adèle terminal approvals
 
-When a terminal tool call reaches interactive approval, the review shows the command and its resolved local working directory. Approve once to authorize that launch. A changed directory or shell state, an expired approval, or a changed fleet stop generation blocks the approved launch. Backends without a verifiable execution target refuse calls that require this review. In a desktop batch, these reviews appear after the preceding call returns.
+When a terminal tool call reaches interactive approval, the review shows the command and its resolved working directory. Approve once to authorize that launch. A changed target or shell state, an expired approval, or a changed fleet stop generation blocks the launch. In a desktop batch, these reviews appear after the preceding call returns.
+
+Docker reviews support local Docker sockets and Windows named pipes. The approval identifies the running container by its full ID and checks its process namespace again inside `docker exec`. A reviewed command uses that container for one launch. Background log reads and stop requests also use the original container. Backends without a verifiable execution target refuse calls that require this review.
 
 ### User-Defined Deny Rules (`approvals.deny`)
 
