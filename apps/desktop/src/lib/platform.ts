@@ -23,6 +23,7 @@ export const isLinuxPlatform = (): boolean =>
 
 /** Globals the Hermes web server injects into the page it serves. */
 export interface BrowserHostGlobals {
+  __HERMES_OFFLINE_REQUEST_KEY__?: string
   __HERMES_AUTH_REQUIRED__?: boolean
   __HERMES_BASE_PATH__?: string
   __HERMES_DASHBOARD_PROFILE__?: string

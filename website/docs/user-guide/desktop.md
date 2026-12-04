@@ -188,6 +188,14 @@ another device disappears when the gateway confirms the list. If the gateway is 
 card may still be visible. An approval needs its original live prompt or an exact queue ID before
 you can answer it.
 
+On a touch device with a secure browser connection, **Offline work request** appears when an existing
+chat on the serving gateway loses its connection. Enter one plain-text request and choose a 15-minute
+or one-hour delivery window. The Webapp encrypts the request in this tab's session storage for the
+current gateway, profile, chat and signed-in identity. Return to the same chat in this tab before the
+deadline to deliver it. You can cancel before submission. If the connection drops during submission,
+retry the original request ID to check its admission. Forgetting that retry record or letting it
+expire cannot cancel work the gateway already admitted. Approval cards are answered separately.
+
 Chats written before the gateway owned sessions show their history but cannot be continued from the
 browser until they are adopted: run `hermes sessions adopt` once on the host (`hermes -p <profile>
 sessions adopt` for another profile), or open them once in the native Desktop, TUI or CLI. That

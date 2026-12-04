@@ -79,6 +79,7 @@ import { useStatusDrawer } from './hooks/use-status-drawer'
 import { useSessionStatusPresence } from './hooks/use-status-presence'
 import { shouldConvertPasteToAttachment } from './large-paste'
 import { ActionBadges } from './micro-actions'
+import { MobileOfflineRequest } from './mobile-offline-request'
 import { chipTypedPathOnSpace, pathifyRefs } from './path-refs'
 import { enterLocked, pausedReplyControls } from './paused-reply'
 import { PreparedImageRecovery } from './prepared-image-recovery'
@@ -1270,6 +1271,9 @@ export function ChatBar({
               and share one left edge with it. */}
           <div className={cn(composerFloatingStrip, 'px-[5px] pb-1.5 empty:hidden')}>
             <SendTargetHint />
+            {touchPointer && activeQueueSessionKey && !backendTransition && <MobileOfflineRequest
+              storedId={activeQueueSessionKey} sessionId={sessionId ?? null} gateway={gateway}
+              disconnected={gatewayDisabled || reconnecting} />}
             <ActionBadges sessionId={statusSessionId} />
             <PreparedImageRecovery
               occupied={hasComposerPayload || busy || disabled}
