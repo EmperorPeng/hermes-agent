@@ -168,6 +168,14 @@ They also coexist inside one run. A kanban task executes in an isolated managed 
 
 ## Track personal commitments
 
+Use `hermes kanban planner-tasks [--limit N]` to list basic Microsoft Planner tasks
+assigned to the signed-in work or school account. Pipe a delegated Microsoft Graph token
+with `User.Read` and `Tasks.Read` on stdin. Each result contains the plan and task IDs,
+priority, progress, due date and a revision derived from Planner's ETag. The default
+limit is 30. Personal Microsoft accounts and premium plans are outside this Planner API's
+coverage. See [assigned Planner tasks](https://learn.microsoft.com/en-us/graph/api/planneruser-list-tasks?view=graph-rest-1.0)
+and the [Planner API overview](https://learn.microsoft.com/en-us/graph/api/resources/planner-overview?view=graph-rest-1.0).
+
 Pipe a delegated Microsoft Graph token with `User.Read` and `Tasks.Read` into
 `hermes kanban todo-lists` to find your Microsoft To Do lists. Supply the returned user
 and list IDs to `hermes kanban todo-tasks USER_ID LIST_ID` using a token for that user.
