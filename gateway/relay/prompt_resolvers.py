@@ -78,21 +78,18 @@ async def resolve_clarify(adapter, state, option_id, chat_id, ack_meta) -> None:
     from approval.clarify_gateway import mark_awaiting_text, resolve_gateway_clarify
 
     clarify_id = str(state.get("clarify_id") or "")
-    if option_id == "other":
-        mark_awaiting_text(clarify_id)
-        adapter._send_lifecycle_ack(chat_id, "✏️ Type your answer:", ack_meta)
-        return
     choices = state.get("choices") or []
     try:
         idx = int(option_id[1:]) if option_id.startswith("c") else -1
     except ValueError:
         idx = -1
     if 0 <= idx < len(choices):
-        resolve_gateway_clarify(clarify_id, str(choices[idx]))
-        adapter._send_lifecycle_ack(chat_id, f"✅ {choices[idx]}", ack_meta)
+        accepted = resolve_gateway_clarify(clarify_id, str(choices[idx]))
+        notice = f"✅ {choices[idx]}"
     else:
-        # Unmappable option: flip to text capture (never dead-end a clarify).
-        mark_awaiting_text(clarify_id)
+        accepted = mark_awaiting_text(clarify_id)
+        notice = "✏️ Type your answer:"
+    adapter._send_lifecycle_ack(chat_id, notice if accepted else "This question is no longer pending.", ack_meta)
 
 
 # prompt kind -> resolver (order-independent: kinds are distinct keys).
