@@ -1033,6 +1033,10 @@ as failed automatically. A run where at least one tool ran, or a text-only run, 
 call that execution middleware answered without running the tool, since that may be a real result.
 A call whose arguments were not valid JSON is not a refusal either. The failed run's line in
 `cron/usage_audit.jsonl` still records the tokens the model used.
+The gateway checks this usage ledger hourly for each served profile. It removes
+recognized fire records older than 180 days according to the event timestamp.
+Entries with an unrecognized shape or an unreadable timestamp stay in place.
+Job definitions, execution recovery records, and saved job output use their own lifecycles.
 
 ## Script timeout
 

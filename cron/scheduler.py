@@ -1248,8 +1248,8 @@ def _write_usage_audit(record: dict) -> None:
         path = _usage_audit_path()
         _ensure_cron_dir(path.parent)
         line = json.dumps(record, ensure_ascii=False)
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        from cron.usage_audit import append_record
+        append_record(path, line)
     except Exception as e:
         logger.warning("usage_audit write failed: %s", e)
 
