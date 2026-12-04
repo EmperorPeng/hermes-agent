@@ -29,7 +29,7 @@ def set_presence(conn, tenant, mode, until):
     if mode not in PRESENCE or (mode == "auto" and until is not None):
         raise ValueError("Choose a supported presence mode; auto has no expiry")
     expires = _future(until, int(time.time()))
-    with kb.write_txn(conn):
+    with kb.write_txn(conn, allow_nested=True):
         conn.execute("INSERT INTO work_attention_presence(owner,tenant,mode,until_at) VALUES(?,?,?,?) "
                      "ON CONFLICT(owner,tenant) DO UPDATE SET mode=excluded.mode,until_at=excluded.until_at",
                      (_owner(), tenant or "", mode, expires))

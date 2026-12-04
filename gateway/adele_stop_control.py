@@ -34,6 +34,7 @@ STOP_RECEIPT_VERB = "adele-stop-receipt"
 TASK_STATUS_VERB = "adele-task-status"
 TASK_RUNS_VERB = "adele-task-runs"
 PRESENCE_VERB = "adele-personal-presence"
+PRESENCE_WRITE_VERB = "adele-personal-presence-set"
 TASK_REVIEW_VERB = "adele-task-review"
 RUN_STOP_INSPECT_VERB = "adele-kanban-run-stop-inspect"
 RUN_CANCEL_VERB = "adele-kanban-run-cancel"
@@ -48,6 +49,7 @@ _TRUST_DIRECTORY = Path("/etc/adele")
 _TRUST_FILENAME = "fleet-operators.json"
 _MAX_TRUST_BYTES = 64 * 1024
 _FIELDS = {
+    PRESENCE_WRITE_VERB: {"request_id", "profile", "board", "tenant", "mode", "mode_until", "issued_at", "valid_until", "revision"},
     STOP_VERB: {"request_id", "reason"},
     REARM_VERB: {"request_id", "authority_epoch", "generation", "review_id"},
     REVIEW_VERB: {"request_id", "authority_epoch", "generation", "evidence_ref", "observations_digest"},
@@ -125,7 +127,7 @@ def _authorize(root: Path, verb: str, params: dict) -> tuple[str, dict, dict]:
                 raise ValueError("Invalid Adele stop generation")
         elif not isinstance(value, str) or len(value) > (1024 if field == "reason" else 256):
             raise ValueError("Invalid Adele control request value")
-        elif field != "reason" and not value.strip():
+        elif not value.strip() and field != "reason" and not (verb == PRESENCE_WRITE_VERB and field == "tenant"):
             raise ValueError("Missing Adele control request value")
 
     try:
@@ -236,9 +238,14 @@ def register_control_verbs(server, home: Path) -> None:
                 conn.row_factory = sqlite3.Row
                 conn.execute("BEGIN")
                 observed = presence_snapshot(conn, (params["profile"], scope["tenant"]), int(time.time()))
+                from hermes_cli import kanban_presence_control as correction
+                target = {**params, "board": scope["board"], "tenant": scope["tenant"]}
+                enabled = any(isinstance(key, dict) and key.get(PRESENCE_WRITE_VERB) is True and
+                              correction.permitted(policy, home, {**target, "key_id": name}) for name, key in policy["keys"].items())
+                revision = correction.revision(conn, params["profile"], scope["tenant"]) if enabled else None
         except (OSError, ValueError, RuntimeError, TypeError, sqlite3.Error):
             return unavailable
-        return {"state": "available", **params, "board": scope["board"], "tenant": scope["tenant"], "presence": observed}
+        return {"state": "available", **target, "presence": observed, "correction_revision": revision}
 
     def stop_receipt(params, _peer):
         from hermes_cli.adele_control import valid_receipt_query
@@ -307,6 +314,19 @@ def register_control_verbs(server, home: Path) -> None:
         except ValueError:
             return {"status": "rejected", "code": "invalid_signed_request"}
         identity = {"fleet_id": policy["fleet_id"], "request_id": request["request_id"]}
+        if verb == PRESENCE_WRITE_VERB:
+            from hermes_cli import kanban_presence_control as correction
+            if not correction.valid(params):
+                return {"status": "rejected", "code": "invalid_signed_request", **identity}
+            if not correction.permitted(policy, home, params):
+                return {"status": "rejected", "code": "operator_not_authorized", **identity}
+            try:
+                receipt = correction.apply(root, params)
+            except correction.PresenceConflict:
+                return {"status": "rejected", "code": "control_conflict", **identity}
+            except (OSError, RuntimeError, ValueError, sqlite3.Error):
+                return {"status": "unconfirmed", "code": "presence_unavailable", **identity}
+            return {"status": "accepted", **identity, **receipt}
         if verb in (RUN_STOP_INSPECT_VERB, RUN_CANCEL_VERB):
             from hermes_cli.adele_control import valid_cancel_target, valid_stop_inspection
             from hermes_cli import kanban_run_cancel
@@ -408,6 +428,7 @@ def register_control_verbs(server, home: Path) -> None:
         TASK_STATUS_VERB: lambda params, _peer: task_query(params),
         TASK_RUNS_VERB: lambda params, _peer: task_query(params, history=True),
         PRESENCE_VERB: presence,
+        PRESENCE_WRITE_VERB: lambda params, _peer: signed_control(PRESENCE_WRITE_VERB, params),
         TASK_REVIEW_VERB: lambda params, _peer: task_query(params, review=True),
         KANBAN_APPROVE_VERB: lambda params, _peer: signed_control(KANBAN_APPROVE_VERB, params),
         RUN_STOP_INSPECT_VERB: lambda params, _peer: signed_control(RUN_STOP_INSPECT_VERB, params),
