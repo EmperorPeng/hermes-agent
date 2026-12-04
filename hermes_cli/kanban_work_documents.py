@@ -39,13 +39,33 @@ def _snapshot(work, kind):
         "title": kb.redact_review_value(work["title"]), "document_kind": kind}
 
 
+def _previous_plan(conn, task_id, kind, proposal_id):
+    row = conn.execute(
+        "SELECT payload FROM task_events WHERE task_id=? AND kind='work_document_plan_created' "
+        "AND (json_extract(payload,'$.document_kind')=? OR json_extract(payload,'$.proposal_id')=?) "
+        "ORDER BY (json_extract(payload,'$.proposal_id')=?) DESC, id DESC LIMIT 1",
+        (task_id, kind, proposal_id, proposal_id),
+    ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
 def suggestion(conn, work, tenant):
     if work["status"] in ("triage", "review", "blocked") or not work["has_source"] or "delegated" in work["flags"]:
         return None
     kind = document_kind(work["title"])
     if kind:
         snapshot = _snapshot(detail(conn, work["id"], tenant), kind)
-        return {"document_kind": kind, "proposal_id": review_digest(snapshot), "sections": list(_KINDS[kind][2])}
+        proposal_id = review_digest(snapshot)
+        result = {"document_kind": kind, "proposal_id": proposal_id, "sections": list(_KINDS[kind][2]), "state": "suggested"}
+        previous = _previous_plan(conn, work["id"], kind, proposal_id)
+        if previous:
+            plan = kb.get_task(conn, previous["plan_task_id"])
+            if plan and plan.tenant == snapshot["tenant"]:
+                result.update(state="prepared" if previous["proposal_id"] == proposal_id else "source_revised",
+                              previous_plan_task_id=plan.id, previous_plan_status=plan.status)
+            elif previous["proposal_id"] == proposal_id:
+                result["state"] = "plan_unavailable"
+        return result
     return None
 
 
@@ -105,16 +125,13 @@ def prepare(conn, task_id, proposal_id, tenant=None):
         task = kb.get_task(conn, task_id)
         if task.assignee and task.assignee != work["owner"]:
             raise ValueError("The selected commitment has been delegated")
-        previous = conn.execute("SELECT payload FROM task_events WHERE task_id=? AND kind='work_document_plan_created' "
-                                "AND json_extract(payload,'$.proposal_id')=? ORDER BY id DESC LIMIT 1",
-                                (task_id, proposal_id)).fetchone()
-        if previous:
-            receipt = json.loads(previous[0])
-            plan = kb.get_task(conn, receipt["plan_task_id"])
+        kind = document_kind(work["title"])
+        previous = _previous_plan(conn, task_id, kind, proposal_id)
+        if previous and previous["proposal_id"] == proposal_id:
+            plan = kb.get_task(conn, previous["plan_task_id"])
             if not plan or plan.tenant != task.tenant:
                 raise ValueError("The recorded document plan is unavailable in this tenant")
-            return {**receipt, "replayed": True}
-        kind = document_kind(work["title"])
+            return {**previous, "replayed": True}
         if not kind or not work["sources"] or task.status in ("review", "archived", "done", "blocked", "triage"):
             raise ValueError("This work is not eligible for a new draft")
         snapshot = _snapshot(work, kind)
@@ -131,6 +148,10 @@ def prepare(conn, task_id, proposal_id, tenant=None):
                                        origin, work["owner"], cleanup=cleanup)
         receipt = {"task_id": task_id, "plan_task_id": plan, "proposal_id": proposal_id,
                    "document_kind": kind, "attachment_id": source["attachment_id"], "sha256": source["sha256"]}
+        if previous:
+            earlier = kb.get_task(conn, previous["plan_task_id"])
+            if earlier and earlier.tenant == task.tenant:
+                receipt["previous_plan_task_id"] = earlier.id
         kb._append_event(conn, plan, "work_document_draft_prepared", receipt)
         kb._append_event(conn, task_id, "work_document_plan_created", receipt)
         return {**receipt, "replayed": False}
