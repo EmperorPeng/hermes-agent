@@ -36,7 +36,7 @@ def task_summary(row):
     if not isinstance(row.get("title"), str):
         raise ValueError("Planner did not return the task title")
     return {"id": row["id"], "plan_id": row["planId"], "bucket_id": row.get("bucketId"),
-            "title": kb.redact_review_value(row["title"]), "due_at": row.get("dueDateTime"),
+            "title": kb.redact_review_value(row["title"]), "due_at": row.get("dueDateTime"), "due_reported": "dueDateTime" in row,
             "priority": row.get("priority"), "percent_complete": row.get("percentComplete"),
             "revision": task_revision(row)}
 

@@ -221,6 +221,19 @@ Failure to read the signed-in identity is identified separately. Sources recorde
 account report `different_account`. This check leaves the card, its closure state and its
 recorded evidence intact.
 
+For an open card, the check compares the local deadline and lifecycle state with the
+source deadline and progress. Each proposal lists the fields you can accept. To apply one,
+pipe the delegated token to `hermes kanban apply-work-source TASK_ID --proposal PROPOSAL_ID
+--field due_at [--tenant TENANT]`. Add `--field source_revision` to also accept the observed
+revision as the comparison baseline. This preserves the recorded ownership evidence and adds
+the observed metadata and field choices to the card's events. The command rechecks the remote
+revision and local card before committing the selected fields together. A changed deadline
+feeds the usual work briefing.
+
+An explicitly empty deadline can clear the local deadline. Missing dates, unknown time zones,
+and ambiguous or nonexistent local times have no deadline action. Source progress remains a
+review aid. Use the card's existing completion or signed review flow when its work is finished.
+
 `hermes kanban track-work` accepts a JSON object on standard input. Use a stable action key
 for each distinct promise or request within the same source item. For example:
 
