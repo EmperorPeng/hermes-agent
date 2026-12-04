@@ -19,7 +19,7 @@ import {
 import { __resetNativeNotifyBaselineForTests, markNativeNotifyBaseline } from './notify-baseline'
 import { $approvalRequest, APPROVAL_RESPOND_REQUEST_TIMEOUT_MS, clearAllPrompts, setApprovalRequest } from './prompts'
 import { markSessionGone, resetBackgroundPollingGuard } from './runtime-gone'
-import { setActiveSessionId } from './session'
+import { setActiveSessionId, setSelectedStoredSessionId } from './session'
 import { dropSessionState, publishSessionState } from './session-states'
 
 const desktopWindow = window as unknown as { hermesDesktop?: Window['hermesDesktop'] }
@@ -123,8 +123,18 @@ describe('dispatchNativeNotification focus gating', () => {
   it('suppresses an attention notification for the active session when focused', () => {
     setWindowState({ focused: true, hidden: false })
     setActiveSessionId('on-screen')
-    dispatchNativeNotification({ kind: 'approval', sessionId: 'on-screen', title: 'approve' })
-    expect(notify).not.toHaveBeenCalled()
+    const originalUrl = window.location.href
+    try {
+      window.history.replaceState(null, '', '#/stored-screen')
+      setSelectedStoredSessionId('stored-screen')
+      publishSessionState('on-screen', createClientSessionState('stored-screen'))
+      dispatchNativeNotification({ kind: 'approval', sessionId: 'on-screen', title: 'approve' })
+      expect(notify).not.toHaveBeenCalled()
+    } finally {
+      dropSessionState('on-screen')
+      setSelectedStoredSessionId(null)
+      window.history.replaceState(null, '', originalUrl)
+    }
   })
 
   it('fires a global completion notification while away with no active session (pet gen)', () => {

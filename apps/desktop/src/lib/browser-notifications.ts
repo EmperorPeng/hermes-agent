@@ -10,6 +10,7 @@
  */
 
 import { flagTabAttention } from '@/store/browser-tab-attention'
+import { notificationKey } from '../../electron/notification-types'
 
 export type BrowserNotificationPermission = 'default' | 'denied' | 'granted' | 'insecure' | 'unsupported'
 
@@ -51,6 +52,7 @@ export function onBrowserFocusSession(callback: FocusSessionListener): () => voi
 }
 
 export interface BrowserNotifyPayload {
+  approvalRequest?: string
   body?: string
   focusSessionId?: string
   kind?: string
@@ -73,8 +75,7 @@ export function showBrowserNotification(payload: BrowserNotifyPayload): boolean 
 
   const notification = new Notification(title, {
     body: payload.body,
-    // One OS entry per session+kind: a replayed event replaces, never stacks.
-    tag: `hermes:${payload.kind ?? ''}:${focusSessionId ?? payload.tag ?? ''}`
+    tag: `hermes:${notificationKey(payload.kind, focusSessionId, payload.tag, payload.approvalRequest)}`
   })
 
   notification.onclick = () => {

@@ -83,6 +83,7 @@ export const approval: Handler = ctx => {
         }
       ],
       body: notice.body,
+      approvalRequest: parked.requestId ? `queue:${parked.requestId}` : `frame:${request.id}`,
       kind: 'approval',
       namedTitleKey: notice.namedTitleKey,
       sessionId: sessionId || null,

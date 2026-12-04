@@ -1,4 +1,5 @@
 import { atom } from 'nanostores'
+import { notificationKey } from '../../electron/notification-types'
 
 import { translateNow } from '@/i18n'
 import { browserNotificationsAllowed } from '@/lib/browser-notifications'
@@ -10,6 +11,7 @@ import { recordFeatureToggle } from './desktop-metrics'
 import { $gateway } from './gateway'
 import { $hapticsMuted } from './haptics'
 import { withinNativeNotifyBaseline } from './notify-baseline'
+import { sessionInVisibleChat } from './visible-chat'
 import {
   answerApproval,
   clearApprovalCard,
@@ -18,8 +20,8 @@ import {
   sessionApprovalRequests
 } from './prompts'
 import { isSessionGone, isSessionGoneForBackgroundPolling, markSessionGone } from './runtime-gone'
-import { $activeSessionId, ownerLookupSessionRows, sessionMatchesStoredId } from './session'
-import { storedSessionIdForRuntimeId } from './session-states'
+import { ownerLookupSessionRows, sessionMatchesStoredId } from './session'
+import { $focusedRuntimeId, storedSessionIdForRuntimeId } from './session-states'
 
 export type { HermesOpenTarget }
 
@@ -156,12 +158,12 @@ function shouldFire(kind: NativeNotificationKind, sessionId?: null | string, glo
 
   // Attention kinds break through for an off-screen session even while focused.
   if (ATTENTION_KINDS.has(kind)) {
-    return isBackgrounded() || (Boolean(sessionId) && sessionId !== $activeSessionId.get())
+    return isBackgrounded() || Boolean(sessionId && !sessionInVisibleChat(sessionId))
   }
 
   // Completion kinds: only the active session, only while away — so a busy
   // gateway (messaging, kanban, cron) can't spam a toast per background session.
-  return isBackgrounded() && Boolean(sessionId) && sessionId === $activeSessionId.get()
+  return isBackgrounded() && Boolean(sessionId) && sessionId === $focusedRuntimeId.get()
 }
 
 /** Last-resort label for a session the renderer has no row for (yet): the id
@@ -209,6 +211,7 @@ export interface NativeNotificationInput {
   global?: boolean
   silent?: boolean
   actions?: NativeNotificationAction[]
+  approvalRequest?: string
   /**
    * Extra throttle/dedupe discriminator for session-less notifications (e.g.
    * the plugin id), so unrelated emitters of the same kind don't collapse
@@ -295,7 +298,8 @@ export function dispatchNativeNotification(input: NativeNotificationInput): bool
     return false
   }
 
-  if (throttled(`${input.kind}:${input.sessionId ?? input.tag ?? (input.global ? 'global' : '')}`, Date.now())) {
+  const key = notificationKey(input.kind, input.sessionId, input.tag ?? (input.global ? 'global' : undefined), input.approvalRequest)
+  if (throttled(key, Date.now())) {
     return false
   }
 
@@ -304,6 +308,7 @@ export function dispatchNativeNotification(input: NativeNotificationInput): bool
 
   void window.hermesDesktop?.notify({
     actions: input.actions,
+    approvalRequest: input.approvalRequest,
     activate: input.activate,
     body: input.body,
     focusSessionId: input.sessionId ? (storedSessionIdForRuntimeId(input.sessionId) ?? undefined) : undefined,

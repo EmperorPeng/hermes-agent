@@ -4,7 +4,7 @@ import { createEventDeduper } from './event-dedupe'
 import { resolveNotificationAction } from './notification-actions'
 import { createLinuxNotifications } from './notification-linux'
 import { createNotificationRegistry } from './notification-registry'
-import type { HermesNotification } from './notification-types'
+import { type HermesNotification, notificationKey } from './notification-types'
 
 interface NotificationHost {
   getMainWindow: () => BrowserWindow | null
@@ -52,7 +52,7 @@ export function registerNativeNotifications({
     }
 
     // Peer renderers share one OS notification for the same event.
-    const key = `${payload?.kind ?? ''}:${payload?.sessionId ?? payload?.tag ?? ''}`
+    const key = notificationKey(payload?.kind, payload?.sessionId, payload?.tag, payload?.approvalRequest)
 
     if (isDuplicateNotification(key)) {
       return deliveries.get(key) ?? false
