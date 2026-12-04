@@ -57,7 +57,7 @@ class GraphFiles:
         self._token = token
         self._opener = build_opener(_NoRedirect())
 
-    def _request(self, url, limit, *, graph=True, content=False, prefer=None):
+    def _request(self, url, limit, *, graph=True, content=False, prefer=None, media_type=None):
         parts = urlsplit(url)
         if graph:
             if not url.startswith(GRAPH + "/") or parts.netloc != "graph.microsoft.com" or parts.fragment:
@@ -65,6 +65,8 @@ class GraphFiles:
             headers = {"Authorization": "Bearer " + self._token}
             if prefer:
                 headers["Prefer"] = prefer
+            if media_type:
+                headers["Accept"] = media_type
         else:
             host = parts.hostname or ""
             if (parts.scheme != "https" or parts.username is not None or parts.password is not None
@@ -76,6 +78,8 @@ class GraphFiles:
             with self._opener.open(Request(url, headers=headers), timeout=30) as response:
                 if response.status != 200:
                     raise ValueError(f"Unexpected file service response (HTTP {response.status})")
+                if media_type and response.headers.get_content_type() != media_type:
+                    raise ValueError("Graph returned a different representation of the selected source")
                 data = response.read(limit + 1)
         except HTTPError as exc:
             with exc:
