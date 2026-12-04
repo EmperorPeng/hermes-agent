@@ -80,6 +80,8 @@ def check_reserved_request(request):
         raise ModelRouteDenied("Adèle could not confirm this Codex account's current included usage") from None
     if not allowed:
         raise ModelRouteDenied("Adèle could not verify available included Codex usage without credits")
+    if attempt.cancelled and attempt.cancelled():
+        raise InterruptedError("Codex request interrupted before dispatch")
     require_fleet_execution_version(attempt.fleet_version)
     attempt.slot.begin("responses/create", attempt.session)
     attempt.request = request
@@ -95,10 +97,11 @@ def release_rejected_request(response):
 
 
 class _ReservedStream:
-    def __init__(self, resources, slot, session):
+    def __init__(self, resources, slot, session, cancelled):
         self.resources = resources
         self.slot = slot
         self.session = session
+        self.cancelled = cancelled
         self.fleet_version = open_fleet_execution_version()
         self.dispatched = False
         self.terminal = False
@@ -135,12 +138,14 @@ class _ReservedStream:
                 self.resources.close()
 
 
-def open_reserved_stream(client, kwargs, session_id):
-    """Leave the durable hold in place on disconnect, early close, or ambiguous provider outcome."""
+def open_responses_stream(client, kwargs, session_id, *, cancelled=None):
+    """Reserve official Codex streams. Leave compatible local SDK streams on their usual path."""
     from openai import APIStatusError
 
     from agent.adele_model_policy import CODEX_MODEL_BASE_URL, require_bound_sdk_http_client
 
+    if str(getattr(client, "base_url", "") or "").strip().rstrip("/") != CODEX_MODEL_BASE_URL:
+        return client.responses.create(**kwargs)
     if not isinstance(getattr(client, "_client", None), httpx.Client):
         raise ModelRouteDenied("Adèle cannot bind this Codex client to a usage reservation")
     require_bound_sdk_http_client(client, CODEX_MODEL_BASE_URL)
@@ -149,7 +154,7 @@ def open_reserved_stream(client, kwargs, session_id):
         try:
             slot = resources.enter_context(codex_usage_slot(get_default_hermes_root().resolve()))
             slot.require_available()
-            attempt = _ReservedStream(resources, slot, session)
+            attempt = _ReservedStream(resources, slot, session, cancelled)
             token = _ACTIVE.set(attempt)
             try:
                 attempt.stream = client.responses.create(**kwargs)
