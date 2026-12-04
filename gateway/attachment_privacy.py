@@ -7,10 +7,11 @@ import re
 import zipfile
 import zlib
 from dataclasses import dataclass
+from xml.parsers import expat
 
 from agent.file_safety import HOME_CREDENTIAL_FILES, is_project_env_basename
 from agent.redact import redact_for_egress
-from agent.redaction.transcript import transcript_value
+from agent.redaction.transcript import is_transcript_secret_field, transcript_value
 
 
 class AttachmentPrivacyError(ValueError):
@@ -91,13 +92,16 @@ def _inspect_attachment(data: bytes, filename: str, mime: str, budget: _ArchiveB
         if declared_zip or data.startswith((b"PK\x03\x04", b"PK\x05\x06")) or zipfile.is_zipfile(stream):
             _inspect_zip(stream, budget, depth)
             return
+    xml_member = depth > 0 and ext in {".xml", ".rels"}
+    if xml_member:
+        _inspect_xml(data)
     encoding = "utf-8-sig"
     if data.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
         encoding = "utf-32"
     elif data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         encoding = "utf-16"
     elif _BINARY_CONTROL.search(data[:8192]):
-        if text_expected:
+        if text_expected and not xml_member:
             raise AttachmentPrivacyError("Unsupported text encoding; file not retained")
         return
     try:
@@ -157,3 +161,70 @@ def _inspect_comment(comment: bytes) -> None:
             text = comment.decode("cp437")
         if transcript_value(text) != text:
             raise AttachmentPrivacyError("Credentials detected in archive comment; file not retained")
+
+
+def _inspect_xml(data: bytes) -> None:
+    """Check decoded XML text, including credentials divided across Office formatting runs."""
+    parser = expat.ParserCreate(namespace_separator="}")
+    parser.buffer_text = True
+    preserve_spaces = []
+    sensitive_depth = 0
+    visible = io.StringIO()
+    metadata = io.StringIO()
+
+    def reject_secret():
+        raise AttachmentPrivacyError("Credentials detected in document XML; file not retained")
+
+    def start(tag, attrs):
+        nonlocal sensitive_depth
+        name = tag.rsplit("}", 1)[-1]
+        if len(preserve_spaces) >= 256:
+            raise AttachmentPrivacyError("Document XML exceeds nesting limit; file not retained")
+        preserve_spaces.append(name == "t" or tag in {
+            "urn:oasis:names:tc:opendocument:xmlns:text:1.0}p",
+            "urn:oasis:names:tc:opendocument:xmlns:text:1.0}span",
+        })
+        if sensitive_depth or is_transcript_secret_field(name):
+            sensitive_depth += 1
+        for key, value in attrs.items():
+            if value and (sensitive_depth or is_transcript_secret_field(key.rsplit("}", 1)[-1])):
+                reject_secret()
+            metadata.write(value)
+            metadata.write("\n")
+        if name in {"s", "tab", "br", "line-break"}:
+            visible.write(" ")
+
+    def characters(value):
+        # XML indentation between formatting runs is not part of the displayed word.
+        if value.strip():
+            if sensitive_depth:
+                reject_secret()
+            visible.write(value)
+        elif preserve_spaces and preserve_spaces[-1]:
+            visible.write(value)
+
+    def end(tag):
+        nonlocal sensitive_depth
+        if sensitive_depth:
+            sensitive_depth -= 1
+        preserve_spaces.pop()
+        if tag.rsplit("}", 1)[-1] in {"p", "c", "si", "table-cell", "row"}:
+            visible.write("\n")
+
+    def reject_doctype(*_):
+        raise AttachmentPrivacyError("Document XML with a DTD cannot be inspected; file not retained")
+
+    parser.StartDoctypeDeclHandler = reject_doctype
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = characters
+    try:
+        parser.Parse(data, True)
+    except AttachmentPrivacyError:
+        raise
+    except (expat.ExpatError, LookupError, ValueError):
+        raise AttachmentPrivacyError("Unreadable document XML; file not retained") from None
+    for stream in (visible, metadata):
+        value = stream.getvalue()
+        if transcript_value(value) != value:
+            reject_secret()
