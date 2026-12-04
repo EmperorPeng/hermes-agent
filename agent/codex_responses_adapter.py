@@ -709,6 +709,9 @@ def _chat_messages_to_responses_input(
     Hermes' local history is never truncated by native compaction, so the full conversation is still on the
     wire.
     """
+    from agent.redaction.computer_use import has_computer_use_context
+    if native_compaction_eligible and has_computer_use_context(messages):
+        native_compaction_eligible = False
     items: list[dict[str, Any]] = []
     # Parallel to ``items``: source chat message per item. Pruning reads a summary
     # carrier's provenance from the source; the converted item may be a lossy shape.
@@ -828,7 +831,7 @@ def _native_responses_replay_items(
     route = classify_responses_route(agent)._asdict()
     from agent.native_compaction import native_compaction_context_management
     from agent.fast_mode import effective_request_overrides
-    if not native_compaction_context_management(agent, **route):
+    if not native_compaction_context_management(agent, messages=messages, **route):
         return None
     # The wire model may be rewritten per request (fast mode); provenance must match what the transport stamps.
     effective_model = effective_request_overrides(agent).get("model", getattr(agent, "model", None))
@@ -1371,7 +1374,7 @@ def _untrusted_completed_issuers() -> frozenset:
 
 def _normalize_codex_response(
     response: Any, *, issuer_kind: Optional[str] = None, issuer_model: Optional[str] = None,
-    recover_leaked_tool_call: bool = True,
+    recover_leaked_tool_call: bool = True, allow_checkpoints: bool = True,
 ) -> tuple[Any, str]:
     """Normalize a Responses API object to ``(assistant_message, finish_reason)``.
     ``issuer_kind`` / ``issuer_model`` are stamped onto captured reasoning items for provenance replay drops.
@@ -1399,6 +1402,8 @@ def _normalize_codex_response(
     if response_status in {"failed", "cancelled"}:
         raise RuntimeError(_format_responses_error(getattr(response, "error", None), response_status))
     scan = _OutputScan(response_status)
+    if not allow_checkpoints:
+        output = [item for item in output if _field(item, "type") != "compaction"]
     scan.scan(output, issuer_kind, issuer_model)
     tool_calls, reasoning_parts = scan.tool_calls, scan.reasoning_parts
     final_text = "\n".join(scan.content_parts).strip()

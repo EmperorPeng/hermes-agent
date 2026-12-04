@@ -359,6 +359,11 @@ after the update. They do not remove earlier records or text the assistant
 has quoted in its own messages. Hermes also uses the receipt when creating
 its own context summaries, including prepared, fallback and rolling summaries.
 
+On the Responses API, requests that include a `computer_use` call or result
+use Hermes context compression. Hermes omits the provider's compaction
+directive and encrypted compaction checkpoints from those requests and drops
+returned compaction items from the assistant history.
+
 When the desktop runs inside the terminal sandbox, observations and retries
 use the sandbox's MCP connection. Reconnecting uses the same launch target.
 If the sandbox cannot provide a frame, capture fails there. This placement

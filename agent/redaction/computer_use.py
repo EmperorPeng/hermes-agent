@@ -7,6 +7,48 @@ from typing import Any
 _OBSERVATION_NOTICE = "Screen details omitted from history. Observe current state before further input."
 
 
+def _screen_function(function: Any) -> bool:
+    from session_rules.turns import _tc_field
+
+    name = _tc_field(function, "name")
+    if name == "computer_use":
+        return True
+    if name != "tool_call":
+        return False
+    args = _tc_field(function, "arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except (ValueError, RecursionError):
+            return False
+    if not isinstance(args, dict):
+        return False
+    entries = args.get("calls")
+    return args.get("name") == "computer_use" or (
+        isinstance(entries, list) and any(isinstance(entry, dict) and entry.get("name") == "computer_use"
+                                          for entry in entries))
+
+
+def has_computer_use_context(messages: Any) -> bool:
+    """Inspect call and result identities, including Responses input items and deferred tool calls."""
+    from session_rules.turns import _tc_field
+
+    if not isinstance(messages, (list, tuple)):
+        return False
+    for row in messages:
+        if not isinstance(row, dict):
+            continue
+        if row.get("role") == "tool" and "computer_use" in (row.get("name"), row.get("tool_name")):
+            return True
+        if row.get("type") == "function_call" and _screen_function(row):
+            return True
+        if row.get("role") == "assistant" and any(
+            _screen_function(_tc_field(call, "function")) for call in row.get("tool_calls") or ()
+        ):
+            return True
+    return False
+
+
 def _action_receipt(content: Any) -> str:
     """Keep only typed action evidence. Even an error or a window listing can contain screen text."""
     if isinstance(content, dict) and content.get("_multimodal"):
@@ -76,7 +118,7 @@ def computer_use_history_view(messages: list[dict[str, Any]], start: int = 0,
         if role == "assistant":
             screen_ids = {
                 key for call in message.get("tool_calls") or ()
-                if _tc_field(_tc_field(call, "function"), "name") == "computer_use"
+                if _screen_function(_tc_field(call, "function"))
                 for key in tool_call_id_variants(call)
             }
         elif role == "tool" and index >= start:

@@ -184,7 +184,7 @@ def _send(fork: Any, capture: SideQuestionCapture, prompt: str, audit: _Audit) -
                 fork, response, messages=messages, api_call_count=1,
                 api_duration=time.time() - api_start_time, compression_attempts=0, max_compression_attempts=0,
             )
-            assistant_message = normalize_response_for_agent(fork, response)
+            assistant_message = normalize_response_for_agent(fork, response, messages=messages)
             # The reply is in the transport's native shape: observers get the normalized view.
             normalized = (assistant_message, assistant_message.finish_reason,
                           fork._usage_summary_for_api_request_hook(response))

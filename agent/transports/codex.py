@@ -771,7 +771,11 @@ class ResponsesApiTransport(ProviderTransport):
         if replay_encrypted_reasoning and _is_azure_responses(params):
             payload_messages = _newest_reasoning_only(payload_messages)
         # One predicate decides whether context_management goes out AND whether the converter may replay a checkpoint.
-        context_management = params.get("context_management")
+        from agent.redaction.computer_use import has_computer_use_context
+        from agent.native_compaction import exclude_screen_checkpoints
+
+        screen_context = has_computer_use_context(payload_messages)
+        context_management = None if screen_context else params.get("context_management")
         native_compaction_active = _native_compaction_active(context_management)
 
         reasoning_effort, reasoning_enabled = _resolve_reasoning(model, params)
@@ -908,6 +912,8 @@ class ResponsesApiTransport(ProviderTransport):
             kwargs["extra_body"].setdefault("prompt_cache_key", kwargs.get("prompt_cache_key", cache_key))
 
         _bound_prompt_cache_key_field(kwargs.get("extra_body"))
+        if screen_context:
+            exclude_screen_checkpoints(kwargs)
         return kwargs
 
     def normalize_response(self, response: Any, **kwargs) -> NormalizedResponse:
@@ -917,6 +923,7 @@ class ResponsesApiTransport(ProviderTransport):
         msg, finish_reason = _normalize_codex_response(
             response, issuer_kind=kwargs.get("issuer_kind") or self._last_issuer_kind,
             issuer_model=kwargs.get("issuer_model") or self._last_issuer_model,
+            allow_checkpoints=kwargs.get("allow_checkpoints", True),
         )
 
         tool_calls = None

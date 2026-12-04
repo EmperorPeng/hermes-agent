@@ -1185,7 +1185,7 @@ class _CodexResponseAssembler:
 
 def _consume_codex_event_stream(
     event_iter: Any, *, model: str, on_text_delta=None, on_reasoning_delta=None, on_commentary_message=None,
-    on_first_delta=None, on_event=None, interrupt_check=None,
+    on_first_delta=None, on_event=None, interrupt_check=None, allow_checkpoints: bool = True,
 ) -> SimpleNamespace:
     """Consume a Codex Responses SSE stream into a Response-shaped ``SimpleNamespace`` (see
     :class:`_CodexResponseAssembler`; ``status`` is ``completed`` when the stream ended with content but no
@@ -1207,7 +1207,11 @@ def _consume_codex_event_stream(
                 raise  # watchdog / cancellation control flow must propagate
             except Exception:
                 logger.debug("Codex stream on_event hook raised", exc_info=True)
-        if (interrupt_check is not None and interrupt_check()) or assembler.feed(event):
+        if interrupt_check is not None and interrupt_check():
+            break
+        if not allow_checkpoints and _event_field(_event_field(event, "item"), "type") == "compaction":
+            continue
+        if assembler.feed(event):
             break
     return assembler.result()
 
@@ -1241,6 +1245,18 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
     import httpx as _httpx
     from openai import APIConnectionError as _APIConnectionError
     from agent import relay_llm
+    from agent.native_compaction import exclude_screen_checkpoints
+    from agent.redaction.computer_use import has_computer_use_context
+
+    def contains_screen_input(request: dict[str, Any]) -> bool:
+        extra = request.get("extra_body")
+        return has_computer_use_context(request.get("input")) or (
+            isinstance(extra, dict) and has_computer_use_context(extra.get("input")))
+
+    screen_context = contains_screen_input(api_kwargs)
+    if screen_context:
+        api_kwargs = dict(api_kwargs)
+        exclude_screen_checkpoints(api_kwargs)
     transport_errors = (_httpx.RemoteProtocolError, _httpx.ReadTimeout, _httpx.ReadError, _httpx.ConnectError, ConnectionError)
     active_client = client or agent._ensure_primary_openai_client(reason="codex_stream_direct")
     max_stream_retries, model = 1, api_kwargs.get("model")
@@ -1321,6 +1337,7 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
         return bool(agent._interrupt_requested)
 
     def _open_codex_stream(next_api_kwargs: dict[str, Any]):
+        nonlocal screen_context
         from hermes_cli.providers import is_actual_route
         from agent.adele_model_policy import require_primary_client
 
@@ -1333,6 +1350,9 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
             )
         require_primary_client(agent.provider, agent.base_url, agent.api_mode, active_client)
         stream_kwargs = _sanitize_consumer_codex_request(agent, next_api_kwargs)
+        screen_context = screen_context or contains_screen_input(stream_kwargs)
+        if screen_context:
+            exclude_screen_checkpoints(stream_kwargs)
         stream_kwargs["stream"] = True
         return active_client.responses.create(**bypass_sdk_request_transform(stream_kwargs))
 
@@ -1460,7 +1480,8 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
                     dict(api_kwargs), _open_codex_stream,
                     session_id=str(getattr(agent, "session_id", "") or ""),
                     name=str(getattr(agent, "provider", "") or "codex"), model_name=str(model or ""),
-                    finalizer=lambda: _consume_codex_event_stream(list(intercepted_events), model=model),
+                    finalizer=lambda: _consume_codex_event_stream(list(intercepted_events), model=model,
+                                                                  allow_checkpoints=not screen_context),
                     on_stream_created=_codex_stream_created, on_chunk=intercepted_events.append,
                     chunk_adapter=lambda chunk: chunk,
                     completed_response_predicate=lambda r: bool(hasattr(r, "output") and not hasattr(r, "__iter__")),
@@ -1473,6 +1494,7 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
                     on_reasoning_delta=_live(agent._fire_reasoning_delta), on_commentary_message=on_commentary_message,
                     on_first_delta=_live(on_first_delta) if on_first_delta is not None else None,
                     on_event=_fenced(_on_event), interrupt_check=_interrupt_or_superseded,
+                    allow_checkpoints=not screen_context,
                 )
             except transport_errors as exc:
                 if attempt >= max_stream_retries:

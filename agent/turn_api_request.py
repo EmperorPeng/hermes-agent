@@ -175,6 +175,12 @@ def build_request_payload(
         logger.warning("LLM request middleware failed; sending the request unmodified", exc_info=True)
         _original_api_kwargs = dict(api_kwargs)
         _llm_middleware_trace = []
+    if agent.api_mode == "codex_responses":
+        from agent.native_compaction import exclude_screen_checkpoints
+        from agent.redaction.computer_use import has_computer_use_context
+
+        if has_computer_use_context(api_messages):
+            exclude_screen_checkpoints(api_kwargs)
     from agent.prompt_cache_clock import record_attempt_sent
     record_attempt_sent(agent, api_kwargs)
     return ApiRequestBuild(

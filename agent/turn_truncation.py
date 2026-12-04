@@ -159,13 +159,17 @@ def _prompt_filled_window(agent: Any, response: Any) -> Optional[tuple[int, int]
     return (prompt, ctx) if prompt and ctx - prompt < _MIN_CONTINUATION_HEADROOM else None
 
 
-def normalize_response_for_agent(agent: Any, response: Any) -> Any:
+def normalize_response_for_agent(agent: Any, response: Any, *, messages: Any = None) -> Any:
     """One OpenAI-style message from any transport; Anthropic strips the OAuth tool prefix."""
     if agent.api_mode == "anthropic_messages":
         return agent._get_transport().normalize_response(
             response, strip_tool_prefix=agent._is_anthropic_oauth,
             tool_names=getattr(agent, "valid_tool_names", None),
         )
+    if agent.api_mode == "codex_responses":
+        from agent.redaction.computer_use import has_computer_use_context
+        if has_computer_use_context(messages):
+            return agent._get_transport().normalize_response(response, allow_checkpoints=False)
     return agent._get_transport().normalize_response(response)
 
 
@@ -533,7 +537,7 @@ def recover_from_truncation(
             failure=("context_overflow", False),
         )
 
-    _trunc_msg = normalize_response_for_agent(agent, response)
+    _trunc_msg = normalize_response_for_agent(agent, response, messages=messages)
     _trunc_content = getattr(_trunc_msg, "content", None) if _trunc_msg else None
     _trunc_has_tool_calls = bool(getattr(_trunc_msg, "tool_calls", None)) if _trunc_msg else False
 
@@ -760,7 +764,7 @@ def handle_content_policy_refusal(
     else surface the refusal (explanation may live only in the reasoning channel)."""
     from agent.conversation_loop import _arm_fallback_restart, _content_policy_blocked_result
 
-    _refusal_result = normalize_response_for_agent(agent, response)
+    _refusal_result = normalize_response_for_agent(agent, response, messages=messages)
     _refusal_text = (getattr(_refusal_result, "content", None) or "").strip()
     if not _refusal_text:
         _refusal_text = (agent._extract_reasoning(_refusal_result) or "").strip()

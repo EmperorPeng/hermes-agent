@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
 from agent.codex_headers import is_official_codex_base_url
+from agent.redaction.computer_use import has_computer_use_context
 from session_rules.turns import is_compaction_summary_message, flatten_message_text
 from agent.reasoning_effort import is_astra_model
 
@@ -106,7 +107,7 @@ def _warn_native_compaction_suppressed_by_checkpoint_gate() -> None:
 
 
 def native_compaction_context_management(agent: Any, *, is_codex_backend: bool, is_xai_responses: bool = False,
-                                         endpoint: Any = None) -> Optional[list[dict[str, Any]]]:
+                                         endpoint: Any = None, messages: Any = None) -> Optional[list[dict[str, Any]]]:
     """Return the ``context_management`` payload for this request, or None ("do not send").
 
     ``endpoint`` is the route's ``ResponsesEndpointQuirks``; ``native_compaction=False`` never sends.
@@ -119,6 +120,8 @@ def native_compaction_context_management(agent: Any, *, is_codex_backend: bool, 
         return None
     # compression.enabled: false disables ALL automatic compaction, native included.
     if not getattr(agent, "codex_responses_native_compaction", False) or not getattr(agent, "compression_enabled", True):
+        return None
+    if has_computer_use_context(messages):
         return None
     # Server-side compaction is a lossy boundary the provider owns (no pre-compress checkpoint
     # can run first), so the checkpoint-aware compressor stays authoritative. Explicit-True
@@ -236,6 +239,20 @@ _is_summary_item = is_compaction_summary_message
 
 def _is_compaction_item(item: Any) -> bool:
     return isinstance(item, dict) and item.get("type") == "compaction"
+
+
+def exclude_screen_checkpoints(kwargs: dict[str, Any]) -> None:
+    """Remove checkpoint directives and opaque items after request overrides or middleware."""
+    def remove_items(body: dict[str, Any]) -> None:
+        body.pop("context_management", None)
+        items = body.get("input")
+        if isinstance(items, list) and any(_is_compaction_item(item) for item in items):
+            body["input"] = [item for item in items if not _is_compaction_item(item)]
+
+    remove_items(kwargs)
+    if isinstance(extra := kwargs.get("extra_body"), dict):
+        kwargs["extra_body"] = extra.copy()
+        remove_items(kwargs["extra_body"])
 
 
 def prune_pre_checkpoint_items(
