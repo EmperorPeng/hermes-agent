@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useI18n } from '@/i18n'
 import type { AdeleTaskStatus } from '../../../electron/adele-fleet-status'
-import { AdeleRunCancel } from './adele-run-cancel'
+import { AdeleRunHistory } from './adele-run-history'
 import { ListRow } from './primitives'
 
 const words = {
@@ -124,9 +124,9 @@ export function AdeleTaskStatusRow() {
             {run.lastHeartbeatAt !== null && <><dt>{copy.heartbeat}</dt><dd>{formatTime(run.lastHeartbeatAt)}</dd></>}
             {run.endedAt !== null && <><dt>{copy.ended}</dt><dd>{formatTime(run.endedAt)}</dd></>}
           </dl>}
-        {result?.state === 'available' && run && <AdeleRunCancel key={JSON.stringify([result.fleet, board, taskId, run.id])}
-          fleet={result.fleet} board={result.board} taskId={result.taskId} runId={run.id}
-          active={run.current && run.workState === 'in_progress' && run.endedAt === null} busy={runBusy} onBusy={setRunBusy} />}
+        {result?.state === 'available' && progress.state === 'available' && run && <AdeleRunHistory
+          key={JSON.stringify([result.fleet, board, taskId, run.id])} fleet={result.fleet} board={result.board}
+          taskId={result.taskId} latest={run} count={progress.count} stateLabel={state => copy[state]} busy={runBusy} onBusy={setRunBusy} />}
       </details>}
       {links && <details>
         <summary>{copy.links}</summary>

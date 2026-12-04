@@ -1,0 +1,81 @@
+import { useState } from 'react'
+
+import { Button } from '@/components/ui/button'
+import { useI18n } from '@/i18n'
+import type { AdeleRun, AdeleRunHistory as HistoryPage } from '../../../electron/adele-fleet-status'
+import { AdeleRunCancel } from './adele-run-cancel'
+
+const words = {
+  en: { history: 'Browse earlier runs', earlier: 'Earlier', later: 'Later', back: 'Back to latest run',
+    failed: 'Could not confirm this history page.', empty: 'No earlier runs on this page.', absent: 'Card no longer found.',
+    choose: 'Select a run', started: 'Started', ended: 'Ended', heartbeat: 'Last heartbeat' },
+  ko: { history: '과거 실행 조회', earlier: '이전 실행', later: '최근 실행', back: '최근 실행으로 돌아가기',
+    failed: '이 페이지의 실행 기록을 확인하지 못했습니다.', empty: '이 페이지에 이전 실행이 없습니다.', absent: '카드를 찾을 수 없습니다.',
+    choose: '실행 선택', started: '시작', ended: '종료', heartbeat: '마지막 활동 보고' }
+}
+
+interface Props {
+  fleet: string; board: string; taskId: string; latest: AdeleRun; count: number
+  busy: boolean; onBusy: (value: boolean) => void; stateLabel: (state: AdeleRun['workState']) => string
+}
+
+export function AdeleRunHistory({ fleet, board, taskId, latest, count, busy, onBusy, stateLabel }: Props) {
+  const { locale } = useI18n()
+  const copy = words[locale.startsWith('ko') ? 'ko' : 'en']
+  const read = window.hermesDesktop?.readAdeleRunHistory
+  const [page, setPage] = useState<Extract<HistoryPage, { state: 'available' }> | null>(null)
+  const [cursors, setCursors] = useState<string[]>([])
+  const [selected, setSelected] = useState<AdeleRun | null>(null)
+  const [error, setError] = useState('')
+  const stamp = (epoch: number) => new Date(epoch * 1000).toLocaleString(locale)
+  async function load(next: string[]) {
+    if (!read || busy) { return }
+    onBusy(true)
+    setError('')
+    try {
+      const result = await read(fleet, board, taskId, next[next.length - 1])
+      if (result.state !== 'available') {
+        setError(result.state === 'not_found' ? copy.absent : copy.failed)
+        return
+      }
+      setPage(result)
+      setCursors(next)
+      setSelected(null)
+    } catch { setError(copy.failed) }
+    finally { onBusy(false) }
+  }
+  const entries = page?.runs.filter(run => run.id !== latest.id) || []
+  const target = page ? selected : latest
+  return <div className="grid gap-2">
+    {read && count > 1 && !page && <Button type="button" size="sm" variant="text" disabled={busy}
+      onClick={() => void load(['start'])}>{copy.history}</Button>}
+    {page && <fieldset disabled={busy} className="grid gap-2">
+      <legend>{copy.choose}</legend>
+      {entries.length ? <ul>{entries.map(item => <li key={item.id}>
+        <Button type="button" size="sm" variant={selected?.id === item.id ? 'textStrong' : 'text'}
+          aria-pressed={selected?.id === item.id} onClick={() => setSelected(item)}>
+          #{item.id} · {stateLabel(item.workState)} · {stamp(item.startedAt)}
+        </Button>
+      </li>)}</ul> : <p>{copy.empty}</p>}
+      <div className="flex flex-wrap gap-2">
+        {cursors.length > 1 && <Button type="button" size="sm" variant="text"
+          onClick={() => void load(cursors.slice(0, -1))}>{copy.later}</Button>}
+        {page.next && <Button type="button" size="sm" variant="text"
+          onClick={() => { if (page.next) { void load([...cursors, page.next]) } }}>{copy.earlier}</Button>}
+        <Button type="button" size="sm" variant="text" onClick={() => {
+          setPage(null); setSelected(null); setCursors([]); setError('')
+        }}>{copy.back}</Button>
+      </div>
+    </fieldset>}
+    {error && <p role="status">{error}</p>}
+    {selected && <dl className="grid grid-cols-[auto_1fr] gap-x-3">
+      <dt>#{selected.id}</dt><dd>{stateLabel(selected.workState)}</dd>
+      <dt>{copy.started}</dt><dd>{stamp(selected.startedAt)}</dd>
+      {selected.endedAt !== null && <><dt>{copy.ended}</dt><dd>{stamp(selected.endedAt)}</dd></>}
+      {selected.lastHeartbeatAt !== null && <><dt>{copy.heartbeat}</dt><dd>{stamp(selected.lastHeartbeatAt)}</dd></>}
+    </dl>}
+    {target && <AdeleRunCancel key={target.id} fleet={fleet} board={board} taskId={taskId} runId={target.id}
+      active={!page && latest.current && latest.workState === 'in_progress' && latest.endedAt === null}
+      busy={busy} onBusy={onBusy} />}
+  </div>
+}

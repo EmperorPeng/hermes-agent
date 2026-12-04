@@ -4,7 +4,7 @@ import { app, dialog, type BrowserWindow } from 'electron'
 
 import { instant, invokeAdeleControl, readSignedFields, selectedTarget, signedDigest, targetName } from './adele-fleet-status'
 
-export type RunAction = 'prepare' | 'submit' | 'check'
+export type RunAction = 'prepare' | 'prepare-inspection' | 'submit' | 'check'
 export interface RunSelection {
   fleet: string
   board: string
@@ -35,7 +35,7 @@ function valid(selection: RunSelection, action: RunAction) {
 
 export async function operateAdeleRun(userData: string, windowFor: () => BrowserWindow, action: RunAction,
   selection: RunSelection): Promise<RunControlResult> {
-  if (!['prepare', 'submit', 'check'].includes(action) || !valid(selection, action)) {
+  if (!['prepare', 'prepare-inspection', 'submit', 'check'].includes(action) || !valid(selection, action)) {
     return { state: 'failed', code: 'invalid_selection' }
   }
   const target = await selectedTarget(userData)
@@ -46,9 +46,10 @@ export async function operateAdeleRun(userData: string, windowFor: () => Browser
   const matches = (value: Record<string, unknown> | undefined) =>
     !!value && Object.entries(expected).every(([key, v]) => value[key] === v)
   try {
-    if (action === 'prepare') {
+    if (action === 'prepare' || action === 'prepare-inspection') {
       const args = [`--board=${selection.board}`, `--task-id=${selection.taskId}`, `--key-id=${selection.keyId}`, `--run-id=${selection.runId}`]
-      const proposals = await Promise.all((['task-cancel-prepare', 'task-stop-prepare'] as const).map(async kind => {
+      const kinds: (keyof typeof verb)[] = action === 'prepare' ? ['task-cancel-prepare', 'task-stop-prepare'] : ['task-stop-prepare']
+      const proposals = await Promise.all(kinds.map(async kind => {
         const { code, envelope } = await invokeAdeleControl(target, kind, args, requestId)
         const sign = envelope.result?.sign
         if (code !== 0 || envelope.outcome !== 'prepared' || sign?.protocol !== 'adele-stop-v1' ||
@@ -58,11 +59,12 @@ export async function operateAdeleRun(userData: string, windowFor: () => Browser
         return { protocol: 'adele-stop-v1', verb: verb[kind], params: expected }
       }))
       const { canceled, filePath } = await dialog.showSaveDialog(windowFor(), {
-        defaultPath: 'adele-run-' + requestId + '.json', filters: jsonFilter
+        defaultPath: (action === 'prepare' ? 'adele-run-' : 'adele-run-inspection-') + requestId + '.json', filters: jsonFilter
       })
       if (canceled || !filePath) { return { state: 'canceled' } }
       windowFor()
-      try { await writeFile(filePath, JSON.stringify({ cancel: proposals[0], inspect: proposals[1] }, null, 2) + '\n', 'utf8') }
+      const bundle = action === 'prepare' ? { cancel: proposals[0], inspect: proposals[1] } : { inspect: proposals[0] }
+      try { await writeFile(filePath, JSON.stringify(bundle, null, 2) + '\n', 'utf8') }
       catch { return { state: 'failed', code: 'save_failed' } }
       return { state: 'prepared', requestId }
     }
