@@ -1124,7 +1124,9 @@ def _cmd_work_brief(args):
     if pinned and args.tenant and args.tenant != pinned:
         raise ValueError("Use the assigned tenant")
     with kbc.connect_closing() as conn:
-        _print_json(briefing(conn, tenant=args.tenant or pinned, horizon_hours=args.hours), ascii=True)
+        conn.execute("BEGIN")
+        _print_json(briefing(conn, tenant=args.tenant or pinned, horizon_hours=args.hours,
+                            history_days=getattr(args, "history_days", None)), ascii=True)
     return 0
 
 
@@ -1382,9 +1384,16 @@ def _cmd_support_brief(args):
 
 def _cmd_work_detail(args):
     from hermes_cli.kanban_commitments import detail
+    from hermes_cli.kanban_work_history import card_measurements
+    pinned = os.environ.get("HERMES_TENANT")
+    if pinned and args.tenant and args.tenant != pinned:
+        raise ValueError("Use the assigned tenant")
+    tenant = args.tenant or pinned
     with kbc.connect_closing() as conn:
         conn.execute("BEGIN")
-        _print_json(detail(conn, args.task_id, args.tenant), ascii=True)
+        card = detail(conn, args.task_id, tenant)
+        card["measurements"] = card_measurements(conn, args.task_id, card["owner"], tenant)
+        _print_json(card, ascii=True)
     return 0
 
 

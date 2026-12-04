@@ -103,7 +103,8 @@ KANBAN_WORK_BRIEF_SCHEMA = _schema(
     "kanban_work_brief", "Read personal commitments for this profile and tenant, including overdue work, "
     "deadlines at risk given estimated effort, outstanding replies, operator approvals and proposed document drafts.",
     {"tenant": _prop("string", "Customer or project namespace."),
-     "horizon_hours": _prop("integer", "Upcoming deadline window in hours. Defaults to 24.")}, [],
+     "horizon_hours": _prop("integer", "Upcoming deadline window in hours. Defaults to 24."),
+     "history_days": _prop("integer", "Optional lookback (1-366 days) for repeated titles, closure timing and block events.")}, [],
 )
 
 KANBAN_PREPARE_WORK_DOCUMENT_SCHEMA = _schema(
