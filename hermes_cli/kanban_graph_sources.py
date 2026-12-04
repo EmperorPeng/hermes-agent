@@ -1,0 +1,149 @@
+"""Read user-selected OneDrive and SharePoint files using a delegated Microsoft Graph session."""
+
+import json
+import re
+from http.client import HTTPException
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from gateway.attachment_privacy import AttachmentPrivacyError, validate_attachment_name
+from hermes_cli import kanban_db as kb
+from hermes_cli.kanban_document_sources import require_open_plan, store_source_snapshot
+
+
+GRAPH = "https://graph.microsoft.com/v1.0"
+FIELDS = "id,name,size,eTag,lastModifiedDateTime,file,folder,remoteItem,parentReference,deleted"
+_JSON_LIMIT = 4 * 1024 * 1024
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _segment(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9!,._~-]{1,512}", value) or value in (".", ".."):
+        raise ValueError("Expected a Microsoft Graph resource ID")
+    return quote(value, safe="")
+
+
+def _file(item, drive):
+    if (not isinstance(item, dict) or not isinstance(item.get("file"), dict)
+            or any(item.get(key) is not None for key in ("folder", "remoteItem", "deleted"))
+            or (item.get("parentReference") or {}).get("driveId") != drive):
+        return None
+    name = item.get("name")
+    if not isinstance(name, str) or not name.strip() or "/" in name or "\\" in name:
+        return None
+    validate_attachment_name(name)
+    _segment(item.get("id"))
+    if not item.get("eTag") or type(item.get("size")) is not int or item["size"] < 0:
+        return None
+    return {"drive_id": drive, "item_id": item["id"], "name": name, "etag": item["eTag"],
+            "size": item["size"], "last_modified": item.get("lastModifiedDateTime")}
+
+
+class GraphFiles:
+    def __init__(self, token):
+        if not token or not token.isascii() or any(c.isspace() or not c.isprintable() for c in token):
+            raise ValueError("Supply a delegated Graph access token on standard input")
+        self._token = token
+        self._opener = build_opener(_NoRedirect())
+
+    def _request(self, url, limit, *, graph=True, content=False):
+        parts = urlsplit(url)
+        if graph:
+            if not url.startswith(GRAPH + "/") or parts.netloc != "graph.microsoft.com" or parts.fragment:
+                raise ValueError("Invalid Microsoft Graph continuation URL")
+            headers = {"Authorization": "Bearer " + self._token}
+        else:
+            host = parts.hostname or ""
+            if (parts.scheme != "https" or parts.username is not None or parts.password is not None
+                    or parts.port not in (None, 443) or parts.fragment
+                    or not host.endswith((".sharepoint.com", ".1drv.com", ".onedrive.com"))):
+                raise ValueError("Graph returned an unsupported file download location")
+            headers = {}
+        try:
+            with self._opener.open(Request(url, headers=headers), timeout=30) as response:
+                if response.status != 200:
+                    raise ValueError(f"Unexpected file service response (HTTP {response.status})")
+                data = response.read(limit + 1)
+        except HTTPError as exc:
+            with exc:
+                if graph and content and exc.code == 302 and exc.headers.get("Location"):
+                    return self._request(exc.headers["Location"], limit, graph=False)
+                raise ValueError(f"Microsoft file request failed (HTTP {exc.code})") from None
+        except (URLError, OSError, HTTPException):
+            raise ValueError("Could not read the Microsoft file service response") from None
+        if len(data) > limit:
+            raise ValueError("Microsoft file service response exceeds the size limit")
+        return data
+
+    def _json(self, url):
+        result = json.loads(self._request(url, _JSON_LIMIT))
+        if not isinstance(result, dict):
+            raise ValueError("Invalid Microsoft Graph response")
+        return result
+
+    def require_user(self):
+        # The /me namespace requires delegated authentication. Listing drives uses file permissions.
+        response = self._json(GRAPH + "/me/drives?$select=id&$top=1")
+        if not isinstance(response.get("value"), list):
+            raise ValueError("Unable to confirm delegated file access")
+
+    def search(self, query, *, drive=None, site=None, limit=30):
+        if not query.strip() or limit < 1:
+            raise ValueError("Supply a search term and a positive result limit")
+        if drive is not None and site is not None:
+            raise ValueError("Select one drive or one site for this search")
+        if drive or site:
+            self.require_user()
+        if not drive:
+            scope = "/sites/" + _segment(site) if site else "/me"
+            drive = self._json(GRAPH + scope + "/drive?$select=id").get("id")
+        base = GRAPH + "/drives/" + _segment(drive) + "/root/search(q='"
+        url = base + quote(query.replace("'", "''"), safe="") + "')?$select=" + FIELDS
+        results = []
+        seen_pages = set()
+        seen_items = set()
+        while url:
+            if url in seen_pages:
+                raise ValueError("Graph repeated a search page")
+            seen_pages.add(url)
+            page = self._json(url)
+            if not isinstance(page.get("value"), list):
+                raise ValueError("Invalid Graph file search response")
+            for item in page["value"]:
+                try:
+                    match = _file(item, drive)
+                except AttachmentPrivacyError:
+                    continue
+                if match and match["item_id"] not in seen_items:
+                    if len(results) == limit:
+                        return {"drive_id": drive, "matches": results, "more": True}
+                    seen_items.add(match["item_id"])
+                    results.append(match)
+            url = page.get("@odata.nextLink")
+        return {"drive_id": drive, "matches": results, "more": False}
+
+    def capture(self, conn, task_id, drive, item_id, etag, author):
+        require_open_plan(conn, task_id)
+        uri = GRAPH + "/drives/" + _segment(drive) + "/items/" + _segment(item_id)
+        self.require_user()
+        metadata_url = uri + "?$select=" + FIELDS
+        raw = self._json(metadata_url)
+        item = _file(raw, drive)
+        if not item or item["item_id"] != item_id:
+            raise ValueError("The selected item is not a regular file in this drive")
+        if etag is not None and item["etag"] != etag:
+            raise ValueError("The selected file changed after the search")
+        if item["size"] > kb.KANBAN_ATTACHMENT_MAX_BYTES:
+            raise ValueError("The remote file exceeds the board attachment limit")
+        data = self._request(uri + "/content", item["size"], content=True)
+        if len(data) != item["size"] or _file(self._json(metadata_url), drive) != item:
+            raise ValueError("The selected file changed during download")
+        origin = {"uri": uri, "provider": "microsoft-graph", "drive_id": drive, "item_id": item_id,
+                  "etag": item["etag"], "last_modified": item["last_modified"]}
+        mime = raw["file"].get("mimeType") or "application/octet-stream"
+        return store_source_snapshot(conn, task_id, item["name"], data, mime, origin, author)

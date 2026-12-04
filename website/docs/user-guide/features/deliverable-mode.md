@@ -125,6 +125,25 @@ that ID for a source or template in the plan metadata. Importing a newer version
 attachment. Repeating an import of an intact copy reuses its ID. The signed handoff includes
 the source receipt. Production uses the captured board copy if the original project file later changes.
 
+To search Microsoft 365 directly, pipe a delegated Microsoft Graph token from your sign-in
+session to `hermes kanban find-drive-sources QUERY`. The default searches your OneDrive.
+Use `--site SITE_ID` for a SharePoint site's default library or `--drive DRIVE_ID` for a
+specific library. Results include the drive ID, item ID, filename, size, modification time,
+and eTag. The signed-in user needs read access to the files. Microsoft lists `Files.Read` as
+the least privileged delegated permission for the search. [Microsoft Graph drive search](https://learn.microsoft.com/en-us/graph/api/driveitem-search?view=graph-rest-1.0)
+
+For example, in a shell with a signed-in Azure CLI account that has the required Graph permissions:
+
+```sh
+az account get-access-token --resource-type ms-graph --query accessToken -o tsv | hermes kanban find-drive-sources "quarterly brief" --site SITE_ID
+az account get-access-token --resource-type ms-graph --query accessToken -o tsv | hermes kanban import-drive-source PLAN_ID DRIVE_ID ITEM_ID --etag "$SELECTED_ETAG"
+```
+
+Set `SELECTED_ETAG` to the exact value from the search result, including any quotes in the value.
+Omitting `--etag` selects the current version. Import checks the drive item before and after
+download and applies the same attachment privacy checks as local imports. The receipt records
+the stable Graph item URI, eTag, and SHA-256. Use its attachment ID in the plan.
+
 To check for changes in the original project files, run
 `hermes kanban document-status PLAN_ID --source-directory "/projects/operations"`.
 The report identifies each changed or missing source or template and lists the production cards,

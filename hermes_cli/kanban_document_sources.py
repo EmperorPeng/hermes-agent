@@ -84,12 +84,21 @@ def import_source(conn, task_id, directory, relative, author):
         raise ValueError("The source location contains protected information")
     data = read_version_bytes(path)
     mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    validate_attachment_bytes(data, filename=path.name, mime=mime)
+    return store_source_snapshot(conn, task_id, path.name, data, mime, {"uri": uri}, author)
+
+
+def require_open_plan(conn, task_id):
+    task = kb.get_task(conn, task_id)
+    if not task or task.completion_contract != PLAN_CONTRACT or task.status in ("review", "done", "archived"):
+        raise ValueError("Import source files on an open document plan before review")
+
+
+def store_source_snapshot(conn, task_id, name, data, mime, origin, author):
+    validate_attachment_bytes(data, filename=name, mime=mime)
     digest = hashlib.sha256(data).hexdigest()
+    snapshot = {**origin, "sha256": digest, "size": len(data)}
     with ExitStack() as files, kb.write_txn(conn):
-        task = kb.get_task(conn, task_id)
-        if not task or task.completion_contract != PLAN_CONTRACT or task.status in ("review", "done", "archived"):
-            raise ValueError("Import source files on an open document plan before review")
+        require_open_plan(conn, task_id)
         directory = _task_directory(conn, task_id)
         if directory.resolve() != directory:
             raise ValueError("The document plan attachment directory has been redirected")
@@ -97,21 +106,23 @@ def import_source(conn, task_id, directory, relative, author):
             "SELECT e.payload, a.id FROM task_events e JOIN task_attachments a ON a.task_id=e.task_id "
             "AND a.id=json_extract(e.payload,'$.attachment_id') WHERE e.task_id=? AND e.kind='document_source_imported' "
             "AND json_extract(e.payload,'$.uri')=? AND json_extract(e.payload,'$.sha256')=? ORDER BY e.id DESC LIMIT 1",
-            (task_id, uri, digest),
+            (task_id, origin["uri"], digest),
         ).fetchone()
         if previous:
             try:
                 version, size, _ = _attachment_version(conn, directory, previous["id"], output=False)
-                if digest == version["sha256"] and size == len(data):
-                    return json.loads(previous["payload"])
+                receipt = json.loads(previous["payload"])
+                if (digest == version["sha256"] and size == len(data)
+                        and receipt == {**snapshot, "attachment_id": previous["id"]}):
+                    return receipt
             except (OSError, ValueError):
                 pass  # A missing or damaged board copy gets a new attachment ID.
-        stored, stream = files.enter_context(kb.new_attachment_file(directory, kb._safe_attachment_name(path.name)))
+        stored, stream = files.enter_context(kb.new_attachment_file(directory, kb._safe_attachment_name(name)))
         stream.write(data)
         stream.close()
         attachment_id = kb.add_attachment(conn, task_id, filename=stored.name, stored_path=str(stored),
                                           content_type=mime, size=len(data), uploaded_by=author)
-        receipt = {"attachment_id": attachment_id, "uri": uri, "sha256": digest, "size": len(data)}
+        receipt = {**snapshot, "attachment_id": attachment_id}
         kb._append_event(conn, task_id, "document_source_imported", receipt)
         return receipt
 

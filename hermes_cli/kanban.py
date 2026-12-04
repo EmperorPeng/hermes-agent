@@ -211,6 +211,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "import-document-source",
+    "import-drive-source",
     "gc",
 })
 
@@ -920,6 +921,32 @@ def _cmd_import_document_source(args: argparse.Namespace) -> int:
     return 0
 
 
+def _graph_file_session():
+    from hermes_cli.kanban_graph_sources import GraphFiles
+
+    if sys.stdin.isatty():
+        raise ValueError("Pipe a delegated Graph access token into this command")
+    raw = sys.stdin.buffer.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("Graph access token exceeds the input limit")
+    return GraphFiles(raw.decode("utf-8-sig").strip())
+
+
+def _cmd_find_drive_sources(args: argparse.Namespace) -> int:
+    graph = _graph_file_session()
+    _print_json(graph.search(args.query, drive=args.drive, site=args.site, limit=args.limit), ascii=True)
+    return 0
+
+
+def _cmd_import_drive_source(args: argparse.Namespace) -> int:
+    _worker_run_id_for(args.task_id)
+    graph = _graph_file_session()
+    with kbc.connect_closing() as conn:
+        receipt = graph.capture(conn, args.task_id, args.drive_id, args.item_id, args.etag, _profile_author())
+    _print_json(receipt, ascii=True)
+    return 0
+
+
 def _cmd_start_document(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_document_review import start_document
 
@@ -1433,6 +1460,8 @@ _HANDLERS = {
     "start-document": _cmd_start_document,
     "find-document-sources": _cmd_find_document_sources,
     "import-document-source": _cmd_import_document_source,
+    "find-drive-sources": _cmd_find_drive_sources,
+    "import-drive-source": _cmd_import_drive_source,
     "save-document": _cmd_save_document,
     "schedule": _cmd_schedule, "unblock": _cmd_unblock,
     "request-review": _cmd_request_review, "request-changes": _cmd_request_changes,
