@@ -182,6 +182,12 @@ the observation time. **Add to this chat draft** inserts the preview and purpose
 conversation's editable draft. Use the ordinary Send button when ready. Closing the dialog or
 switching conversations discards the preview. The Webapp does not monitor location in the background.
 
+When you reopen a chat after losing the connection, the Webapp checks any previously displayed
+approval with a queue ID against the owning gateway's pending list. A request already resolved on
+another device disappears when the gateway confirms the list. If the gateway is unreachable, the
+card may still be visible. An approval needs its original live prompt or an exact queue ID before
+you can answer it.
+
 Chats written before the gateway owned sessions show their history but cannot be continued from the
 browser until they are adopted: run `hermes sessions adopt` once on the host (`hermes -p <profile>
 sessions adopt` for another profile), or open them once in the native Desktop, TUI or CLI. That

@@ -1,5 +1,11 @@
 import { $gateway } from '@/store/gateway'
-import { approvalKindFields, isCommandApproval, receiveApprovalRequest, replayPendingApproval } from '@/store/prompts'
+import {
+  approvalKindFields,
+  isCommandApproval,
+  receiveApprovalRequest,
+  replayPendingApproval,
+  sessionApprovalRequests
+} from '@/store/prompts'
 import type { SessionResumeResult } from '@/types/hermes'
 
 /** Re-park a resume snapshot's pending approval. True when the session's turn waits on it: a
@@ -8,6 +14,10 @@ export function restorePendingApproval(response: SessionResumeResult, sessionId:
   const pending = response.pending_approval
 
   if (!pending) {
+    // The owner may have resolved a parked request while this client was offline.
+    if (sessionApprovalRequests(sessionId).get().some(request => request.requestId)) {
+      void replayPendingApproval($gateway.get(), sessionId).catch(() => undefined)
+    }
     return false
   }
 
