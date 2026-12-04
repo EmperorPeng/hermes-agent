@@ -81,7 +81,7 @@ def reject(conn, profile, formation):
         conn.execute("DELETE FROM preference_observations WHERE profile=? AND entry=?", (profile, key))
 
 
-def _limits(settings, policy_key):
+def entry_limits(settings, policy_key):
     policies = settings.get("per_entry", {})
     if not isinstance(policies, dict) or not isinstance(policies.get(policy_key, {}), dict):
         raise StagedIntentError("Check the per-entry preference formation policy.")
@@ -94,20 +94,25 @@ def _limits(settings, policy_key):
     return sessions, days, fraction
 
 
-def assess(conn, profile, base, formation):
+def formation_settings():
     from hermes_cli.config import load_config_readonly
 
-    if formation["base"] != base:
-        raise StagedIntentError("The profile changed since this suggestion was observed. Review fresh observations.")
-    require_allowed(conn, profile, formation)
     settings = load_config_readonly().get("memory", {}).get("preference_formation", {})
     if not isinstance(settings, dict):
         raise StagedIntentError("Check memory.preference_formation before promoting a suggestion.")
+    return settings
+
+
+def assess(conn, profile, base, formation):
+    if formation["base"] != base:
+        raise StagedIntentError("The profile changed since this suggestion was observed. Review fresh observations.")
+    require_allowed(conn, profile, formation)
+    settings = formation_settings()
     lines, observations = [], {}
     ready = True
     for index, key in enumerate(formation["keys"], 1):
         policy_key = formation["previous_keys"].get(key, key)
-        sessions, days, fraction = _limits(settings, policy_key)
+        sessions, days, fraction = entry_limits(settings, policy_key)
         count, first, last = conn.execute("""SELECT COUNT(*), MIN(observed), MAX(observed)
             FROM preference_observations WHERE profile=? AND base=? AND entry=? AND observed>?""",
                                          (profile, base, key, _cutoff())).fetchone()

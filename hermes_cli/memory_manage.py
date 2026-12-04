@@ -76,6 +76,59 @@ def _show_history(home, events):
                 print("    Matching tool result is absent from the current local session history.")
 
 
+_POLICY_FIELDS = ("min_conversations", "min_days", "prior_age_fraction")
+
+
+def _entry_policy(store, entry, args):
+    from approval.preference_formation import entry_limits, formation_settings
+    from hermes_cli.config import set_config_value, unset_config_value
+    from hermes_cli.config_backend import CONFIG_MUTATION_LOCK
+    from tools.memory_history import locked_entry_events
+    from tools.memory_retention import _fingerprint
+
+    if args and (len(args) != 2 or args[0] not in _POLICY_FIELDS):
+        print("Use policy NUMBER, policy NUMBER SETTING VALUE, or policy NUMBER SETTING inherit.")
+        print("Settings: " + ", ".join(_POLICY_FIELDS))
+        return
+    key = _fingerprint("user", entry)
+    # The displayed number is never resolved against a newer list. Hold the
+    # entry lock until the config write for its exact fingerprint is finished.
+    with locked_entry_events(store._path_for("user"), "user", entry) as events, CONFIG_MUTATION_LOCK:
+        if events is None:
+            print("The selected entry changed. Choose it again from the refreshed list.")
+            return
+        settings = formation_settings()
+        overrides = settings.get("per_entry", {})
+        if not isinstance(overrides, dict) or not isinstance(overrides.get(key, {}), dict):
+            raise ValueError("Check memory.preference_formation.per_entry in this profile's configuration.")
+        if args:
+            field, value = args
+            path = f"memory.preference_formation.per_entry.{key}.{field}"
+            if value == "inherit":
+                if field in overrides.get(key, {}):
+                    unset_config_value(path)
+            else:
+                parsed = float(value) if field == "prior_age_fraction" else int(value)
+                updated = {**overrides.get(key, {}), field: parsed}
+                entry_limits({**settings, "per_entry": {key: updated}}, key)
+                set_config_value(path, str(parsed))
+            settings = formation_settings()
+            overrides = settings.get("per_entry", {})
+        limits = entry_limits(settings, key)
+        print(f"Policy key: {key}")
+        for field, value in zip(_POLICY_FIELDS, limits):
+            origin = "entry override" if field in overrides.get(key, {}) else "inherited"
+            print(f"  {field} = {value} ({origin})")
+        direct = next((event for event in reversed(events)
+                       if event["source"] == "operator" and event["action"] == "edit"), None)
+        if direct:
+            print(f"Last recorded direct correction: {direct['at']}")
+            if direct is not events[-1]:
+                print(f"A later {events[-1]['source']} revision was recorded at {events[-1]['at']}.")
+        else:
+            print("No direct correction is recorded for this entry.")
+
+
 def manage_entries(target: str) -> None:
     from hermes_cli.main import _require_tty
     from hermes_constants import display_hermes_home, get_hermes_home
@@ -85,6 +138,7 @@ def manage_entries(target: str) -> None:
     require_file_tooling("hermes memory manage")
     store = configured_memory_store()
     print(f"Built-in {target} entries in {display_hermes_home()}")
+    policy_hint = ", policy NUMBER [SETTING VALUE]" if target == "user" else ""
     try:
         while True:
             snapshot = store.entries_for_review(target)
@@ -97,12 +151,22 @@ def manage_entries(target: str) -> None:
             for number, entry in choices.items():
                 # repr escapes terminal controls and keeps ordinary Unicode legible.
                 print(f"{number:>3}. {entry!r}")
-            words = input("add, history NUMBER, edit NUMBER, delete NUMBER [NUMBER ...], refresh, or quit> ").strip().split()
+            words = input(f"add, history NUMBER{policy_hint}, edit NUMBER, delete NUMBER [NUMBER ...], refresh, or quit> ").strip().split()
             if not words or words == ["quit"]:
                 return
             if words == ["refresh"]:
                 continue
             action, numbers = words[0], words[1:]
+            if target == "user" and action == "policy" and numbers and numbers[0] in choices:
+                try:
+                    _entry_policy(store, choices[numbers[0]], numbers[1:])
+                except ValueError as exc:
+                    print(f"Cannot use that entry policy: {exc}", file=sys.stderr)
+                except SystemExit as exc:
+                    # The config CLI reports refused sets/unsets itself; return to the manager.
+                    if exc.code != 1:
+                        raise
+                continue
             if action == "history" and len(numbers) == 1 and numbers[0] in choices:
                 _show_history(get_hermes_home(), store.history_for_review(target, choices[numbers[0]]))
                 continue

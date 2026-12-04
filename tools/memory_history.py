@@ -151,7 +151,8 @@ def record_change(home, target, before, after, changes):
         yield
 
 
-def entry_events(path, target, selected):
+@contextmanager
+def locked_entry_events(path, target, selected):
     from tools.memory_tool_store import MemoryStore
 
     with MemoryStore._file_lock(path):
@@ -160,6 +161,12 @@ def entry_events(path, target, selected):
             raise OSError("Cannot read the selected memory file")
         entries = MemoryStore._parse_entries(raw)
         if selected not in entries:
-            return None
-        history, _ = _read(path.parent.parent, target, entries)
-        return history.get(_fingerprint(target, selected), [])
+            yield None
+        else:
+            history, _ = _read(path.parent.parent, target, entries)
+            yield history.get(_fingerprint(target, selected), [])
+
+
+def entry_events(path, target, selected):
+    with locked_entry_events(path, target, selected) as events:
+        return events
