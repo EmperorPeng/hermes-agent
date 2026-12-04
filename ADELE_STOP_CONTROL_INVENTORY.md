@@ -89,6 +89,10 @@ Windows에서 `hermes adele-control task-status --board default --task-id t_1234
 
 ### 중지 요청 후 상태 표시
 
+Windows 운영자 앱에서 중지 요청의 응답을 받기 전에 연결이 끊기면, 같은 플릿 옵션으로 `hermes adele-control stop-status`를 호출하고 원래 서명한 중지 객체를 표준 입력으로 전달한다. 조회용 `--request-id`를 생략하면 클라이언트가 새 ID를 발급한다. WSL에는 키 ID, 원래 중지 요청 ID, 사유의 SHA-256과 조회 ID를 전달한다. 서명과 사유 본문은 Windows에 남는다.
+
+Gateway는 해당 플릿의 운영자 공개키에 연결된 원장의 과거 중지 거래를 읽는다. 일치하면 `available`과 `result.recorded_stop`에 당시 권위·세대·기록 시각을 반환한다. `stop_not_observed`는 해당 키와 요청 ID의 기록이 조회 시점에 없다는 뜻이다. `stop_receipt_mismatch`는 해당 ID에 다른 의미의 거래가 기록된 경우다. 두 경우 모두 `unconfirmed`를 반환한다. 현재 실행 중인 작업과 복구 후의 잠금 상태는 별도로 `status`에서 확인한다.
+
 WSL과 Windows는 접수 영수증의 작업별 필드를 대조한다. 중지는 잠금이 설정된 세대, 복구 검토는 요청한 권위 식별자·세대와 발급된 검토 번호, 재가동은 같은 권위의 다음 세대·잠금 해제·서명한 검토 번호를 확인한다. Codex 사용량 보류 해제는 서명에 포함된 보류 번호와 일치해야 한다. 재가동 응답에 검토 번호가 없는 이전 Gateway를 사용하는 경우에는 `unconfirmed`로 처리하므로 현재 상태를 다시 조회한다.
 
 `stop`의 `accepted`는 해당 요청이 원장에 기록됐다는 뜻이다. 이전 요청을 재전송하면 최초 영수증이 돌아온다. 앱은 현재 상태를 표시할 때 `status`의 `result.stop`과 `result.gateway_work`를 사용한다. 두 필드는 같은 시점의 중지 세대와 실행기 보고에서 나온다.
