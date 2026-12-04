@@ -496,6 +496,16 @@ class CodexAppServerSession:
         except (OSError, CodexUsageUnavailable) as exc:
             result.error = (str(exc) if isinstance(exc, CodexUsageUnavailable)
                             else "Adèle could not verify the local Codex usage reservation")
+        except Exception as exc:
+            if not result.model_dispatch_attempted:
+                raise
+            # Notification projection and server-request handling run after dispatch. Propagating
+            # their exception discards the turn and the caller reports zero API calls, even if
+            # Codex already reported usage. Keep this result for the normal settlement path.
+            result.should_retire = True
+            result.error = result.error or "Hermes could not finish processing the dispatched Codex operation"
+            logger.error("Codex operation processing failed after dispatch (%s, terminal confirmed=%s)",
+                         type(exc).__name__, result.terminal_confirmed)
         finally:
             self._interrupt_event.clear()
             self._usage_operation_lock.release()
