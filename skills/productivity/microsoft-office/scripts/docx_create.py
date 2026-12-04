@@ -39,6 +39,7 @@ Word/LibreOffice when the file is opened, not by python-docx.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import sys
 
@@ -46,6 +47,7 @@ from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.text import WD_BREAK
 from docx.shared import Mm, Pt, RGBColor
+from docx_common import authoring_input, save_authored_document
 
 
 def apply_page(doc, page: dict) -> None:
@@ -92,7 +94,7 @@ def add_runs(para, block: dict) -> None:
             run.underline = True
 
 
-def add_block(doc, block: dict) -> None:
+def add_block(doc, block: dict, inputs=None) -> None:
     btype = block["type"]
     if btype == "heading":
         doc.add_heading(block.get("text", ""), level=block.get("level", 1))
@@ -125,7 +127,8 @@ def add_block(doc, block: dict) -> None:
                 cells[i].text = str(text)
     elif btype == "image":
         width = Mm(block["width_mm"]) if block.get("width_mm") else None
-        doc.add_picture(block["path"], width=width)
+        source = block["path"] if inputs is None else io.BytesIO(authoring_input(block["path"], "image", inputs))
+        doc.add_picture(source, width=width)
     elif btype == "page_break":
         doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
     elif btype == "toc":
@@ -144,10 +147,11 @@ def main() -> int:
         epilog="See the module docstring (top of this file) for the spec format.")
     ap.add_argument("spec", help="path to JSON spec file")
     ap.add_argument("output", help="path of .docx to write")
+    ap.add_argument("--authoring-receipt", action="store_true", help="Emit a JSON receipt with input and output hashes")
     args = ap.parse_args()
 
-    with open(args.spec, encoding="utf-8") as f:
-        spec = json.load(f)
+    inputs = [] if args.authoring_receipt else None
+    spec = json.loads(authoring_input(args.spec, "spec", inputs).decode("utf-8"))
 
     doc = Document()
     if spec.get("page"):
@@ -159,7 +163,7 @@ def main() -> int:
     if spec.get("footer"):
         doc.sections[0].footer.paragraphs[0].text = spec["footer"]
     for block in spec.get("blocks", []):
-        add_block(doc, block)
+        add_block(doc, block, inputs)
     if spec.get("footer_page_numbers"):
         from docx_edit import _add_field
         para = doc.sections[0].footer.paragraphs[0]
@@ -167,9 +171,8 @@ def main() -> int:
         _add_field(para, " PAGE ", "1")
         para.add_run(" of ")
         _add_field(para, " NUMPAGES ", "1")
-    doc.save(args.output)
-    print(json.dumps({"ok": True, "output": args.output,
-                      "blocks": len(spec.get("blocks", []))}))
+    receipt = save_authored_document(doc, args.output, __file__, inputs)
+    print(json.dumps(receipt or {"ok": True, "output": args.output, "blocks": len(spec.get("blocks", []))}))
     return 0
 
 

@@ -3,6 +3,32 @@
 """Shared helpers: paragraph iteration and run-preserving text replacement."""
 from __future__ import annotations
 
+import hashlib
+import io
+from pathlib import Path
+
+
+def authoring_input(path, role, inputs):
+    data = Path(path).read_bytes()
+    if inputs is not None:
+        inputs.append({"role": role, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
+    return data
+
+
+def save_authored_document(doc, destination, script, inputs):
+    if inputs is None:
+        doc.save(destination)
+        return None
+    import docx
+
+    with io.BytesIO() as stream:
+        doc.save(stream)
+        data = stream.getvalue()
+    Path(destination).write_bytes(data)
+    return {"schema": "hermes-docx-authoring-v1", "tool": Path(script).name,
+            "tool_sha256": hashlib.sha256(Path(script).read_bytes()).hexdigest(), "python_docx": docx.__version__,
+            "inputs": inputs, "output_sha256": hashlib.sha256(data).hexdigest(), "output_size": len(data)}
+
 
 def iter_all_paragraphs(doc, include_headers_footers: bool = True):
     """Yield every paragraph in body, tables (recursively), headers, footers."""
