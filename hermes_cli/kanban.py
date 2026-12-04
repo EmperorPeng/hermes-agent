@@ -1178,7 +1178,8 @@ def _cmd_save_document(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_document_storage import save_document
 
     with kbc.connect_closing() as conn:
-        receipt = save_document(conn, args.task_id, args.directory, project_route=args.project_route)
+        receipt = save_document(conn, args.task_id, args.directory, project_route=args.project_route,
+                                versioned=args.versioned)
     _print_json(receipt, ascii=True)
     return 0
 
@@ -1195,6 +1196,9 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
     check_outlook = getattr(args, "check_outlook_sources", False)
     check_teams = getattr(args, "check_teams_sources", False)
     compare_remote = check_remote or check_outlook or check_teams
+    versioned = getattr(args, "versioned", False)
+    if versioned and not getattr(args, "saved_directory", None):
+        raise ValueError("--versioned requires --saved-directory when inspecting a published copy")
     with closing(sqlite3.connect(uri, uri=True)) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
@@ -1217,7 +1221,7 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
     saved_directory = getattr(args, "saved_directory", None)
     if saved_directory:
         from hermes_cli.kanban_document_storage import reopen_project_copy
-        status["project_copy"] = reopen_project_copy(status, saved_directory)
+        status["project_copy"] = reopen_project_copy(status, saved_directory, versioned=versioned)
     _print_json(status, ascii=True)
     requested_checks = (status[key]["status"] for key in ("source_impact", "project_copy") if key in status)
     return 0 if status["files_match"] and all(state == "match" for state in requested_checks) else 1

@@ -329,6 +329,11 @@ Use `tenant: null` for a card without a tenant. Run
 must match all four values. A locally synced OneDrive or SharePoint project folder can be used
 if it is accessible to the Hermes host. The receipt confirms the local file and lists its URI.
 
+Use `--versioned` with either destination mode to keep each approved final DOCX under a name
+containing its review event ID and full content digest. Successive approvals can share a folder
+even when the producer submits the same original filename. Inspect a particular final copy with
+`hermes kanban document-status TASK_ID --review-event ID --saved-directory DIRECTORY --versioned`.
+
 After signed completion, run `hermes kanban save-document TASK_ID DIRECTORY` to place the reviewed
 DOCX in an existing project folder under its attachment filename. Hermes reopens the board copy,
 compares it with the approved version, and checks the saved bytes before returning a JSON receipt
