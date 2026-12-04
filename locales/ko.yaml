@@ -234,6 +234,7 @@ gateway:
       timed_out: "timed out; dispatcher will retry"
       blocked: "blocked; needs attention"
       review_requested: "handed off for review; the implementation is done"
+      support_crm_confirmed: "CRM에서 기술지원 기록 저장을 확인했습니다"
       changes_requested: "review requested changes (BLOCK); implementation is not approved"
       block_loop_detected: "routed to triage after repeated blocks; orchestration attention needed"
       status_default: "status changed"
@@ -245,6 +246,7 @@ gateway:
     ping:
       completed: "✔ {head} 완료 — {title}{handoff}"
       review_requested: "👀 {head} 리뷰 준비됨 — {title}{handoff}"
+      support_crm_confirmed: "{head} 기술지원 기록 {version}차 변경이 CRM에 저장됐습니다. 사람 기준 예상 지원시간은 {minutes}분입니다."
       changes_default_reason: "리뷰어 피드백에 따라 변경이 필요해요"
       reviewer_suffix: " — 리뷰어 @{reviewer}"
       implementer_suffix: " → 구현자 @{implementer}"

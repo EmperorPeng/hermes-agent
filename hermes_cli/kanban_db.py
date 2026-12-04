@@ -934,6 +934,9 @@ CREATE TABLE IF NOT EXISTS task_support_replies (
     PRIMARY KEY(mailbox_id, reply_id)
 );
 CREATE INDEX IF NOT EXISTS idx_support_replies_task ON task_support_replies(task_id);
+CREATE TABLE IF NOT EXISTS task_support_crm_routes (
+    task_id TEXT PRIMARY KEY, url TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS task_support_crm_updates (
     task_id TEXT NOT NULL, version INTEGER NOT NULL, operation_id TEXT NOT NULL UNIQUE,
     payload TEXT NOT NULL, state TEXT NOT NULL, remote_record TEXT, receipt TEXT,
@@ -4054,7 +4057,7 @@ def _delete_task_relations(conn: sqlite3.Connection, task_id: str) -> None:
     conn.execute("DELETE FROM task_links WHERE parent_id = ? OR child_id = ?", (task_id, task_id))
     for table in ("task_comments", "task_events", "task_runs", "kanban_notify_subs",
                   "task_commitments", "task_commitment_sources", "task_support_entries",
-                  "task_support_crm", "task_support_replies", "task_support_crm_updates"):
+                  "task_support_crm", "task_support_replies", "task_support_crm_updates", "task_support_crm_routes"):
         conn.execute(f"DELETE FROM {table} WHERE task_id = ?", (task_id,))
 
 

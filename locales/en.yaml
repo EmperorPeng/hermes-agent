@@ -237,6 +237,7 @@ gateway:
       timed_out: "timed out; dispatcher will retry"
       blocked: "blocked; needs attention"
       review_requested: "handed off for review; the implementation is done"
+      support_crm_confirmed: "received confirmation that the CRM saved the support update"
       changes_requested: "review requested changes (BLOCK); implementation is not approved"
       block_loop_detected: "routed to triage after repeated blocks; orchestration attention needed"
       status_default: "status changed"
@@ -248,6 +249,7 @@ gateway:
     ping:
       completed: "✔ {head} done — {title}{handoff}"
       review_requested: "👀 {head} ready for review — {title}{handoff}"
+      support_crm_confirmed: "{head} CRM saved support update {version}. Estimated human effort is {minutes} minutes."
       changes_default_reason: "reviewer feedback requires changes"
       reviewer_suffix: " — reviewer @{reviewer}"
       implementer_suffix: " → implementer @{implementer}"

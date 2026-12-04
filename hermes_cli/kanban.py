@@ -212,7 +212,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "import-document-source",
     "import-drive-source", "import-outlook-source", "track-work", "update-work", "correct-work-source", "support-log",
-    "support-estimate", "support-sync-replies",
+    "support-estimate", "support-sync-replies", "support-crm-deliver",
     "gc",
 })
 
@@ -1041,10 +1041,13 @@ def _cmd_support_estimate(args):
 
 
 def _cmd_support_sync_replies(args):
+    from hermes_cli.kanban_crm_delivery import deliver, route_for
     from hermes_cli.kanban_outlook_sources import OutlookSources
     from hermes_cli.kanban_support import customer_case
     from hermes_cli.kanban_support_crm import _configuration, _require_source, accept_reply
-    _worker_run_id_for(args.task_id)
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Run mailbox synchronization from the operator session")
+    route = route_for(args.tenant)
     with kbc.connect_closing() as conn:
         case = customer_case(conn, args.task_id, args.tenant)
         config = _configuration(conn, args.task_id)
@@ -1052,7 +1055,21 @@ def _cmd_support_sync_replies(args):
         outlook = OutlookSources(_graph_file_session())
         updates = [accept_reply(conn, args.task_id, args.tenant, proof) for proof in
                    outlook.sent_replies(config["mailbox_id"], config["inquiry_id"], args.reply_id)]
-    _print_json({"task_id": args.task_id, "results": updates}, ascii=True)
+        confirmed = deliver(conn, args.task_id, args.tenant, route) if route else []
+    _print_json({"task_id": args.task_id, "results": updates, "confirmed_operations": confirmed}, ascii=True)
+    return 0
+
+
+def _cmd_support_crm_deliver(args):
+    from hermes_cli.kanban_crm_delivery import deliver, route_for
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Run CRM delivery from the operator session")
+    route = route_for(args.tenant)
+    if not route:
+        raise ValueError("Configure a CRM bridge for the selected tenant first")
+    with kbc.connect_closing() as conn:
+        confirmed = deliver(conn, args.task_id, args.tenant, route)
+    _print_json({"task_id": args.task_id, "confirmed_operations": confirmed}, ascii=True)
     return 0
 
 
@@ -1630,6 +1647,7 @@ _HANDLERS = {
     "support-status": _cmd_support_status,
     "support-estimate": _cmd_support_estimate,
     "support-sync-replies": _cmd_support_sync_replies,
+    "support-crm-deliver": _cmd_support_crm_deliver,
     "update-work": _cmd_update_work,
     "correct-work-source": _cmd_correct_work_source,
     "save-document": _cmd_save_document,

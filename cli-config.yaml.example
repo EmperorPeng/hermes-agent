@@ -417,6 +417,11 @@ model:
 # Disable this only when every review is performed manually from the dashboard.
 kanban:
   review_dispatch: true
+  # Optional trusted CRM bridge for verified customer replies (one route per tenant).
+  # support_crm_routes:
+  #   - tenant: "example"
+  #     url: "https://crm-bridge.example.invalid/support/upsert"
+  #     token_env: "HERMES_CRM_EXAMPLE_TOKEN"
 
 # =============================================================================
 # Terminal Tool Configuration

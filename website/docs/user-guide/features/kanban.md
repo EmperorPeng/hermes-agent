@@ -262,6 +262,34 @@ Each newly observed sent item queues one CRM update. Repeating a sync keeps the 
 operation ID. Changed estimates or summaries after a verified reply queue a new version
 for the same CRM case. Use `support-status` to inspect pending registrations.
 
+### Delivering support updates to CRM
+
+Configure `kanban.support_crm_routes` in the operator profile to enable delivery after
+a reply sync. Each route specifies an exact `tenant` (empty string for unscoped cards),
+an HTTPS `url`, and a `token_env` credential variable. See `cli-config.yaml.example`.
+Use the site's CRM bridge to map the case fields to the deployed CRM schema. The first
+delivery binds the case to that URL. Run `hermes kanban support-crm-deliver TASK_ID
+[--tenant TENANT]` to flush pending changes or retry after a timeout.
+
+Hermes POSTs `operation_id`, `case_key`, `tenant`, `payload_sha256` and `payload` with
+a bearer credential and an `Idempotency-Key` equal to the operation ID. The payload
+contains the version, the case-level effort and basis, a summary and the sent-message
+reference. The bridge must enforce the tenant of the credential, upsert one remote
+record per case key, and commit versions in ascending order. It must return the same
+receipt for duplicate operations even after a newer version has been saved.
+Return HTTP 200 or 201 only after persistence, with this JSON shape:
+
+```json
+{"state":"persisted","operation_id":"REQUEST_OPERATION_ID","case_key":"REQUEST_CASE_KEY","payload_sha256":"REQUEST_DIGEST","remote_record":"CRM_RECORD_ID","remote_revision":"CRM_REVISION"}
+```
+
+The digest is SHA-256 of the request payload serialized as UTF-8 JSON with sorted keys,
+no ASCII escaping and no whitespace between tokens. Hermes checks the receipt against
+the request and requires later versions to keep the same remote record. Missing or
+inconsistent receipts leave the operation pending. Confirmation emits a card event
+for the existing gateway notification subscriptions. `support-status` retains the
+operation's receipt even if the subscriber is offline.
+
 ## Core concepts
 
 - **Board** — a standalone queue of tasks with its own SQLite DB, workspaces
