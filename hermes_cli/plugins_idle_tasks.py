@@ -35,6 +35,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
+from agent.adele_model_policy import ModelRouteDenied, local_model_scope
+
 logger = logging.getLogger("hermes_cli.plugins")
 
 MIN_INTERVAL_HOURS = 1.0
@@ -242,9 +244,13 @@ def _execute(spec: IdleTaskSpec, run: IdleTaskRun, path: Path, lock: Path, now: 
 
     started, status, summary, error = time.monotonic(), "ok", None, None
     try:
-        result = spec.fn(run)
+        with local_model_scope():
+            result = spec.fn(run)
         if isinstance(result, str) and result.strip():
             summary = result.strip()[:_SUMMARY_MAX_CHARS]
+    except ModelRouteDenied:
+        status = "deferred"
+        summary = "Idle model work requires an approved local model route."
     except Exception as exc:
         # Boundary: a plugin's job never breaks the host.
         status, error = "error", f"{type(exc).__name__}: {exc}"[:500]

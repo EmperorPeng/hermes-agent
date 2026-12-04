@@ -1029,6 +1029,12 @@ the turn-scoped `pre_api_request` / `post_api_request`.
 
 ## Idle tasks (`ctx.register_idle_task`)
 
+Adèle treats the scheduler callback as unattended. A job that calls `ctx.llm.complete`
+or its async counterpart needs a configured local Chat Completions model. A policy refusal
+that escapes the callback records `last_status: deferred` in `hermes plugins idle-tasks`;
+the scheduler can try again at the next interval. A job that handles the refusal itself
+can still finish its local work and return a summary.
+
 Experimental, like `fork_session` (see the note [above](#forking-the-sessions-own-agent-ctxfork_session)).
 `ctx.register_idle_task(name, fn, *, interval_hours, min_idle_hours=2, first_run="defer")` runs a
 session-less job of the plugin on the skill curator's idle schedule; the full rules are in
