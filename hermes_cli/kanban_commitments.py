@@ -9,7 +9,7 @@ from hermes_cli import kanban_db as kb
 from hermes_cli.profiles import current_profile_name
 
 
-PROVIDERS = ("outlook-mail", "outlook-event", "conversation", "project", "microsoft-todo")
+PROVIDERS = ("outlook-mail", "outlook-event", "conversation", "project", "microsoft-todo", "microsoft-planner")
 CATEGORIES = ("routine", "customer", "important-project")
 DISPOSITIONS = ("mine", "unclear", "mention", "other-owner")
 _SOURCE_KEY = "owner=? AND tenant=? AND provider=? AND container_id=? AND item_id=? AND action_key=?"
@@ -93,6 +93,16 @@ def _source(conn, source, tenant, board):
 
 def _owner():
     return current_profile_name("default") or "default"
+
+
+def track_external_task(conn, provider, user_id, container_id, task, evidence, *, tenant, disposition, category, link):
+    """A selected native task represents a single action within the account and source container."""
+    source = {"provider": provider, "container_id": json.dumps([user_id, container_id], separators=(",", ":")),
+              "item_id": task["id"], "revision": task["revision"], "action_key": "task"}
+    observed = {**evidence, "operator_disposition": disposition}
+    return track(conn, {"source": source, "evidence": json.dumps(observed, ensure_ascii=False, sort_keys=True),
+                        "title": task["title"], "tenant": tenant, "category": category,
+                        "disposition": disposition, "task_id": link})
 
 
 def track(conn, data, *, board=None):

@@ -212,7 +212,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "record-document-draft",
     "import-document-source",
-    "import-drive-source", "import-outlook-source", "track-work", "track-todo", "update-work", "correct-work-source", "support-log",
+    "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
 })
@@ -972,6 +972,23 @@ def _cmd_todo_tasks(args):
 def _cmd_planner_tasks(args):
     from hermes_cli.kanban_planner import PlannerSources
     _print_json(PlannerSources(_graph_file_session()).assigned_tasks(args.limit), ascii=True)
+    return 0
+
+
+def _cmd_track_planner(args):
+    from hermes_cli.kanban_commitments import track_external_task
+    from hermes_cli.kanban_planner import PlannerSources
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Personal work intake requires an orchestrator or an operator session")
+    planner = PlannerSources(_graph_file_session())
+    task = planner.selection(args.user_id, args.plan_id, args.item_id, args.revision)
+    evidence = {key: task[key] for key in ("title", "bucket_id", "due_at", "priority", "percent_complete")}
+    evidence["assigned_to_signed_in_user"] = True
+    with kbc.connect_closing() as conn:
+        result = track_external_task(conn, "microsoft-planner", args.user_id, args.plan_id, task, evidence,
+                                     tenant=args.tenant, disposition=args.disposition, category=args.category,
+                                     link=args.task_id)
+    _print_json(result, ascii=True)
     return 0
 
 
@@ -1806,6 +1823,7 @@ _HANDLERS = {
     "todo-lists": _cmd_todo_lists,
     "todo-tasks": _cmd_todo_tasks,
     "planner-tasks": _cmd_planner_tasks,
+    "track-planner": _cmd_track_planner,
     "track-todo": _cmd_track_todo,
     "find-outlook-meetings": _cmd_find_outlook_meetings,
     "find-teams-transcripts": _cmd_find_teams_transcripts,

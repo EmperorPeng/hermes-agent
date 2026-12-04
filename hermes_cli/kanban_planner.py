@@ -42,3 +42,14 @@ class PlannerSources:
         rows, more = collect_graph_items(self._read, GRAPH + "/me/planner/tasks", limit=limit,
                                          validate_id=_segment, service="Microsoft Planner")
         return {"user_id": self.user_id, "more": more, "tasks": [self._summary(row) for row in rows]}
+
+    def selection(self, user_id, plan_id, task_id, revision):
+        if user_id != self.user_id:
+            raise ValueError("Select the Planner task with the account that listed it")
+        row = self._read(GRAPH + "/planner/tasks/" + _segment(task_id))
+        if row.get("id") != task_id or row.get("planId") != plan_id:
+            raise ValueError("The selected Planner task and plan do not match the current resource")
+        task = self._summary(row)  # A readable plan can also contain tasks assigned to other people.
+        if task["revision"] != revision:
+            raise ValueError("The Planner task changed. List assigned tasks again to select the current version.")
+        return task
