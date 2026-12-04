@@ -1153,6 +1153,9 @@ def _table_has_drifted(conn: sqlite3.Connection, table: str) -> bool:
 
 
 def _install_event_triggers(conn: sqlite3.Connection) -> None:
+    # Covers card receipt lookup and limits board-wide request ID checks to signed completions.
+    conn.execute("""CREATE INDEX IF NOT EXISTS idx_operator_completion_events
+        ON task_events(kind, task_id, id) WHERE kind='operator_completion_approved'""")
     # Install after migration so historical events retain NULL and all board writers
     # capture the card that existed at insertion time.
     conn.execute("""CREATE TRIGGER IF NOT EXISTS capture_card_state_on_event

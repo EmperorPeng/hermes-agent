@@ -130,6 +130,18 @@ def authorize(review, params):
 
 def already_approved(conn, task_id, decision):
     row = conn.execute("SELECT e.payload FROM task_events e JOIN tasks t ON t.id=e.task_id "
-                       "WHERE t.id=? AND t.status='done' AND e.kind='operator_completion_approved' "
+                       "WHERE t.id=? AND t.status IN ('done','archived') AND t.completed_at IS NOT NULL "
+                       "AND e.kind='operator_completion_approved' "
                        "ORDER BY e.id DESC LIMIT 1", (task_id,)).fetchone()
     return bool(row and isinstance(decision, dict) and json.loads(row[0]).get("decision") == decision)
+
+
+def require_unused_request(conn, subject, request_id):
+    """Check retained decisions on this board under the completion write transaction."""
+    used = conn.execute(
+        "SELECT 1 FROM task_events WHERE kind='operator_completion_approved' AND json_valid(payload) "
+        "AND json_extract(payload, '$.subject')=? AND json_extract(payload, '$.decision.request_id')=? LIMIT 1",
+        (subject, request_id),
+    ).fetchone()
+    if used:
+        raise OperatorReviewRequired("This operator request ID was already used on this board.")

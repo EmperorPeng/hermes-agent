@@ -2749,7 +2749,7 @@ def complete_task(
     if signed_completion is not None and operator.already_approved(conn, task_id, signed_completion):
         return True
     if not _parents_satisfied(conn, task_id):
-        return False
+        return signed_completion is not None and operator.already_approved(conn, task_id, signed_completion)
     policy = conn.execute("SELECT operator_review FROM tasks WHERE id=?", (task_id,)).fetchone()
     reviewed = bool(policy and policy[0])
     if reviewed:
@@ -2761,8 +2761,14 @@ def complete_task(
         signed_completion = dict(signed_completion)
         if any(x is not None for x in (result, summary, metadata, created_cards, expected_run_id)) or force:
             raise operator.OperatorReviewRequired("Signed completion uses only the submitted handoff.")
-        review = operator.snapshot(conn, task_id)
-        operator.authorize(review, signed_completion)
+        try:
+            review = operator.snapshot(conn, task_id)
+            operator.authorize(review, signed_completion)
+        except operator.OperatorReviewRequired:
+            # Another writer can commit the same decision while this reader gathers the snapshot.
+            if operator.already_approved(conn, task_id, signed_completion):
+                return True
+            raise
         summary = result = review["run"]["summary"]
         metadata = _json_dict(review["run"]["metadata"])
     elif signed_completion is not None:
@@ -2775,19 +2781,20 @@ def complete_task(
     handoff_summary = summary if summary is not None else result
     acceptance = prepare_acceptance(conn, task_id, expected_run_id, metadata, bind_publication=not reviewed)
     if acceptance is False:
-        return False
+        return reviewed and operator.already_approved(conn, task_id, signed_completion)
     with write_txn(conn):
         # Hard invariant even for human review approval: a parent may have
         # reopened while this task waited.
+        if reviewed and operator.already_approved(conn, task_id, signed_completion):
+            return True
         if not _parents_satisfied(conn, task_id):
             return False
         current = conn.execute("SELECT operator_review FROM tasks WHERE id=?", (task_id,)).fetchone()
         if not current or bool(current[0]) != reviewed:
             return False
         if reviewed:
-            if operator.already_approved(conn, task_id, signed_completion):
-                return True
             subject = operator.authorize(operator.snapshot(conn, task_id), signed_completion)
+            operator.require_unused_request(conn, subject, signed_completion["request_id"])
         if acceptance is not None and not record_acceptance(conn, task_id, acceptance):
             return False
         trow = conn.execute(
