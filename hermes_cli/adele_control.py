@@ -16,6 +16,8 @@ from uuid import uuid4
 
 _PROTOCOL = "adele-control-v1"
 _VERBS = {
+    "document-inspect": "adele-document-inspect",
+    "document-publish": "adele-document-publish",
     "status": "adele-stop-status",
     "stop-receipt": "adele-stop-receipt",
     "task-status": "adele-task-status",
@@ -204,7 +206,7 @@ def _query_private_gateway(home: Path, verb: str, params: dict) -> dict | None:
     import time
 
     # PR-backed card completion can take longer than a status read or latch update.
-    timeout = 30.0 if verb == _VERBS["approve-task"] else 2.0
+    timeout = 30.0 if verb in (_VERBS["approve-task"], _VERBS["document-inspect"], _VERBS["document-publish"]) else 2.0
     payload = {"protocol": CONTROL_PROTOCOL_VERSION, "id": 1, "verb": verb, "params": params}
     with connect_private(home, timeout) as peer:
         peer.sendall(json.dumps(payload, separators=(",", ":")).encode("ascii") + b"\n")
@@ -232,6 +234,12 @@ def _local_request(args, params) -> dict:
             return _response(args, params, "rejected", code=code)
     if result.get("fleet_id") != args.fleet_id:
         return _response(args, params, "unconfirmed", code="fleet_unverified")
+    if args.action in ("document-inspect", "document-publish"):
+        from hermes_cli.kanban_desktop_document import confirmed
+        publish = args.action == "document-publish"
+        if confirmed(params, result, publish=publish):
+            return _response(args, params, "accepted" if publish else "available", result=result)
+        return _response(args, params, "unconfirmed", code="document_unconfirmed")
     if args.action == "task-stop-check":
         if _confirmed_inspection(params, result):
             return _response(args, params, "available", result=result)
@@ -426,6 +434,10 @@ def _valid_wsl_response(args, params, value, returncode: int) -> bool:
         result = value.get("result")
         if not isinstance(result, dict) or result.get("fleet_id") != args.fleet_id:
             return False
+        if args.action in ("document-inspect", "document-publish"):
+            from hermes_cli.kanban_desktop_document import confirmed
+            publish = args.action == "document-publish"
+            return outcome == ("accepted" if publish else "available") and confirmed(params, result, publish=publish)
         if args.action == "task-stop-check":
             return outcome == "available" and _confirmed_inspection(params, result)
         if args.action in _READ_ACTIONS:
@@ -463,7 +475,7 @@ def _forward_to_wsl(args, params) -> dict:
         environment = {key: value for key, value in os.environ.items() if key.upper() != "WSLENV"}
         completed = subprocess.run(
             command, input=body, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=45 if args.action == "approve-task" else 20,
+            timeout=45 if args.action in ("approve-task", "document-inspect", "document-publish") else 20,
             env=environment, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         reply = (json.loads(completed.stdout, object_pairs_hook=_json_object)
