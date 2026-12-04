@@ -168,6 +168,13 @@ They also coexist inside one run. A kanban task executes in an isolated managed 
 
 ## Track personal commitments
 
+Pipe a delegated Microsoft Graph token with `User.Read` and `Tasks.Read` into
+`hermes kanban todo-lists` to find your Microsoft To Do lists. Supply the returned user
+and list IDs to `hermes kanban todo-tasks USER_ID LIST_ID` using a token for that user.
+The results include task titles, status, importance, source due date with time zone,
+and a revision of the selected metadata. Both commands return up to 30 unique rows
+by default. Increase `--limit` when `more` is true. Browsing does not register work.
+
 `hermes kanban track-work` accepts a JSON object on standard input. Use a stable action key
 for each distinct promise or request within the same source item. For example:
 
