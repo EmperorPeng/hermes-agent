@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 
 import type { DesktopProfileRoute } from './desktop-profile'
 import type { RunAction, RunSelection } from './adele-run-cancel'
+import type { BriefInput } from './adele-work-documents'
 import type { DocumentSelection } from './adele-document-publication'
 import type { HudModifierApi, HudModifierStatus } from './hud-modifier-types'
 import { customWindowControlsEnabled } from './window-controls'
@@ -511,6 +512,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   ...(process.platform === 'win32' ? {
     readAdeleFleetStatus: () => ipcRenderer.invoke('hermes:adele:fleet-status'),
     currentAdeleTaskScope: () => ipcRenderer.invoke('hermes:adele:task-scope'),
+    personalWorkDocuments: (input: BriefInput) => ipcRenderer.invoke('hermes:adele:work-document-brief', input),
     reviewedAdeleDocument: (action: 'inspect' | 'publish', selection: DocumentSelection, language: 'ko' | 'en') =>
       ipcRenderer.invoke('hermes:adele:reviewed-document', action, selection, language),
     readAdelePresence: (profile: string) => ipcRenderer.invoke('hermes:adele:personal-presence', profile),

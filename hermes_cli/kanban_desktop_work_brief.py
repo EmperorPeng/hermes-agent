@@ -4,7 +4,6 @@ from contextlib import closing
 import os
 import re
 import sqlite3
-import time
 
 from hermes_cli import kanban_db as kb, kanban_work_documents as documents
 from hermes_cli.adele_control import valid_board, valid_task_target
@@ -15,10 +14,6 @@ from hermes_cli.kanban_operator_review import fleet_board_path, review_digest
 
 PREPARE = "adele-work-document-prepare"
 PAGE_SIZE = 16
-
-
-class ApprovalExpired(ValueError):
-    pass
 
 
 def token(value):
@@ -50,12 +45,14 @@ def listing(root, home, policy, profile, after):
     for item in brief["items"]:
         suggestion = item.get("document_suggestion")
         if suggestion:
-            title = " ".join(kb.redact_review_value(item["title"]).split())[:200]
+            title = "".join(ch if ch.isprintable() else " " for ch in kb.redact_review_value(item["title"]))
+            title = " ".join(title.split())[:200]
             entries.append({"task_id": item["id"], "title": title, "proposal_id": suggestion["proposal_id"],
                             "kind": suggestion["document_kind"], "state": suggestion["state"],
                             "prior_plan": suggestion.get("previous_plan_task_id")})
     # Pin continuation to ordering and visible proposal state; a refreshed briefing can reorder on deadlines.
-    revision = review_digest([(e["proposal_id"], e["state"], e["prior_plan"]) for e in entries])
+    revision = review_digest([policy["fleet_id"], str(home.resolve()), profile, board, tenant,
+                              [(e["proposal_id"], e["state"], e["prior_plan"]) for e in entries]])
     offset = 0
     if after != "start":
         pos, _, stamp = after.partition(".")
@@ -76,10 +73,9 @@ def prepare(root, home, policy, request):
     if (not valid_task_target(request["board"], request["task_id"]) or not token(request["request_id"])
             or not re.fullmatch(r"[1-9][0-9]{0,10}", request["valid_until"])):
         raise ValueError("Invalid document proposal")
-    if not 0 < int(request["valid_until"]) - int(time.time()) <= 900:
-        raise ApprovalExpired("The signing window expired")
     board = scope["board"]
     with kb.scoped_current_board(board), connect_closing(db_path=fleet_board_path(root, board), board=board) as conn:
-        receipt = documents.prepare(conn, request["task_id"], request["request_id"], scope["tenant"])
+        receipt = documents.prepare(conn, request["task_id"], request["request_id"], scope["tenant"],
+                                    valid_until=int(request["valid_until"]))
     return {"task_id": receipt["task_id"], "plan_task_id": receipt["plan_task_id"], "proposal_id": receipt["proposal_id"],
             "replayed": receipt["replayed"], "decision_sha256": review_digest(request)}

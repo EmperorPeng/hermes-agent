@@ -6,6 +6,7 @@ import type { ChallengeOutcome } from '../electron/challenge-window'
 import type { AdeleFleetStatus, AdelePresence, AdeleRunHistory, AdeleStopReceipt, AdeleTaskStatus } from '../electron/adele-fleet-status'
 import type { PresenceChange, PresenceDecision } from '../electron/adele-presence-change'
 import type { RunAction, RunControlResult, RunSelection } from '../electron/adele-run-cancel'
+import type { BriefInput, BriefOutput } from '../electron/adele-work-documents'
 import type { DocumentResult, DocumentSelection } from '../electron/adele-document-publication'
 import type { ScreenshotApi } from '../electron/command-screenshot-types'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
@@ -535,6 +536,7 @@ declare global {
       revealLogs: () => Promise<{ ok: boolean; path: string; error?: string }>
       readAdeleFleetStatus?: () => Promise<AdeleFleetStatus>
       currentAdeleTaskScope?: () => Promise<string | null>
+      personalWorkDocuments?: (input: BriefInput) => Promise<BriefOutput>
       reviewedAdeleDocument?: (action: 'inspect' | 'publish', selection: DocumentSelection, language: 'ko' | 'en') => Promise<DocumentResult>
       readAdelePresence?: (profile: string) => Promise<AdelePresence>
       submitAdelePresence?: (scope: string, decision: PresenceDecision, language: 'ko' | 'en') => Promise<PresenceChange>
