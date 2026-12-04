@@ -1227,6 +1227,18 @@ CREATE TRIGGER IF NOT EXISTS forget_removed_search_approval AFTER DELETE ON task
 WHEN OLD.kind='operator_completion_approved' BEGIN
     DELETE FROM document_search_filters WHERE task_id=OLD.task_id AND approval_id=OLD.id;
 END;
+CREATE TRIGGER IF NOT EXISTS forget_changed_search_approval AFTER UPDATE OF payload,run_id,kind ON task_events
+WHEN OLD.kind='operator_completion_approved' BEGIN
+    DELETE FROM document_search_filters WHERE task_id=OLD.task_id AND approval_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS forget_changed_search_review AFTER UPDATE OF metadata,summary ON task_runs
+WHEN OLD.outcome='review_requested' BEGIN
+    DELETE FROM document_search_filters WHERE task_id=OLD.task_id;
+END;
+CREATE TRIGGER IF NOT EXISTS forget_removed_search_review AFTER DELETE ON task_runs
+WHEN OLD.outcome='review_requested' BEGIN
+    DELETE FROM document_search_filters WHERE task_id=OLD.task_id;
+END;
 """)
 
 

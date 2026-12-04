@@ -253,6 +253,15 @@ def _safe_restore_db(src: Path, dst: Path) -> bool:
         return False
     try:
         with exclusive_maintenance([dst.absolute().parent, dst.resolve().parent]):
+            from hermes_cli.backup_kanban_search import has_search_tables, strip_staged_search
+            if has_search_tables(src):
+                from hermes_cli.backup_sqlite import _safe_copy_db
+                from hermes_cli.backup_staging import staged_backup_file
+                with staged_backup_file(dst.parent, "snapshot.db") as clean:
+                    if not _safe_copy_db(src, clean):
+                        return False
+                    strip_staged_search(clean)
+                    return _restore_db_pages(clean, dst)
             return _restore_db_pages(src, dst)
     except (OwnershipConflict, OSError, sqlite3.Error) as exc:
         logger.error("%s", exc)
