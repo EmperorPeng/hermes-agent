@@ -295,6 +295,8 @@ _SPECS = [
     _cmd("record-document-draft", [_TASK_ID, _arg("attachment_id", type=int)],
          help="Record an attached DOCX as a draft on an open production card"),
     _cmd("document-history", [_TASK_ID], help="Show DOCX drafts, submitted reviews, signed finals and project saves"),
+    _cmd("document-dependents", [_TASK_ID, _TENANT, _arg("--source-attachment", type=int)],
+         help="Find signed project handoffs citing this published document or a selected input"),
     _cmd("find-project-documents", [_arg("customer"), _arg("project"), _TENANT,
          _arg("--document-type"), _arg("--query", default="", help="Words in titles, filenames or source URIs"),
          _arg("--limit", type=int, default=30)], help="Find classified, signed document plans and DOCX handoffs"),
