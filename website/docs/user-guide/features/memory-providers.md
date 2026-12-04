@@ -51,8 +51,14 @@ In ordinary sessions using Mem0 Platform or a non-loopback Mem0 HTTP server, Ad√
 automatic recall and turn capture before the plugin starts its SDK workers. An explicit Mem0
 tool invocation requires a live once-only review showing the destination, tool and arguments;
 a local-only task cannot request this exception. The plugin's instruction to proactively
-search remote memory is omitted. This HTTP policy leaves the operator-configured OSS backend
-and loopback HTTP mode on their existing paths.
+search remote memory is omitted.
+
+The same review applies to Mem0 OSS with the OpenAI embedder when its initialized SDK
+points outside loopback. An unidentified endpoint defers explicit tools as well. Its default embedding endpoint
+is `https://api.openai.com/v1`. Automatic turn capture and recall are skipped even if the
+vector database is on this machine. An explicit loopback OpenAI embedding endpoint and
+other OSS embedders keep their existing handling. Vector-store and extraction-model
+connections are configured separately.
 
 ## Available Providers
 
