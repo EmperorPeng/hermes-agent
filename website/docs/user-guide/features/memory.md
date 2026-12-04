@@ -77,7 +77,7 @@ The most common report looks like this: you tell the agent where something lives
 
    If the fact is not there, the model claimed a save it never made. Small local models (roughly under 30B parameters) and models with weak tool-calling do this often — they produce the confirmation without the tool call. Ask explicitly ("use the `memory` tool to save the vault path `/srv/vault`") and confirm the entry landed in the file. If it keeps happening, the fix is a stronger model for setup, not more instructions; once the entries exist, a smaller model reads them fine because they arrive in the system prompt.
 
-2. **Check the write wasn't staged.** With `write_approval: true`, writes outside the interactive CLI are held for review and never reach the file until approved — run `/memory pending` and `/memory approve all`. See [Controlling memory writes](#controlling-memory-writes-write_approval).
+2. **Check for a pending proposal.** Run `/memory pending`, then `/memory review <id>` to inspect the exact change and obtain an approval reference. Automatic conversation reviews stage user profile changes even with the general write gate off. See [Controlling memory writes](#controlling-memory-writes-write_approval).
 
 3. **Check you are reading the same memory you wrote.** Memory is per [profile](../profiles.md): `hermes -p work` (or `work chat` / `work gateway start`) reads `~/.hermes/profiles/work/memories/`, not `~/.hermes/memories/`. A CLI session in the default profile and a Telegram bot on another profile do not share notes. `hermes profile list` shows what exists.
 
@@ -372,14 +372,18 @@ for the configuration details.
 
 ## Controlling memory writes (`write_approval`)
 
-By default the agent saves memory freely — including from the background
-self-improvement review that runs after a turn. If you'd rather approve saves
-first, set `memory.write_approval: true`. It's a simple on/off gate applied to
-**both** foreground turns and the background review:
+An unattended conversation review can suggest a standing preference for
+`USER.md`. Its additions, edits and removals wait for your review before they
+enter the profile used by future sessions. If the suggestion reflects only the
+current task, use `/memory reject <id>`. To correct an existing preference
+directly, use `hermes memory manage --target user`.
+
+The `memory.write_approval` setting controls additional approval prompts for
+foreground turns and the background review.
 
 | `write_approval` | Behaviour |
 |------------------|-----------|
-| `false` (default) | Write freely — the gate is off (the pre-gate behaviour). |
+| `false` (default) | An unattended review can add environment notes to `MEMORY.md`. Profile changes and destructive edits by that review still require approval. Foreground memory writes follow the normal tool flow. |
 | `true` | Require approval before anything is saved. In the interactive CLI, foreground writes prompt you inline (entries are small enough to read in full). Everywhere else — messaging platforms, scripts, and the background self-improvement review — writes are **staged** for review with `/memory pending`. |
 
 > To turn memory off entirely (not just gate it), set both `memory_enabled: false` and `user_profile_enabled: false`. When both built-in stores are disabled, the built-in `memory` tool is automatically hidden.
