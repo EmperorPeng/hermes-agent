@@ -265,9 +265,9 @@ export function ClarifyToolPending({
       return
     }
 
-    onAnswered()
-    // A response with no `answers` is the cancel-all (the plain Esc path).
-    skipClarify(request)
+    setSubmitting(true)
+    if (await skipClarify(request)) { onAnswered() }
+    else { setSubmitting(false) }
   }, [onAnswered, request])
 
   const handleSubmit = useCallback(

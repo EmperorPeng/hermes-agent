@@ -5,7 +5,7 @@ import { translateNow } from '@/i18n'
 import { $gateway } from './gateway'
 import { notifyError } from './notifications'
 import { registerParkedCardAnswer } from './parked-card-answers'
-import { forgetServerRequest, hasOpenServerRequest, respondToServerRequest } from './server-requests'
+import { forgetServerRequest, hasOpenServerRequest, sendPromptResponse } from './server-requests'
 import { $activeSessionId } from './session'
 import { requestForOwnedSession } from './session-states'
 
@@ -237,24 +237,35 @@ export function remainingClarifyQuestions(reply: unknown): string[] | null {
  * as skipped. The card's Skip button uses this, and so does the composer for a
  * message that cannot be an answer (a slash command, attachments).
  */
-export function skipClarify(request: ClarifyRequest): void {
-  // Clear first: the answer is already decided, and an in-flight RPC must not
-  // leave a live card the user can answer a second time.
-  clearClarifyRequest(request.requestId, request.sessionId)
+export async function skipClarify(request: ClarifyRequest): Promise<boolean> {
+  // Preserve answers the user typed immediately before Skip, once their locks have settled.
+  const saving = lockChains.get(request.requestId)
+  if (saving) { await saving }
+  const current = $clarifyRequests.get()[keyFor(request.sessionId)]
+  if (current?.requestId !== request.requestId) { return false }
 
-  respondToServerRequest(request.requestId, {})
+  try {
+    const status = await sendPromptResponse(current.requestId, {})
+    if (!status) { throw new Error('Could not send the response on the connection that owns this question') }
+    clearClarifyRequest(current.requestId, current.sessionId)
+    if (status === 'already_resolved') { return false }
+  } catch (error) {
+    notifyError(error, translateNow('assistant.clarify.sendFailed'))
+    return false
+  }
 
-  settleClarify(request, {
+  settleClarify(current, {
     outcome: 'cancelled',
     // Answers locked server-side before a reconnect stand: the server merges them into its result too.
-    responses: request.questions.map(question => {
-      const locked = request.lockedAnswers?.[question.qid]
+    responses: current.questions.map(question => {
+      const locked = current.lockedAnswers?.[question.qid]
 
       return locked
         ? { question: question.question, status: 'answered', user_response: lockedAnswer(question, locked) }
         : { question: question.question, status: 'unanswered', user_response: null }
     })
   })
+  return true
 }
 
 export async function skipClarifyRequest(sessionId: string | null | undefined): Promise<boolean> {
@@ -264,9 +275,7 @@ export async function skipClarifyRequest(sessionId: string | null | undefined): 
     return false
   }
 
-  skipClarify(request)
-
-  return true
+  return skipClarify(request)
 }
 
 /** Answer the clarify parked on `sessionId` with composer text: the answer to its first question not yet locked. */
