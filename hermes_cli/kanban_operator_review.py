@@ -44,6 +44,27 @@ def fleet_board_path(fleet_root: Path, board: str) -> Path:
     return path
 
 
+def _operator_run_progress(conn, task_id, current_run):
+    from session_rules.work_state import run_work_state
+
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(task_runs)")}
+    if not {"id", "task_id", "status", "started_at", "ended_at", "outcome"} <= columns:
+        return {"state": "unsupported"}
+    count, latest = conn.execute("SELECT COUNT(*), MAX(id) FROM task_runs WHERE task_id=?", (task_id,)).fetchone()
+    run_id = current_run if current_run is not None else latest
+    if run_id is None:
+        return {"state": "available", "count": 0, "run": None}
+    heartbeat = "last_heartbeat_at" if "last_heartbeat_at" in columns else "NULL"
+    row = conn.execute(f"SELECT status, outcome, started_at, ended_at, {heartbeat} FROM task_runs "
+                       "WHERE task_id=? AND id=?", (task_id, run_id)).fetchone()
+    if row is None:
+        return {"state": "unconfirmed"}
+    status, outcome, start, end, last_heartbeat = row
+    return {"state": "available", "count": count, "run": {"id": run_id, "current": current_run is not None,
+            "work_state": run_work_state(status, outcome), "started_at": start, "ended_at": end,
+            "last_heartbeat_at": last_heartbeat}}
+
+
 def read_task_status(fleet_root: Path, fleet_id: str, board: str, task_id: str) -> dict | None:
     """Read card state and its event cursor from one snapshot of the selected fleet board."""
     from session_rules.work_state import card_work_state
@@ -54,18 +75,20 @@ def read_task_status(fleet_root: Path, fleet_id: str, board: str, task_id: str) 
         columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
         # Boards predating operator reviews could only use the ordinary review workflow.
         review_column = "operator_review" if "operator_review" in columns else "0"
+        current_run_column = "current_run_id" if "current_run_id" in columns else "NULL"
         row = conn.execute(
-            f"SELECT status, {review_column}, (SELECT MAX(id) FROM task_events WHERE task_id=tasks.id) "
+            f"SELECT status, {review_column}, (SELECT MAX(id) FROM task_events WHERE task_id=tasks.id), {current_run_column} "
             "FROM tasks WHERE id=?", (task_id,),
         ).fetchone()
         if row is None:
             return None
-        status, review, last_event_id = row
+        status, review, last_event_id, current_run = row
+        progress = _operator_run_progress(conn, task_id, current_run)
         receipt = _completion_receipt(conn, fleet_id, task_id) if review and status in ("done", "archived") else None
     if not isinstance(status, str) or not status.strip() or review not in (0, 1):
         raise ValueError("Invalid Kanban task state")
     return {"status": status, "operator_review": bool(review), "work_state": card_work_state(status, bool(review)),
-            "last_event_id": last_event_id, "completion_receipt": receipt}
+            "last_event_id": last_event_id, "completion_receipt": receipt, "run_progress": progress}
 
 
 def snapshot(conn, task_id):
