@@ -44,7 +44,7 @@ import {
 import type { Session } from 'electron'
 
 import { type ActiveRuntimeState, classifyActiveRuntime } from './active-runtime-state'
-import { readAdeleFleetStatus } from './adele-fleet-status'
+import { readAdeleFleetStatus, readAdeleStopReceipt } from './adele-fleet-status'
 import { HERMES_API_EXPECTED_404 } from './api-expected-404'
 import {
   type BackendFetchOptions,
@@ -13932,12 +13932,27 @@ registerUpdateHoldIpc(ipcMain, {
   quit: () => app.quit()
 })
 
-ipcMain.handle('hermes:adele:fleet-status', event => {
+function adeleOperatorWindow(event: IpcMainInvokeEvent): BrowserWindow {
   if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed() ||
       event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) {
     throw new Error('Windows primary window required')
   }
+  return mainWindow
+}
+
+ipcMain.handle('hermes:adele:fleet-status', event => {
+  adeleOperatorWindow(event)
   return readAdeleFleetStatus(app.getPath('userData'))
+})
+
+ipcMain.handle('hermes:adele:stop-receipt', async event => {
+  const window = adeleOperatorWindow(event)
+  const selection = await dialog.showOpenDialog(window, {
+    properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }]
+  })
+  if (selection.canceled || selection.filePaths.length !== 1) { return { state: 'canceled' } }
+  adeleOperatorWindow(event)
+  return readAdeleStopReceipt(app.getPath('userData'), selection.filePaths[0])
 })
 
 ipcMain.handle('hermes:bootstrap:continue-local', async () => {
