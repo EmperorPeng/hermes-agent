@@ -1,0 +1,85 @@
+import { useState, type FormEvent } from 'react'
+
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { useI18n } from '@/i18n'
+import type { AdeleTaskStatus } from '../../../electron/adele-fleet-status'
+import { ListRow } from './primitives'
+
+const words = {
+  en: {
+    title: 'Adele task status', board: 'Board slug', task: 'Task ID', read: 'Look up task', loading: 'Checking…',
+    setup: 'Configure the WSL target in', invalid_target: 'The WSL target is invalid.',
+    invalid_task_target: 'Enter a valid board slug and a separate task ID.',
+    gateway_unconfirmed: 'The Gateway could not be reached or identified.',
+    task_status_unavailable: 'The selected board or task state could not be verified.',
+    absent: 'No matching card on this board', required: 'Signed closure required', ordinary: 'Ordinary closure',
+    recorded: 'Signed completion recorded', not_recorded: 'No completion receipt recorded',
+    unsupported: 'Gateway does not report completion receipts', checked: 'Checked',
+    planned: 'Planned', in_progress: 'In progress', waiting: 'Waiting', awaiting_approval: 'Awaiting approval',
+    completed: 'Completed', archived: 'Archived', unknown: 'Unknown work state'
+  },
+  ko: {
+    title: '아델 작업 카드 상태', board: '보드 식별자', task: '작업 ID', read: '카드 조회', loading: '조회 중…',
+    setup: 'WSL 대상 설정 파일', invalid_target: 'WSL 대상 설정을 확인해 주세요.',
+    invalid_task_target: '올바른 보드 식별자와 작업 ID를 각각 입력해 주세요.',
+    gateway_unconfirmed: 'Gateway 연결 또는 대상을 확인할 수 없습니다.',
+    task_status_unavailable: '지정한 보드 또는 카드 상태를 확인할 수 없습니다.',
+    absent: '이 보드에 해당 카드 없음', required: '서명 완료 승인 대상', ordinary: '일반 완료 대상',
+    recorded: '서명 완료 승인 기록 있음', not_recorded: '완료 승인 영수증 기록 없음',
+    unsupported: 'Gateway에서 완료 영수증을 제공하지 않음', checked: '조회 시각',
+    planned: '계획됨', in_progress: '진행 중', waiting: '대기 중', awaiting_approval: '승인 대기',
+    completed: '완료', archived: '보관됨', unknown: '작업 상태 미상'
+  }
+}
+
+export function AdeleTaskStatusRow() {
+  const { locale } = useI18n()
+  const copy = words[locale.startsWith('ko') ? 'ko' : 'en']
+  const read = window.hermesDesktop?.readAdeleTaskStatus
+  const [board, setBoard] = useState('')
+  const [taskId, setTaskId] = useState('')
+  const [checking, setChecking] = useState(false)
+  const [result, setResult] = useState<AdeleTaskStatus | null>(null)
+  if (!read) { return null }
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (checking) { return }
+    setChecking(true)
+    setResult(null)
+    try {
+      setResult(await read(board, taskId))
+    } catch {
+      setResult({ state: 'unconfirmed', code: 'gateway_unconfirmed' })
+    } finally {
+      setChecking(false)
+    }
+  }
+  let detail = ''
+  if (result?.state === 'unconfigured') {
+    detail = `${copy.setup} ${result.configPath}`
+  } else if (result?.state === 'unconfirmed') {
+    detail = copy[result.code]
+  } else if (result) {
+    const fields = [result.fleet, `${copy.board} ${result.board}`, `${copy.task} ${result.taskId}`]
+    if (result.state === 'not_found') {
+      fields.push(copy.absent)
+    } else {
+      fields.push(`${copy[result.workState]} (${result.status})`, result.operatorReview ? copy.required : copy.ordinary,
+        result.approvalEvent ? `${copy.recorded} (#${result.approvalEvent})` : copy[result.approval])
+    }
+    fields.push(`${copy.checked} ${new Date(result.checkedAt).toLocaleString(locale)}`)
+    detail = fields.join(' · ')
+  }
+  return <ListRow title={copy.title} wide below={
+    <form className="mt-2 grid gap-2" onSubmit={submit}>
+      <label>{copy.board}<Input required disabled={checking} value={board} placeholder="default"
+        onChange={e => { setBoard(e.target.value); setResult(null) }} /></label>
+      <label>{copy.task}<Input required disabled={checking} value={taskId} placeholder="t_12345678"
+        onChange={e => { setTaskId(e.target.value); setResult(null) }} /></label>
+      <Button type="submit" size="sm" variant="textStrong" className="justify-self-start"
+        disabled={checking || !board || !taskId}>{checking ? copy.loading : copy.read}</Button>
+      <span role="status">{detail}</span>
+    </form>
+  } />
+}
