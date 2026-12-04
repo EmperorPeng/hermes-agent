@@ -7,10 +7,13 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from typing import Callable
 
+from gateway.adele_stop_control import REARM_VERB, STOP_VERB
+
 
 class ControlRequestDispatcher:
     def __init__(self) -> None:
         self._controls = ThreadPoolExecutor(thread_name_prefix='gateway-control')
+        adele = ThreadPoolExecutor(max_workers=2, thread_name_prefix='gateway-adele-control')
         self._by_verb = {
             # Producers synchronously call back into hosted-attest/identify on this listener,
             # then await session work which can itself need the loop's default executor.
@@ -18,6 +21,8 @@ class ControlRequestDispatcher:
             # A cron fire can wait out a cold boot (gateway/cron_fire.py); a burst of them must
             # never hold the workers identify/session-ticket answer on.
             'cron-fire': ThreadPoolExecutor(thread_name_prefix='gateway-cron-fire'),
+            STOP_VERB: adele,
+            REARM_VERB: adele,
         }
 
     async def dispatch(
@@ -36,5 +41,5 @@ class ControlRequestDispatcher:
     def close(self) -> None:
         # Never run queued mutations after listener shutdown. In-flight handlers retain
         # their existing RPC deadlines; waiting for them here could block the owner loop.
-        for executor in (*self._by_verb.values(), self._controls):
+        for executor in {*self._by_verb.values(), self._controls}:
             executor.shutdown(wait=False, cancel_futures=True)

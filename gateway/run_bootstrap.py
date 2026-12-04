@@ -320,6 +320,7 @@ async def _start_gateway_start_control_socket(runner):
         # a truthful liveness/identity query for updater and fleet consumers. Returns None on failure and
         # start_gateway aborts startup: the listener mints every local client's attach ticket, so a
         # gateway without it can serve no local session. See #92091.
+        from gateway.adele_stop_control import register_control_verbs as register_adele_controls
         from gateway.control_socket import GatewayControlServer, build_identify_payload
         from gateway.run_profile_reconcile import (
             migrate_profile_identity_verb, purge_profile_identity_verb,
@@ -429,6 +430,7 @@ async def _start_gateway_start_control_socket(runner):
         from gateway.webapp_listener import register_control_verbs
         from hermes_constants import get_hermes_home
         register_control_verbs(runner, get_hermes_home(), server=_control_server)
+        register_adele_controls(_control_server, get_hermes_home())
         if not await _control_server.start():
             _control_server = None
         else:

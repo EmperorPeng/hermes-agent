@@ -9,10 +9,45 @@ notice. ``resume`` removes it and operation resumes on the next tick — no rest
 from __future__ import annotations
 
 import argparse
+import json
+from pathlib import Path
+
+
+def _fleet_control(verb: str, request_path: Path | None = None) -> int:
+    from gateway.control_socket import query_gateway_control
+    from hermes_constants import get_hermes_home
+
+    params = {}
+    if request_path is not None:
+        try:
+            with request_path.open("rb") as stream:
+                raw = stream.read(16 * 1024 + 1)
+            if len(raw) > 16 * 1024:
+                raise ValueError("File too large")
+            params = json.loads(raw)
+            if not isinstance(params, dict):
+                raise ValueError("Expected a JSON object")
+        except (OSError, ValueError, RecursionError):
+            print("Unable to read the signed Adele request as a JSON object.")
+            return 1
+    result = query_gateway_control(get_hermes_home(), verb, params=params)
+    if result is None:
+        print("No authenticated Adele control response. Check the gateway and operator authorization.")
+        return 1
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result.get("status") == "accepted" or result.get("state") == "available" else 1
 
 
 def cmd_pause(args: argparse.Namespace) -> int:
     """Engage the global emergency stop."""
+    if request_path := getattr(args, "signed_request", None):
+        from gateway.adele_stop_control import STOP_VERB
+
+        return _fleet_control(STOP_VERB, request_path)
+    if getattr(args, "fleet_status", False):
+        from gateway.adele_stop_control import STATUS_VERB
+
+        return _fleet_control(STATUS_VERB)
     from agent.estop import engage, fleet_stop_notice, get_state, is_engaged
 
     if notice := fleet_stop_notice():
@@ -39,6 +74,10 @@ def cmd_pause(args: argparse.Namespace) -> int:
 
 def cmd_resume(args: argparse.Namespace) -> int:
     """Disengage the global emergency stop."""
+    if request_path := getattr(args, "signed_request", None):
+        from gateway.adele_stop_control import REARM_VERB
+
+        return _fleet_control(REARM_VERB, request_path)
     from agent.estop import disengage, fleet_stop_holds, is_engaged, sentinel_path
 
     lifted = disengage()
@@ -64,11 +103,18 @@ def build_pause_parser(subparsers) -> None:
             "`hermes resume`. Interactive CLI, TUI and Desktop turns are gateway turns, so they "
             "are held too: each gets \"Hermes is paused\" with the reason. Turns already "
             "running finish; in-flight work is never killed.")
-    pause_parser.add_argument(
+    pause_mode = pause_parser.add_mutually_exclusive_group()
+    pause_mode.add_argument(
         "--reason", default=None, help="Optional reason stored in the sentinel and shown to users")
+    pause_mode.add_argument(
+        "--signed-request", type=Path, help="Submit a signed Adele fleet stop request")
+    pause_mode.add_argument(
+        "--fleet-status", action="store_true", help="Read the Adele fleet stop state from the local gateway")
     pause_parser.set_defaults(func=cmd_pause)
 
     resume_parser = subparsers.add_parser(
         "resume", help="Lift the emergency stop set by `hermes pause`",
         description="Remove the ESTOP sentinel; dispatch resumes on the next tick.")
+    resume_parser.add_argument(
+        "--signed-request", type=Path, help="Submit a signed Adele rearm request after verified recovery review")
     resume_parser.set_defaults(func=cmd_resume)
