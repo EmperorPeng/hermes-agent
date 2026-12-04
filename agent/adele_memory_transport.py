@@ -34,12 +34,12 @@ def bind_memory_http(client, base_url) -> bool:
                 actual = request.url
                 if ((actual.scheme, actual.host, actual.port) != origin or actual.userinfo
                         or client._transport_for_url(actual) is not transport):
-                    raise ModelRouteDenied("Mem0 attempted to leave its reviewed HTTP origin.")
+                    raise ModelRouteDenied("The memory provider attempted to leave its reviewed HTTP origin.")
                 if boundary and boundary.loopback:
                     boundary.require_request(request)
                 elif (request.headers.get_list("host") != [url.netloc.decode("ascii")]
                       or request.extensions.get("sni_hostname") not in (None, url.host)):
-                    raise ModelRouteDenied("Mem0 supplied a conflicting HTTP or TLS destination.")
+                    raise ModelRouteDenied("The memory provider supplied a conflicting HTTP or TLS destination.")
 
             client.event_hooks["request"].append(guard)
             client._adele_memory_origin = origin
