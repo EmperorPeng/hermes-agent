@@ -15,16 +15,21 @@ export function forgetServerRequest(id: string): void {
   open.delete(id)
 }
 
-/** Answer request `id` and forget it. False when nothing is open under that id (expired / already answered). */
-export function respondToServerRequest(id: string, result: Record<string, unknown>): boolean {
+/** Forget a card after sending. A dropped connection leaves the card available for replay. */
+export function respondToServerRequest(id: string, result: Record<string, unknown>, onUndelivered?: () => void): boolean {
   const request = open.get(id)
 
   if (!request) {
     return false
   }
 
-  open.delete(id)
-  request.respond(result)
+  if (request.respond(result) === false) {
+    onUndelivered?.()
+
+    return false
+  }
+
+  if (open.get(id) === request) { open.delete(id) }
 
   return true
 }

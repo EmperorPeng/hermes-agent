@@ -338,9 +338,10 @@ export function dismissSensitivePrompt(
     const req = overlay[key]
 
     if (req) {
-      patchOverlayState({ [key]: null })
-      sys(dismissedNotice(key, req))
-      respondToServerRequest(req.requestId, { value: '' })
+      if (respondToServerRequest(req.requestId, { value: '' }, () => sys(t('userMessages.rpc.notConnected')))) {
+        patchOverlayState({ [key]: null })
+        sys(dismissedNotice(key, req))
+      }
 
       return
     }
@@ -497,8 +498,9 @@ export function useInputHandlers(ctx: InputHandlerContext): InputHandlerResult {
           .then(r => r && fresh() && settle())
       }
 
-      respondToServerRequest(overlay.approval.requestId, { choice: 'deny' })
-      settle()
+      if (respondToServerRequest(overlay.approval.requestId, { choice: 'deny' }, () => actions.sys(t('userMessages.rpc.notConnected')))) {
+        settle()
+      }
 
       return
     }

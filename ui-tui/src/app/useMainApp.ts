@@ -63,7 +63,7 @@ import { $overlayState, capturePromptResponseGuard, hasSensitivePrompt, patchOve
 import { $goodVibesTick } from './petFlashStore.js'
 import { applyProcessSnapshot, type ProcessEntry } from './processRoster.js'
 import { scrollWithSelectionBy } from './scroll.js'
-import { respondToServerRequest } from './serverRequestStore.js'
+import { hasOpenServerRequest, respondToServerRequest } from './serverRequestStore.js'
 import { mutateCanonicalSession } from './slash/canonicalSessionControls.js'
 import { setSlashCatalog, useSlashCatalog } from './slashCatalog.js'
 import { captureDestination, isCurrentDestination, type SubmissionDestination } from './submissionDestination.js'
@@ -845,15 +845,13 @@ export function useMainApp(gw: GatewayClient) {
       return
     }
 
-    const label = toolTrailLabel('clarify')
-
-    turnController.turnTools = turnController.turnTools.filter(line => !sameToolTrailGroup(label, line))
-    patchTurnState({ turnTrail: turnController.turnTools })
-
     // Esc / Ctrl+C cancel: persist the question as a system line (not a
     // transient "prompt cancelled" flash) so the prompt survives on screen as
     // standard output, matching the timeout path.
     const settleCancelled = () => {
+      const label = toolTrailLabel('clarify')
+      turnController.turnTools = turnController.turnTools.filter(line => !sameToolTrailGroup(label, line))
+      patchTurnState({ turnTrail: turnController.turnTools })
       appendMessage({
         role: 'system',
         text: formatAbandonedClarify(clarify.questions, clarify.answers ?? {}, 'cancelled')
@@ -873,15 +871,14 @@ export function useMainApp(gw: GatewayClient) {
       return
     }
 
-    if (!respondToServerRequest(clarify.requestId, {})) {
-      // The request already expired (request.cancel raced the keystroke): nothing to answer.
-      patchOverlayState({ clarify: null })
+    if (!respondToServerRequest(clarify.requestId, {}, () => sys(t('userMessages.rpc.notConnected')))) {
+      if (!hasOpenServerRequest(clarify.requestId)) { patchOverlayState({ clarify: null }) }
 
       return
     }
 
     settleCancelled()
-  }, [appendMessage, overlay.clarify, rpc])
+  }, [appendMessage, overlay.clarify, rpc, sys])
 
   // Lock one answer of a batch clarify (`clarify.lock` RPC). The overlay stays
   // up until the server reports no remaining questions — the final lock
@@ -1251,12 +1248,10 @@ export function useMainApp(gw: GatewayClient) {
 
   slashRef.current = slash
 
-  // Answer a server→client request by id; the card closes either way (an
-  // expired request has nothing left to answer).
+  // A dropped reply leaves the overlay pending until the gateway replays or retires it.
   const respondWith = useCallback((requestId: string, result: Record<string, unknown>, done: () => void) => {
-    respondToServerRequest(requestId, result)
-    done()
-  }, [])
+    if (respondToServerRequest(requestId, result, () => sys(t('userMessages.rpc.notConnected')))) { done() }
+  }, [sys])
 
   const approvalAnswers = useApprovalAnswers(overlay.approval, gw.isCanonical, composerActions.enqueue, respondWith, rpc, sys)
 
@@ -1273,10 +1268,6 @@ export function useMainApp(gw: GatewayClient) {
       }
 
       const requestId = overlay.sudo.requestId
-
-      if (!pw) {
-        patchOverlayState({ sudo: null })
-      }
 
       respondWith(requestId, { value: pw }, () => {
         if (!fresh()) {
@@ -1304,10 +1295,6 @@ export function useMainApp(gw: GatewayClient) {
 
       const requestId = overlay.secret.requestId
 
-      if (!value) {
-        patchOverlayState({ secret: null })
-      }
-
       respondWith(requestId, { value }, () => {
         if (!fresh()) {
           return
@@ -1328,10 +1315,6 @@ export function useMainApp(gw: GatewayClient) {
 
       const requestId = overlay.vaultUnlock.requestId
 
-      if (!password) {
-        patchOverlayState({ vaultUnlock: null })
-      }
-
       respondWith(requestId, { value: password }, () => {
         patchOverlayState({ vaultUnlock: null })
         patchUiState({ status: 'running…' })
@@ -1351,10 +1334,6 @@ export function useMainApp(gw: GatewayClient) {
       // Either step left empty declines (CLI parity): an empty value resolves the
       // tool's wait now instead of at its 180s deadline. The pair goes only to
       // the encrypted vault, never to the transcript or the model.
-      if (!identifier || !password) {
-        patchOverlayState({ vaultSaveLogin: null })
-      }
-
       return respondWith(
         requestId,
         { value: identifier && password ? JSON.stringify({ identifier, password }) : '' },
@@ -1375,10 +1354,6 @@ export function useMainApp(gw: GatewayClient) {
 
       const requestId = overlay.vaultCode.requestId
       const value = code.trim()
-
-      if (!value) {
-        patchOverlayState({ vaultCode: null })
-      }
 
       respondWith(requestId, { value }, () => {
         patchOverlayState({ vaultCode: null })
