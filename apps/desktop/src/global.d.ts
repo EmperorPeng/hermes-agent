@@ -5,7 +5,7 @@ import type { TranslucencyState } from '@hermes/shared/translucency'
 import type { ChallengeOutcome } from '../electron/challenge-window'
 import type { AdeleFleetStatus, AdelePresence, AdeleRunHistory, AdeleStopReceipt, AdeleTaskStatus } from '../electron/adele-fleet-status'
 import type { RunAction, RunControlResult, RunSelection } from '../electron/adele-run-cancel'
-import type { DocumentResult, DocumentSelection } from '../electron/adele-document-publication'
+import type { DocumentAction, DocumentResult, DocumentSelection } from '../electron/adele-document-publication'
 import type { ScreenshotApi } from '../electron/command-screenshot-types'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
 import type { MachineProfile } from '../electron/machine-profile'
@@ -534,7 +534,7 @@ declare global {
       revealLogs: () => Promise<{ ok: boolean; path: string; error?: string }>
       readAdeleFleetStatus?: () => Promise<AdeleFleetStatus>
       currentAdeleTaskScope?: () => Promise<string | null>
-      reviewedAdeleDocument?: (action: 'inspect' | 'publish', selection: DocumentSelection, language: 'ko' | 'en') => Promise<DocumentResult>
+      reviewedAdeleDocument?: (action: DocumentAction, selection: DocumentSelection, language: 'ko' | 'en') => Promise<DocumentResult>
       readAdelePresence?: (profile: string) => Promise<AdelePresence>
       readAdeleTaskStatus?: (board: string, taskId: string, expectedScope?: string) => Promise<AdeleTaskStatus>
       readAdeleRunHistory?: (fleet: string, board: string, taskId: string, cursor: string) => Promise<AdeleRunHistory>
