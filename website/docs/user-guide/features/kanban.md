@@ -513,6 +513,13 @@ title, status, modification time and selected metadata revision. Increase `--lim
 [service health issue list API](https://learn.microsoft.com/en-us/graph/api/serviceannouncement-list-issues?view=graph-rest-1.0)
 and [organization identity permissions](https://learn.microsoft.com/en-us/graph/api/organization-list?view=graph-rest-1.0).
 
+If the customer supplies a Microsoft incident or advisory ID, use
+`hermes kanban service-health-issues ORGANIZATION_ID --issue-id ISSUE_ID` with the
+delegated token on stdin. This looks up that exact notice without enumerating the
+organization's other notices. Review the returned organization ID, user ID and
+`issue.revision` before attaching it. An unavailable notice can mean the account
+cannot see that ID.
+
 Pipe the same delegated user's token to `hermes kanban attach-service-health TASK_ID
 ORGANIZATION_ID USER_ID ISSUE_ID --revision REV --tenant TENANT` to pin a selected
 notice to a customer case. Use the account, organization, issue ID and revision from
