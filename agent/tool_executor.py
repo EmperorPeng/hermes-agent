@@ -49,6 +49,7 @@ from agent.inline_tool_executors import (
     tool_hook_ids,
 )
 from agent.message_metadata import stamp_data_use
+from agent.redaction.computer_use import is_screen_call, screen_action_receipt
 from agent.session_persistence import sync_rewritten_tool_rows
 from agent.tool_dispatch_helpers import (
     _NEVER_PARALLEL_TOOLS, _is_destructive_command, _append_subdir_hint_to_multimodal,
@@ -1057,7 +1058,7 @@ def _begin_tool_execution(agent, ref: _ToolCallRef, display_index: int | None) -
             print(f"  📞 {prefix}: {function_name}({list(display_args.keys())})")
             print(agent._wrap_verbose("Args: ", json.dumps(display_args, indent=2, ensure_ascii=False)))
         else:
-            print(f"  📞 {prefix}: {function_name}({list(function_args.keys())}) - {_preview(json.dumps(display_args, ensure_ascii=False), agent.log_prefix_chars)}")
+            print(f"  📞 {prefix}: {function_name}({list(display_args.keys())}) - {_preview(json.dumps(display_args, ensure_ascii=False), agent.log_prefix_chars)}")
 
     agent._current_tool = function_name
     agent._touch_activity(f"executing tool: {function_name}")
@@ -1103,11 +1104,11 @@ def _emit_tool_complete_and_risk(agent, ref: _ToolCallRef, result, risk_metadata
         )
 
 
-def _log_dispatch_exception(tool_name: str, exc: Exception, template: str) -> None:
-    if tool_name == "computer_use":
+def _log_dispatch_exception(ref: _ToolCallRef, exc: Exception, template: str) -> None:
+    if is_screen_call(ref.name, ref.args):
         logger.error("computer_use raised %s", type(exc).__name__)
     else:
-        logger.error(template, tool_name, exc, exc_info=True)
+        logger.error(template, ref.name, exc, exc_info=True)
 
 
 def _commit_tool_result(
@@ -1139,6 +1140,7 @@ def _commit_tool_result(
     from hermes_cli.observability.shared_metrics_harness import observe_tool_outcome
 
     observe_tool_outcome(agent, function_name, is_error)
+    screen_call = is_screen_call(function_name, function_args)
     if not (blocked or is_error):
         function_result = observe_onboarding_result(agent, function_name, function_args, function_result)
     if observed:
@@ -1147,7 +1149,7 @@ def _commit_tool_result(
                 function_name, function_args, function_result, failed=is_error, tool_call_id=tool_call_id,
             )
         if is_error:
-            detail = "[screen details omitted]" if function_name == "computer_use" else error_preview(function_result)
+            detail = "[screen details omitted]" if screen_call else error_preview(function_result)
             logger.warning("Tool %s returned error (%.2fs): %s", function_name, tool_duration, detail)
         elif success_log_chars is not None:
             logger.info("tool %s completed (%.2fs, %d chars)", function_name, tool_duration, success_log_chars)
@@ -1160,7 +1162,7 @@ def _commit_tool_result(
                 logging.debug("file-mutation verifier record failed: %s", _ver_err)
         if agent.verbose_logging:
             logging.debug("Tool %s completed in %.2fs", function_name, tool_duration)
-            if function_name != "computer_use":
+            if not screen_call:
                 _log_result = verbose_text(function_result)
                 logging.debug("Tool result (%d chars): %s", len(_log_result), _log_result)
 
@@ -1169,14 +1171,15 @@ def _commit_tool_result(
     agent._touch_activity(f"tool completed: {function_name} ({tool_duration:.1f}s){_status_suffix}")
 
     persisted_result = function_result
+    spill_name = "computer_use" if screen_call else function_name
     if _is_multimodal_tool_result(persisted_result):
         persisted_result = _persist_multimodal_text_parts(
-            persisted_result, function_name, tool_call_id, get_active_env(effective_task_id), budget,
+            persisted_result, spill_name, tool_call_id, get_active_env(effective_task_id), budget,
         )
     else:
         persisted_result = maybe_persist_tool_result(
             content=persisted_result,
-            tool_name=function_name,
+            tool_name=spill_name,
             tool_use_id=tool_call_id,
             env=get_active_env(effective_task_id),
             config=budget,
@@ -1218,10 +1221,11 @@ def _commit_tool_result(
     # Prepare presentation data before the append. The emitting completion callback
     # stays below the durability fence; raw tool/model content remains unchanged.
     prepare_metadata = getattr(agent, "tool_result_metadata_callback", None)
+    display_result = screen_action_receipt(function_result) if screen_call else function_result
     if not blocked and prepare_metadata:
         try:
             display_args = _redact_tool_args_for_display(function_name, function_args) or function_args
-            metadata = prepare_metadata(tool_call_id, function_name, display_args, function_result)
+            metadata = prepare_metadata(tool_call_id, function_name, display_args, display_result)
             if metadata:
                 tool_message["display_metadata"] = metadata
         except Exception as callback_error:
@@ -1236,11 +1240,11 @@ def _commit_tool_result(
         # reconstruct the result even if the UI bridge dies mid-projection.
         _safe_callback(
             agent.tool_progress_callback, "Tool progress",
-            "tool.completed", function_name, None, None, duration=tool_duration, is_error=is_error, result=function_result,
+            "tool.completed", function_name, None, None, duration=tool_duration, is_error=is_error, result=display_result,
         )
     if isinstance(function_result, str) and len(function_result) >= _LARGE_TOOL_RESULT_TRIM_CHARS:
         agent._trim_after_tool_batch = True
-    return persisted_result, function_result, tool_message.get("_tool_output_risk")
+    return persisted_result, display_result, tool_message.get("_tool_output_risk")
 
 
 def _persist_multimodal_text_parts(result: dict, tool_name: str, tool_call_id: str, env, budget: BudgetConfig) -> dict:
@@ -1443,13 +1447,13 @@ class _ConcurrentBatch:
             return _ToolOutcome(ref, result, duration, True, False)
         except Exception as tool_error:
             result = f"Error executing tool '{ref.name}': {tool_error}"
-            _log_dispatch_exception(ref.name, tool_error, "_invoke_tool raised for %s: %s")
+            _log_dispatch_exception(ref, tool_error, "_invoke_tool raised for %s: %s")
         duration = time.time() - start
         if not blocked and not dispatched:
             ref.emit_post(agent, result, duration_ms=int(duration * 1000))
         is_error, _ = _detect_tool_failure(ref.name, result)
         if is_error:
-            detail = "[screen details omitted]" if ref.name == "computer_use" else str(result)[:200]
+            detail = "[screen details omitted]" if is_screen_call(ref.name, ref.args) else str(result)[:200]
             logger.info("tool %s failed (%.2fs): %s", ref.name, duration, detail)
         else:
             result_chars = len(result) if isinstance(result, str) else len(str(result))
@@ -1871,7 +1875,7 @@ def _run_sequential_call(
         if dispatch.error_result is None:
             raise
         function_result = dispatch.error_result(tool_error)
-        _log_dispatch_exception(ref.name, tool_error, dispatch.error_log)
+        _log_dispatch_exception(ref, tool_error, dispatch.error_log)
         managed = _ManagedToolResult(result=function_result, args=ref.args, middleware_trace=ref.trace, blocked=False, dispatched=False)
     finally:
         if dispatch.is_delegate:
@@ -1927,7 +1931,8 @@ def _publish_sequential_result(agent, messages: list, ref: _ToolCallRef, managed
 
     _emit_tool_complete_and_risk(agent, ref, display_function_result, risk_metadata, managed.blocked)
     if _tool_progress_enabled(agent):
-        _print_tool_completed(agent, index, tool_duration, function_result)
+        printable = display_function_result if is_screen_call(ref.name, ref.args) else function_result
+        _print_tool_completed(agent, index, tool_duration, printable)
     return True
 
 

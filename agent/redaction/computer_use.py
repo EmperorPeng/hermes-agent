@@ -30,6 +30,13 @@ def is_computer_use_function(function: Any) -> bool:
                                           for entry in entries))
 
 
+def is_screen_call(name: str, args: Any) -> bool:
+    """Recognize screen calls before rendering display copies of arguments and results."""
+    return name == "computer_use" or (
+        name == "tool_call" and is_computer_use_function({"name": name, "arguments": args})
+    )
+
+
 def has_computer_use_context(messages: Any) -> bool:
     """Inspect call and result identities, including Responses input items and deferred tool calls."""
     from session_rules.turns import _tc_field
@@ -50,7 +57,7 @@ def has_computer_use_context(messages: Any) -> bool:
     return False
 
 
-def _action_receipt(content: Any) -> str:
+def screen_action_receipt(content: Any) -> str:
     """Keep only typed action evidence. Even an error or a window listing can contain screen text."""
     if isinstance(content, dict) and content.get("_multimodal"):
         content = content.get("action_result") or content.get("content")
@@ -79,7 +86,7 @@ def computer_use_storage_row(row: dict[str, Any], *, paired_name: str | None = N
     """Return a receipt for a computer-use result identified by its row or its paired call."""
     if row.get("role") != "tool" or "computer_use" not in (row.get("tool_name"), row.get("name"), paired_name):
         return row
-    stored = {**row, "tool_name": "computer_use", "content": _action_receipt(row.get("content"))}
+    stored = {**row, "tool_name": "computer_use", "content": screen_action_receipt(row.get("content"))}
     # These transient copies can accompany a live row sent to the shutdown recovery spool.
     stored.pop("_canonical_row", None)
     stored.pop("_canonical_content", None)
