@@ -88,11 +88,11 @@ def _linux_meminfo_text() -> str | None:
         return None
 
 
-def _linux_ram_from_meminfo(text: str) -> tuple[int, int] | None:
+def _linux_ram_from_meminfo(text: str, *, allow_memfree: bool = True) -> tuple[int, int] | None:
     """(total, available) from meminfo text, or None if it cannot be trusted.
 
     MemAvailable includes reclaimable page cache, which ``getconf _AVPHYS_PAGES``
-    counts as used. Kernels that omit MemAvailable fall back to MemFree. Zero is
+    counts as used. Budget callers can fall back to MemFree when MemAvailable is missing. Zero is
     a real available value — a missing-field check must not treat it as absent.
     """
     fields: dict[str, int] = {}
@@ -110,7 +110,7 @@ def _linux_ram_from_meminfo(text: str) -> tuple[int, int] | None:
         if "MemAvailable" in fields:
             available = fields["MemAvailable"]
         else:
-            available = fields.get("MemFree")
+            available = fields.get("MemFree") if allow_memfree else None
         if (
             total is None
             or total <= 0
@@ -143,11 +143,28 @@ def _windows_memory_status():
         return None
 
 
+def measured_ram_bytes(*, allow_memfree: bool = False) -> tuple[int, int] | None:
+    """Direct (total, available) physical RAM, without subprocesses or estimated values.
+
+    WSL reports the Linux guest's memory. MemFree alone excludes reclaimable cache,
+    so pressure decisions require MemAvailable. Budget estimates can opt into the fallback.
+    """
+    if sys.platform == "win32":
+        stat = _windows_memory_status()
+        if stat is not None and 0 <= stat.ullAvailPhys <= stat.ullTotalPhys and stat.ullTotalPhys > 0:
+            return stat.ullTotalPhys, stat.ullAvailPhys
+    elif sys.platform.startswith("linux"):
+        meminfo = _linux_meminfo_text()
+        if meminfo is not None:
+            return _linux_ram_from_meminfo(meminfo, allow_memfree=allow_memfree)
+    return None
+
+
 def _ram_bytes() -> tuple[int, int]:
     """(total, available) physical memory, cross-platform stdlib."""
-    stat = _windows_memory_status()
-    if stat is not None:
-        return stat.ullTotalPhys, stat.ullAvailPhys
+    measured = measured_ram_bytes(allow_memfree=True)
+    if measured is not None:
+        return measured
     try:
         if sys.platform == "darwin":
             # macOS getconf has no _PHYS_PAGES/_AVPHYS_PAGES (exit 64) — the POSIX branch would
@@ -168,12 +185,6 @@ def _ram_bytes() -> tuple[int, int]:
                 if pages > 0:
                     avail = pages * page
             return total, avail
-        if sys.platform.startswith("linux"):
-            meminfo = _linux_meminfo_text()
-            if meminfo is not None:
-                linux_ram = _linux_ram_from_meminfo(meminfo)
-                if linux_ram is not None:
-                    return linux_ram
         # POSIX
         page = int(_stdout("getconf", "PAGE_SIZE") or 4096)
         total = int(_stdout("getconf", "_PHYS_PAGES") or 0) * page

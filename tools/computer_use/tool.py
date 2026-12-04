@@ -834,12 +834,31 @@ def _permitted_follow_target(backend: ComputerUseBackend, frame: Optional[Captur
     return {"pid": target[0], "window_id": target[1], "app": app, "revision": revision}
 
 
+def _critical_capture_memory_pressure() -> bool:
+    """Use the gateway's critical tier only when physical memory was directly measured."""
+    if sys.platform != "win32" and not sys.platform.startswith("linux"):
+        return False
+    try:
+        from gateway.memory_status import PRESSURE_CRITICAL, classify_pressure
+        from hermes_cli.local_runtime.hardware import measured_ram_bytes
+        sample = measured_ram_bytes()
+    except (ImportError, OSError, UnicodeError):
+        return False
+    if sample is None:
+        return False
+    total, available = sample
+    return classify_pressure(available // 1024, total // 1024) == PRESSURE_CRITICAL
+
+
 def _maybe_follow_capture(backend: ComputerUseBackend, res: ActionResult, do_capture: bool,
                           fence: Callable[[], None] = lambda: None, session_id: Optional[str] = None) -> Any:
     # No follow-up capture after a failed action: a normal-looking screenshot would suggest success.
     if not do_capture or not res.ok:
         return _text_response(res)
     fence()
+    if _critical_capture_memory_pressure():
+        return json.dumps({**_action_payload(res), "follow_up_capture": "deferred",
+                           "follow_up_reason": "critical_memory_pressure"})
     try:
         target = _permitted_follow_target(backend)
     except Exception as exc:
