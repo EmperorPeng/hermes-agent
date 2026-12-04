@@ -47,6 +47,22 @@ def _schema(name: str, description: str, properties: dict[str, Any], required: l
     }
 
 
+KANBAN_DOCUMENT_STATUS_SCHEMA = _schema(
+    "kanban_document_status",
+    "Read an approved or submitted document review, its source versions, file status, producer findings and receipts. "
+    "A worker can read its own document or the exact review named by its production or quality assignment.",
+    {"task_id": _prop("string", _DESC_TASK_ID_DEFAULT), "review_event": _prop("integer", "Specific review event ID."),
+     "tenant": _prop("string", "Tenant for an orchestrator lookup. Defaults to the current tenant.")}, [])
+
+KANBAN_START_DOCUMENT_SCHEMA = _schema(
+    "kanban_start_document", "Start or find production for a signed DOCX plan. Read the plan with "
+    "kanban_document_status first and use its approval_event_id.",
+    {"task_id": _prop("string", "Approved document plan ID."),
+     "approval_event_id": _prop("integer", "The exact signed plan approval being acted on."),
+     "assignee": _prop("string", "Local profile assigned to produce the document."),
+     "tenant": _prop("string", "Plan tenant. Defaults to the current tenant.")},
+    ["task_id", "approval_event_id", "assignee"])
+
 KANBAN_TRACK_WORK_SCHEMA = _schema(
     "kanban_track_work",
     "Track a personal commitment when a message or record establishes who owns the action and what they agreed to do. "

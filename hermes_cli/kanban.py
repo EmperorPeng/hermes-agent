@@ -23,6 +23,7 @@ from hermes_cli import kanban_db_workspace as kbw
 from hermes_cli import kanban_db_notify as kbn
 from hermes_cli import kanban_swarm as ks
 from hermes_cli import kanban_workflow
+from hermes_cli.kanban_document_review import document_board_snapshot as _document_board_snapshot
 from hermes_cli.kanban_output import (
     _ATTACHMENT_FIELDS, _RUNS_RUN_FIELDS, _SHOW_RUN_FIELDS, _bulk_apply, _err,
     _fmt_counts, _fmt_task_line, _fmt_ts, _json_out, _obj_dict, _print_json,
@@ -1288,17 +1289,6 @@ def _cmd_record_document_draft(args: argparse.Namespace) -> int:
     with kbc.connect_closing() as conn:
         _print_json(record_draft(conn, args.task_id, args.attachment_id), ascii=True)
     return 0
-
-
-@contextlib.contextmanager
-def _document_board_snapshot():
-    import sqlite3
-
-    uri = kb.kanban_db_path().resolve().as_uri() + "?mode=ro"
-    with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
-        conn.execute("BEGIN")
-        yield conn
 
 
 def _cmd_find_project_documents(args: argparse.Namespace) -> int:

@@ -39,7 +39,7 @@ def assign_quality_review(conn, task_id, run_id, producer_run_id, manifest):
     body = (
         f"Independently review DOCX attachment {output['attachment_id']} on production card {task_id} "
         f"for review event {review_id}. Its SHA-256 is {output['sha256']}. Check the file against the "
-        f"signed plan and references on {plan_id}. Use kanban document-status on the production card "
+        f"signed plan and references on {plan_id}. Use kanban_document_status on the production card "
         "to identify each input and its version. Open the saved output and record what you observe. "
         "Inspect all pages of the PDF referenced by document-status if the producer supplied render evidence. "
         "Otherwise use the microsoft-office docx_render.py helper with --sha256 set to the assigned hash. "

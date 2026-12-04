@@ -1139,6 +1139,7 @@ NO_EFFECT_TOOL_NAMES = frozenset({
     "web_extract", "web_search", "vision_analyze", "browser_snapshot",
     "browser_get_images", "browser_console", "read_terminal", "read_window_below",
     "kanban_show", "kanban_list", "kanban_attachments", "kanban_work_brief",
+    "kanban_document_status",
 })
 
 
