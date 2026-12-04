@@ -394,6 +394,7 @@ _SPECS = [
     _cmd("document-status", [_TASK_ID, _arg("--review-event", type=int, help="Earlier review event ID (default: latest)"),
          _arg("--check-teams-sources", action="store_true", help="Compare selected Teams transcript contents (delegated Graph token on stdin)"),
          _arg("--saved-directory", help="Reopen the signed DOCX saved to this project folder and report its current state"),
+         _arg("--saved-event", type=int, help="Reopen the project DOCX at the exact URI recorded in this save event"),
          _arg("--versioned", action="store_true", help="With --saved-directory, inspect the versioned final copy"),
          _arg("--source-directory", help="Compare imported originals inside this local project directory and list dependent outputs"),
          _arg("--check-drive-sources", action="store_true", help="Compare Microsoft 365 item eTags using a delegated Graph token on stdin"),

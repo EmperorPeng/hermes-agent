@@ -81,19 +81,19 @@ def save_document(conn, task_id: str, directory: str | None, *, project_route: b
         _publish(path, data)
         uri = path.as_uri()
         existing = conn.execute(
-            "SELECT payload FROM task_events WHERE task_id=? AND kind='document_saved' "
+            "SELECT id,payload FROM task_events WHERE task_id=? AND kind='document_saved' "
             "AND json_extract(payload,'$.approval_event_id')=? AND json_extract(payload,'$.uri')=?",
             (task_id, binding["approval_event_id"], uri),
         ).fetchone()
         if existing:
-            return json.loads(existing[0])
-        receipt = {**binding, "output": expected, "uri": uri}
+            return {**json.loads(existing[1]), "save_event_id": existing[0]}
+        receipt = {**binding, "output": expected, "uri": uri, "path_style": "windows" if os.name == "nt" else "posix"}
         if versioned:
             receipt.update(version_kind="final", published_filename=path.name)
         if filing:
             receipt["filing"] = filing
         kb._append_event(conn, task_id, "document_saved", receipt)
-        return receipt
+        return {**receipt, "save_event_id": conn.execute("SELECT last_insert_rowid()").fetchone()[0]}
 
 
 def reopen_project_copy(review: dict, directory: str, *, versioned: bool = False) -> dict:
@@ -117,6 +117,48 @@ def reopen_project_copy(review: dict, directory: str, *, versioned: bool = False
                     and item["output"] == output), None)
     if receipt is None:
         return {"status": "not_saved", "uri": uri}
+    return _inspect_copy(output, path)
+
+
+def receipt_review_event(conn, task_id, save_event, review_event):
+    row = conn.execute("SELECT json_extract(payload,'$.review_event_id') FROM task_events "
+                       "WHERE id=? AND task_id=? AND kind='document_saved'", (save_event, task_id)).fetchone()
+    if not row or type(row[0]) is not int or (review_event is not None and row[0] != review_event):
+        raise ValueError("Choose a save event recorded for this card and review")
+    return row[0]
+
+
+def reopen_receipt(review, event_id):
+    from urllib.parse import urlsplit
+    from urllib.request import url2pathname
+
+    receipt = next((r for r in review["saved_copies"] if r["save_event_id"] == event_id), None)
+    output = next((e["expected"] for e in review["files"] if e["role"] == "output"), None)
+    if (not receipt or not output or not review["approval_event_id"] or receipt["output"] != output
+            or receipt["approval_event_id"] != review["approval_event_id"]
+            or receipt["task_id"] != review["task_id"] or receipt["review_event_id"] != review["review_event_id"]):
+        raise ValueError("The save event does not identify the signed output of this review")
+    uri = receipt["uri"]
+    try:
+        parts = urlsplit(uri)
+        path_style = "windows" if os.name == "nt" else "posix"
+        if receipt.get("path_style", path_style) != path_style:
+            raise ValueError("Open the receipt on a host that supports its recorded path format")
+        if parts.scheme != "file" or parts.query or parts.fragment or (parts.netloc and os.name != "nt"):
+            raise ValueError("The recorded URI is not a file location for this host")
+        # Windows records local drives and UNC shares differently in file URIs.
+        raw = ("//" + parts.netloc if parts.netloc else "") + parts.path
+        path = Path(url2pathname(raw))
+        expected = _published_filename(output, review["review_event_id"], receipt.get("version_kind") == "final")
+        if not path.is_absolute() or path.as_uri() != uri or path.name != expected or ".." in path.parts:
+            raise ValueError("The recorded file location does not identify the published DOCX on this host")
+    except (OSError, UnicodeError, ValueError) as exc:
+        return {"status": "unavailable", "uri": uri, "error": str(exc)}
+    return _inspect_copy(output, path)
+
+
+def _inspect_copy(output, path):
+    uri = path.as_uri()
     result = {"uri": uri, "expected_sha256": output["sha256"], "expected_size": output["size"]}
     try:
         if path.is_symlink():
