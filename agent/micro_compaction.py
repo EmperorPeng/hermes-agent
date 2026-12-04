@@ -11,6 +11,7 @@ import logging
 import time
 from typing import Any, Dict, List, Optional
 
+from agent.adele_model_policy import ModelRouteDenied, local_model_scope
 from agent.compaction_events import publish_micro
 from agent.context_compressor_telemetry import _safe_int
 from agent.conversation_compression_scaffolding import is_user_role_scaffolding
@@ -151,8 +152,10 @@ class MicroCompactionMixin:
             })
 
         try:
-            with aux_interrupt_protection():
+            with local_model_scope(), aux_interrupt_protection():
                 response = call_llm(**call_kwargs)
+        except ModelRouteDenied:
+            raise  # Deferral keeps this exchange eligible once a local route becomes available.
         except Exception as exc:
             logger.info("micro-summarization call failed: %s", exc)
             return None
@@ -214,10 +217,13 @@ class MicroCompactionMixin:
         # Empty base turns the merge prompt into a rewrite-compactly instruction.
         self._micro_compact_rolling_summary = ""
         self._micro_language_ref = self._micro_language_reference(messages)
-        fresh_summary = self._micro_summarize_one(old_summary)
-        self._micro_compact_rolling_summary = fresh_summary or old_summary
+        try:
+            fresh_summary = self._micro_summarize_one(old_summary)
+        finally:
+            self._micro_compact_rolling_summary = old_summary
         if not fresh_summary:
             return False
+        self._micro_compact_rolling_summary = fresh_summary
         # Rewrite only the newest MICRO marker (resume rehydrates from it); a batch marker holds
         # history we lack.
         entry = next((e for e in reversed(messages) if _is_micro_marker(e)), None)
@@ -295,7 +301,11 @@ class MicroCompactionMixin:
         if self._needs_defrag():
             _marker = next((e for e in reversed(messages) if _is_micro_marker(e)), None)
             _pre_marker = dict(_marker) if _marker is not None else None
-            defragged = self._defrag_rolling_summary(messages)
+            try:
+                defragged = self._defrag_rolling_summary(messages)
+            except ModelRouteDenied:
+                _telemetry("local_route_deferred", messages, tokens_after=_tokens_before)
+                return messages
             if defragged and not self._sync_micro_compact_to_db(
                 messages, held=_held, start_watermark=_start_watermark,
             ):
@@ -319,7 +329,11 @@ class MicroCompactionMixin:
         exchange_text = self._serialize_for_summary(exchange)
         _exchange_tokens = estimate_tokens_rough(exchange_text)
         self._micro_language_ref = self._micro_language_reference(messages)
-        updated_summary = self._micro_summarize_one(exchange_text)
+        try:
+            updated_summary = self._micro_summarize_one(exchange_text)
+        except ModelRouteDenied:
+            _telemetry("local_route_deferred", messages, tokens_after=_tokens_before, exchange_tokens=_exchange_tokens)
+            return messages
         if updated_summary is None:
             _outcome = self._record_micro_failure(exchange_start, exchange_end)
             _telemetry(_outcome, messages, tokens_after=_tokens_before, exchange_tokens=_exchange_tokens)
