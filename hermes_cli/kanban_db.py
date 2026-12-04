@@ -2437,6 +2437,7 @@ def settle_fleet_stopped_claim(
 def claim_task(
     conn: sqlite3.Connection, task_id: str, *, ttl_seconds: Optional[int] = None,
     claimer: Optional[str] = None, expect_assignee: Optional[str] = None,
+    dispatch_selection: Optional[dict] = None,
 ) -> Optional[Task]:
     """Atomically transition ``ready -> running``.
 
@@ -2461,7 +2462,9 @@ def claim_task(
         _reclaim_dangling_run(
             conn, task_id, statuses=("ready",), now=now, note="invariant recovery on re-claim",
         )
-        run_id = _claim_and_open_run(conn, task_id, "ready", lock, expires, now, expect_assignee=expect_assignee)
+        selection = {"dispatch_selection": dispatch_selection} if dispatch_selection is not None else None
+        run_id = _claim_and_open_run(conn, task_id, "ready", lock, expires, now, event_extra=selection,
+                                     expect_assignee=expect_assignee)
         if run_id is None:
             return None
         claimed = get_task(conn, task_id)
@@ -2472,6 +2475,7 @@ def claim_task(
 def claim_review_task(
     conn: sqlite3.Connection, task_id: str, *, ttl_seconds: Optional[int] = None,
     claimer: Optional[str] = None, expect_assignee: Optional[str] = None,
+    dispatch_selection: Optional[dict] = None,
 ) -> Optional[Task]:
     """Atomic ``review -> running`` (None when lost). Parents are re-checked
     (one may have reopened meanwhile) and a NEW run tracks the reviewer
@@ -2494,8 +2498,11 @@ def claim_review_task(
                     {"reason": "parent_reopened", "source_status": "review"},
                 )
             return None
+        details = {"source_status": "review"}
+        if dispatch_selection is not None:
+            details["dispatch_selection"] = dispatch_selection
         run_id = _claim_and_open_run(
-            conn, task_id, "review", lock, expires, now, event_extra={"source_status": "review"},
+            conn, task_id, "review", lock, expires, now, event_extra=details,
             expect_assignee=expect_assignee)
         if run_id is None:
             return None
