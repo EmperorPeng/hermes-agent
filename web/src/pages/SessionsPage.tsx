@@ -1441,7 +1441,7 @@ export default function SessionsPage() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `session-${id}.json`;
+        a.download = `session-${Date.now()}.json`;
         a.click();
         URL.revokeObjectURL(url);
       } catch {

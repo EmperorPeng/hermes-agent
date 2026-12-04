@@ -1295,7 +1295,7 @@ sessions:
 `max_export_messages` applies per session to the JSON/JSONL backup (`hermes sessions export`,
 `sessions export` in `hermes console`, and `/save json` in the CLI, messaging, TUI and Desktop). It counts every stored row, archived included, because
 the backup holds all of them. A heavily compacted session with a small live tail can still exceed it.
-The dashboard Sessions page's Export action streams the rows instead and is not capped.
+The dashboard Sessions page streams filtered metadata and messages in pages of 500 rows and does not use this cap. Its download filename uses a timestamp.
 
 `max_resume_messages` bounds **what the resume actually loads**, not the whole
 history of the conversation:

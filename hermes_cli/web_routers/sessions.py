@@ -1014,6 +1014,9 @@ def _compact_json(obj) -> str:
 @manage_router.get("/api/sessions/{session_id}/export")
 async def export_session_endpoint(session_id: str, profile: Optional[str] = None):
     """Stream a single session (metadata + messages) as JSON."""
+    from agent.runtime_scope import bind_profile_scope
+    from hermes_cli.session_export import prepare_session_export
+
     def _prepare_export(store):
         sid = _resolve_session_id(store, session_id)
         record = store.sessions.get(sid) if sid else None
@@ -1027,7 +1030,13 @@ async def export_session_endpoint(session_id: str, profile: Optional[str] = None
 
     def _stream_export():
         with _profile_store(profile, read_only=True) as store:
-            yield _compact_json(session)[:-1] + ',"messages":['
+            def project(record):
+                # A stream can resume on another worker. Release profile context before yielding.
+                scope = bind_profile_scope(store.scope.profile_dir, hydrate_secrets=False) if profile else contextlib.nullcontext()
+                with scope:
+                    return prepare_session_export(record)
+
+            yield _compact_json(project(session))[:-1] + ',"messages":['
             # Keyset pagination (id > last_seen): O(n) total over the
             # transcript, vs OFFSET's O(n²) on huge sessions. Every row with its
             # active/compacted flags, so re-importing restores compacted history as archived.
@@ -1035,7 +1044,8 @@ async def export_session_endpoint(session_id: str, profile: Optional[str] = None
             while True:
                 messages = [row.as_wire_row() for row in store.messages.read_transcript(
                     sid, TranscriptRead(view=TranscriptView.ALL, limit=500, after_id=last_id))]
-                for message in messages:
+                safe_messages = project({"messages": messages})["messages"]
+                for message in safe_messages:
                     yield ("" if first else ",") + _compact_json(message)
                     first = False
                 last_id = messages[-1].get("id") if len(messages) == 500 else None
