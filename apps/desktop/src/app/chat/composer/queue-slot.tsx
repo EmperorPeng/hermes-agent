@@ -9,8 +9,9 @@ import { $activeSessionId, $selectedStoredSessionId } from '@/store/session'
 import { $sessionStates, $sessionTiles, storedSessionIdForRuntimeId } from '@/store/session-states'
 
 import type { QueueEditState } from './composer-utils'
-import { cancelQueuedPrompt, discardLostPrompt, steerQueuedPrompt } from './discard-lost-prompt'
+import { steerQueuedPrompt } from './discard-lost-prompt'
 import { QueuePanel } from './queue-panel'
+import { withdrawQueueCard } from './queue-withdrawal'
 
 export interface ComposerQueueSlotInputs {
   activeQueueSessionKey: null | string
@@ -94,13 +95,8 @@ export function renderComposerQueueSlot({
         // A server-owned row is an admission in the authority's FIFO, not local state: Delete
         // withdraws it there (a lost `unknown` turn is acknowledged, exactly like Discard). The
         // pending fanout then retires the card; a local removal here would only hide live work.
-        if (serverStatus && gateway) {
-          const withdraw = serverStatus === 'unknown' ? discardLostPrompt : cancelQueuedPrompt
-
-          withdraw(sessionId, activeQueueSessionKey, id, gateway.request.bind(gateway)).catch((error: unknown) =>
-            notifyError(error, t.composer.queueCancelFailed)
-          )
-
+        if (serverStatus) {
+          void withdrawQueueCard(gateway, activeQueueSessionKey, sessionId, id, serverStatus === 'unknown', t.composer)
           return
         }
 
@@ -115,9 +111,7 @@ export function renderComposerQueueSlot({
               // from the queue once the acknowledgement commits. Canonical
               // local sessions key the queue by their own session id, so the
               // stored key stands in when the runtime id is not bound yet.
-              discardLostPrompt(sessionId, activeQueueSessionKey, id, gateway.request.bind(gateway)).catch(
-                (error: unknown) => notifyError(error, t.composer.queueLostDiscard)
-              )
+              void withdrawQueueCard(gateway, activeQueueSessionKey, sessionId, id, true, t.composer)
             }
           : undefined
       }
