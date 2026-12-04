@@ -259,19 +259,29 @@ def correct_source(conn, task_id, change, tenant=None, *, allow_nested=False):
         return {"result": "corrected", "task_id": destination, "revision": revision}
 
 
-def briefing(conn, *, tenant=None, horizon_hours=24, now=None, history_days=None, include_projects=False):
+def briefing(conn, *, tenant=None, horizon_hours=24, now=None, history_days=None, include_projects=False,
+             explain_task=None, suggestion_key=None):
     from hermes_cli.kanban_work_documents import suggestion
     horizon = _integer(horizon_hours, "horizon_hours", 1, 24 * 366) * 3600
     if history_days is not None:
         _integer(history_days, "history_days", 1, 366)
+    if suggestion_key is not None:
+        if explain_task is None:
+            raise ValueError("Choose a task to explain with the suggestion key")
+        if (not isinstance(suggestion_key, str) or len(suggestion_key) != 64
+                or any(char not in "0123456789abcdef" for char in suggestion_key)):
+            raise ValueError("Use the exact suggestion key from the alert")
+    if explain_task is not None and (not isinstance(explain_task, str) or not explain_task.strip() or history_days is not None):
+        raise ValueError("Choose one task ID for a current explanation, or omit it for a history report")
     now = int(time.time()) if now is None else now
     owner = _owner()
     rows = conn.execute(
         "SELECT t.id, t.title, t.status, t.assignee, t.priority AS importance, t.operator_review, c.category, c.urgency, "
         "c.due_at, c.estimate_minutes, c.awaiting_reply_from, EXISTS(SELECT 1 FROM task_commitment_sources s "
         "WHERE s.task_id=t.id) AS has_source FROM tasks t JOIN task_commitments c ON c.task_id=t.id "
-        "WHERE c.owner=? AND COALESCE(t.tenant,'')=? AND t.status NOT IN ('done','archived') ORDER BY t.id",
-        (owner, tenant or ""),
+        "WHERE c.owner=? AND COALESCE(t.tenant,'')=? AND t.status NOT IN ('done','archived')"
+        + (" AND t.id=?" if explain_task is not None else "") + " ORDER BY t.id",
+        (owner, tenant or "", explain_task) if explain_task is not None else (owner, tenant or ""),
     )
     work = []
     for row in rows:
@@ -298,11 +308,16 @@ def briefing(conn, *, tenant=None, horizon_hours=24, now=None, history_days=None
         if row["status"] == "triage":
             flags.append("needs_clarification")
         item["flags"] = flags
+        if explain_task is not None:
+            from hermes_cli.kanban_attention import explain
+            return explain(conn, item, tenant, horizon_hours, now, suggestion_key)
         if document := suggestion(conn, item, tenant):
             item["document_suggestion"] = document
         deadline_risk = 0 if "overdue" in flags else 1 if "insufficient_time" in flags else 2 if "due_soon" in flags else 3
         order = (deadline_risk, -row["importance"], -row["urgency"], due if due is not None else float("inf"), row["id"])
         work.append((order, item))
+    if explain_task is not None:
+        return {"state": "not_available", "task_id": explain_task}
     result = {"as_of": datetime.fromtimestamp(now, timezone.utc).isoformat(), "horizon_hours": horizon_hours,
               "tenant": tenant, "items": [item for _, item in sorted(work, key=lambda pair: pair[0])]}
     from hermes_cli.kanban_work_research import for_work

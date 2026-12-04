@@ -130,6 +130,8 @@ KANBAN_WORK_BRIEF_SCHEMA = _schema(
     "deadlines at risk given estimated effort, outstanding replies, operator approvals and proposed document drafts.",
     {"tenant": _prop("string", "Customer or project namespace."),
      "horizon_hours": _prop("integer", "Upcoming deadline window in hours. Defaults to 24."),
+     "explain_task": _prop("string", "For a follow-up question, explain the selected open card's deadline, flags and last recorded alert."),
+     "suggestion_key": _prop("string", "Optional exact alert key to explain together with explain_task."),
      "history_days": _prop("integer", "Optional lookback (1-366 days) for repeated titles, closure timing and block events.")}, [],
 )
 

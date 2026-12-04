@@ -880,7 +880,8 @@ def _handle_work_brief(args: dict, **kw) -> str:
     with _board(args.get("board")) as (_, conn):
         conn.execute("BEGIN")
         return _ok(**briefing(conn, tenant=tenant, horizon_hours=args.get("horizon_hours", 24),
-                              history_days=args.get("history_days"), include_projects=True))
+                              history_days=args.get("history_days"), include_projects=True,
+                              explain_task=args.get("explain_task"), suggestion_key=args.get("suggestion_key")))
 
 
 @_kanban_handler("kanban_prepare_work_document")

@@ -906,6 +906,16 @@ Two watchers at that time share the same receipt. A crash between flushing the
 line and committing the receipt can repeat it. Both kinds of line stay in the
 operator terminal.
 
+To ask why a card was flagged, give Adèle the card ID from the briefing or alert.
+The chat tool `kanban_work_brief` accepts `explain_task` and an optional
+`suggestion_key`. From a terminal, use
+`hermes kanban work-brief --tenant sales --explain-task TASK_ID` and optionally
+`--suggestion-key KEY`. It returns the open card's current deadline, remaining
+seconds, estimated effort, priority, presence and risk flags. A separate record
+gives the time, reason and presence when a matching alert was last presented.
+An empty presentation record means the board has no such receipt. Reading the
+explanation leaves feedback, delivery receipts and the task untouched.
+
 The default upcoming window is 24 hours, with a 15-minute gap between alerts. Adjust these
 with `--hours` and `--gap-minutes`. The board-change check defaults to 30 seconds
 (`--interval`). These are operating defaults. Existing deadlines and approval decisions
