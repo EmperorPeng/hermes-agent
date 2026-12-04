@@ -20,7 +20,7 @@ import {
   applyVoiceStopPhraseFromConfig
 } from './voice-prefs'
 
-it('keeps the desktop toggle local across config refreshes', async () => {
+it('keeps the desktop toggle local even when storage is unavailable', async () => {
   for (const fails of [false, true]) {
     for (const enabled of [false, true]) {
       localStorage.clear()
@@ -38,7 +38,6 @@ it('keeps the desktop toggle local across config refreshes', async () => {
 
       try {
         await prefs.setAutoSpeakReplies(enabled)
-        prefs.applyAutoSpeakFromConfig({ voice: { auto_tts: !enabled } })
         expect(prefs.$autoSpeakReplies.get()).toBe(enabled)
         expect(saveHermesConfig).not.toHaveBeenCalled()
         expect(localStorage.getItem('hermes.desktop.autoSpeakReplies')).toBe(fails ? null : String(enabled))
@@ -49,31 +48,16 @@ it('keeps the desktop toggle local across config refreshes', async () => {
   }
 })
 
-it('migrates the legacy preference once, not on every refresh', async () => {
-  for (const fails of [false, true]) {
-    for (const enabled of [false, true]) {
-      localStorage.clear()
-      vi.resetModules()
-      const prefs = await import('./voice-prefs')
-      const write = vi.spyOn(localStorage, 'setItem')
-
-      if (fails) {
-        write.mockImplementation(() => {
-          throw new DOMException('Denied', 'SecurityError')
-        })
-      }
-
-      try {
-        prefs.applyAutoSpeakFromConfig(null)
-        expect(localStorage.getItem('hermes.desktop.autoSpeakReplies')).toBeNull()
-        prefs.applyAutoSpeakFromConfig({ voice: { auto_tts: enabled } })
-        prefs.applyAutoSpeakFromConfig({ voice: { auto_tts: !enabled } })
-        expect(prefs.$autoSpeakReplies.get()).toBe(enabled)
-        expect(localStorage.getItem('hermes.desktop.autoSpeakReplies')).toBe(fails ? null : String(enabled))
-      } finally {
-        write.mockRestore()
-      }
-    }
+it('accepts a previous explicit choice and discards a legacy Gateway default', async () => {
+  const key = 'hermes.desktop.autoSpeakReplies'
+  for (const provisional of [true, false]) {
+    localStorage.clear()
+    localStorage.setItem(key, 'true')
+    if (provisional) { localStorage.setItem('hermes:ui-preferences:provisional', JSON.stringify([key])) }
+    vi.resetModules()
+    const prefs = await import('./voice-prefs')
+    expect(prefs.$autoSpeakReplies.get()).toBe(!provisional)
+    expect(localStorage.getItem(key)).toBe(String(!provisional))
   }
 })
 
@@ -92,9 +76,6 @@ it('turning read-aloud off in another window stops this one (Discord: the off to
   )
   expect(prefs.$autoSpeakReplies.get()).toBe(false)
 
-  // ...and a later config refresh still does not turn it back on.
-  prefs.applyAutoSpeakFromConfig({ voice: { auto_tts: true } })
-  expect(prefs.$autoSpeakReplies.get()).toBe(false)
 })
 
 describe('applyVoiceStopPhraseFromConfig', () => {

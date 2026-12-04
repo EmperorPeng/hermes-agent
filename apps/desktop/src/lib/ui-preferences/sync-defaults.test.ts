@@ -122,35 +122,30 @@ it('a fresh browser’s translucency default never replaces native’s custom tr
   expect(readUiPreferences(file).values[TRANSLUCENCY]).toBe(custom)
 })
 
-it('a fresh browser’s auto-speak migration never replaces native’s choice, across a browser reload too', async () => {
+it('a fresh text-only browser preserves the native read-aloud choice across reloads', async () => {
   const file = storeFile()
 
-  const migrate = async () => {
-    const prefs = await import('@/store/voice-prefs')
-    prefs.applyAutoSpeakFromConfig({ voice: { auto_tts: false } })
-  }
+  const open = async () => { await import('@/store/voice-prefs') }
 
-  ;(await load(file, migrate)).stop()
-  // The reload finds its migrated value already in localStorage.
-  ;(await load(file, migrate)).stop()
-  expect(window.localStorage.getItem(AUTO_SPEAK)).toBe('false')
+  ;(await load(file, open)).stop()
+  ;(await load(file, open)).stop()
+  expect(window.localStorage.getItem(AUTO_SPEAK)).toBeNull()
 
   becomeNative({ [AUTO_SPEAK]: 'true' })
-  const native = await load(file, migrate)
+  const native = await load(file, open)
   native.stop()
 
   expect(window.localStorage.getItem(AUTO_SPEAK)).toBe('true')
   expect(readUiPreferences(file).values[AUTO_SPEAK]).toBe('true')
 })
 
-it('a migrated auto-speak value stays put here while the store lacks it, and a real choice is shared', async () => {
+it('a legacy Gateway choice stays silent locally until a real choice is shared', async () => {
   const file = storeFile()
-  becomeNative({ [THEME]: 'nous' })
+  becomeNative({ [THEME]: 'nous', [AUTO_SPEAK]: 'true', 'hermes:ui-preferences:provisional': JSON.stringify([AUTO_SPEAK]) })
   const choose: { autoSpeak?: (enabled: boolean) => Promise<void> } = {}
 
   const native = await load(file, async () => {
     const prefs = await import('@/store/voice-prefs')
-    prefs.applyAutoSpeakFromConfig({ voice: { auto_tts: true } })
     choose.autoSpeak = prefs.setAutoSpeakReplies
   })
 
@@ -158,7 +153,7 @@ it('a migrated auto-speak value stays put here while the store lacks it, and a r
   await writeUiPreferences(file, { values: { [THEME]: 'mono' } })
   native.push()
   await tick()
-  expect(window.localStorage.getItem(AUTO_SPEAK)).toBe('true')
+  expect(window.localStorage.getItem(AUTO_SPEAK)).toBe('false')
   expect(readUiPreferences(file).values).toEqual({ [THEME]: 'mono' })
 
   await choose.autoSpeak?.(false)
