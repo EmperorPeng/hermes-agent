@@ -302,11 +302,13 @@ def register_control_verbs(server, home: Path) -> None:
                 draft = read_completion_proposal(root, policy["fleet_id"], params["board"], params["task_id"], key_id)
                 return {"state": "available", "proposal": draft, **identity}
             task = read_task_status(root, policy["fleet_id"], params["board"], params["task_id"])
-            if task and policy.get("meeting_candidates"):
-                from hermes_cli.kanban_desktop_meeting_times import available_profile as meetings_profile
-                profile = meetings_profile(root, home, policy, params["board"], params["task_id"])
-                if profile is not None:
-                    task["desktop_meeting_candidates_profile"] = profile
+            if task:
+                from hermes_cli.kanban_desktop_card_scope import available_profile
+                for scope in ("meeting_candidates", "card_approval_history"):
+                    if policy.get(scope):
+                        profile = available_profile(root, home, policy[scope], params["board"], params["task_id"])
+                        if profile is not None:
+                            task[f"desktop_{scope}_profile"] = profile
             if task and policy.get("document_passage_search"):
                 from hermes_cli.kanban_desktop_project_records import available_profile as records_profile
                 profile = records_profile(root, home, policy, params["board"], params["task_id"])
@@ -380,6 +382,22 @@ def register_control_verbs(server, home: Path) -> None:
         try:
             return {"state": "available", **params, **read(root, home, policy, params)}
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, sqlite3.Error):
+            return {"state": "unavailable", "fleet_id": policy["fleet_id"], "request_id": params["request_id"]}
+
+    def card_approval_history(params, _peer):
+        from hermes_cli.adele_control import valid_history_cursor, valid_status_request_id, valid_task_target
+        from hermes_cli.kanban_desktop_card_approvals import read
+        if (set(params) != {"fleet_id", "request_id", "board", "task_id", "profile", "cursor"}
+                or not valid_task_target(params["board"], params["task_id"]) or not valid_status_request_id(params["request_id"])
+                or not valid_history_cursor(params["cursor"])):
+            raise ValueError("Invalid card approval history request")
+        root = fleet_root()
+        policy = _trusted_policy(root)
+        if params["fleet_id"] != policy["fleet_id"]:
+            return {"state": "unavailable", "code": "target_unverified"}
+        try:
+            return {"state": "available", **params, **read(root, home, policy, params)}
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError, sqlite3.Error):
             return {"state": "unavailable", "fleet_id": policy["fleet_id"], "request_id": params["request_id"]}
 
     def document_control(params, *, publish):
@@ -535,6 +553,7 @@ def register_control_verbs(server, home: Path) -> None:
         return result
 
     server.private_handlers.update({
+        "adele-card-approval-history": card_approval_history,
         "adele-card-meeting-candidates": meeting_candidates,
         "adele-card-project-records": card_project_records,
         "adele-work-measurements": lambda params, peer: work_brief(params, peer, measurements=True),
