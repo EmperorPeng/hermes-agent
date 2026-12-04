@@ -26,6 +26,9 @@ from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.oxml.ns import qn
+from docx.text.run import Run
 
 from docx_common import iter_all_paragraphs, replace_in_paragraph
 
@@ -66,12 +69,60 @@ def _open_template(path):
         return Document(document)
 
 
+def fill_content_controls(doc, values):
+    """Fill explicitly named plain-text controls in the document and its linked header/footer parts."""
+    if not isinstance(values, dict) or any(not key or not isinstance(value, str) for key, value in values.items()):
+        raise ValueError("Supply a JSON object mapping Word control tags to text")
+    counts = dict.fromkeys(values, 0)
+    parts = [doc.part]
+    parts.extend(rel.target_part for rel in doc.part.rels.values()
+                 if not rel.is_external and rel.reltype in (RT.HEADER, RT.FOOTER))
+    for part in dict.fromkeys(parts):
+        for control in part.element.iter(qn("w:sdt")):
+            props = control.find(qn("w:sdtPr"))
+            tag = props.find(qn("w:tag")) if props is not None else None
+            key = tag.get(qn("w:val")) if tag is not None else None
+            if key not in values:
+                continue
+            text_type = props.find(qn("w:text"))
+            containers = [control, *control.iterancestors(qn("w:sdt"))]
+            properties = [node.find(qn("w:sdtPr")) for node in containers]
+            locks = [node.find(qn("w:lock")) for node in properties if node is not None]
+            if (text_type is None or any(node is not None and node.find(qn("w:dataBinding")) is not None
+                                         for node in properties)
+                    or any(lock is not None and lock.get(qn("w:val")) in ("contentLocked", "sdtContentLocked")
+                           for lock in locks)):
+                raise ValueError(f"Control {key!r} requires an editable, unbound plain-text field")
+            value = values[key].replace("\r\n", "\n").replace("\r", "\n")
+            if "\n" in value and text_type.get(qn("w:multiLine")) not in ("1", "true", "on"):
+                raise ValueError(f"Control {key!r} accepts a single line")
+            content = control.find(qn("w:sdtContent"))
+            children = list(content) if content is not None else []
+            if len(children) == 1 and children[0].tag == qn("w:p"):
+                children = [node for node in children[0] if node.tag != qn("w:pPr")]
+            allowed = {qn(name) for name in ("w:rPr", "w:t", "w:tab", "w:br", "w:cr")}
+            if (not children or any(node.tag != qn("w:r") or any(child.tag not in allowed for child in node)
+                                    for node in children)):
+                raise ValueError(f"Control {key!r} contains structured content that needs editing in Word")
+            for index, run in enumerate(children):
+                Run(run, None).text = value if index == 0 else ""
+            placeholder = props.find(qn("w:showingPlcHdr"))
+            if placeholder is not None:
+                props.remove(placeholder)
+            counts[key] += 1
+    missing = [key for key, count in counts.items() if count == 0]
+    if missing:
+        raise ValueError("The template is missing named controls: " + ", ".join(missing))
+    return counts
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="Fill {{token}} placeholders in a .docx from JSON.")
     ap.add_argument("template", help="input DOCX or DOTX with {{tokens}}")
     ap.add_argument("values", help="JSON file of token -> value")
     ap.add_argument("output", help="output .docx path")
+    ap.add_argument("--content-controls", help="JSON mapping of Word plain-text control tags to values")
     ap.add_argument("--strict", action="store_true",
                     help="fail if any token remains unfilled")
     args = ap.parse_args()
@@ -96,9 +147,15 @@ def main() -> int:
 
     remaining = sorted({m for para in iter_all_paragraphs(doc)
                         for m in TOKEN_RE.findall(para.text)})
+    controls = None
+    if args.content_controls:
+        with open(args.content_controls, encoding="utf-8") as stream:
+            controls = fill_content_controls(doc, json.load(stream))
     doc.save(args.output)
     result = {"ok": True, "output": args.output, "filled": filled,
               "unfilled_tokens": remaining}
+    if controls is not None:
+        result["filled_controls"] = controls
     if args.strict and remaining:
         result["ok"] = False
         print(json.dumps(result, ensure_ascii=False))
