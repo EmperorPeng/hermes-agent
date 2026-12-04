@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import io
 import json
@@ -27,10 +28,18 @@ def _read_docx(data: bytes, *, form_policy=None, template=False) -> None:
 
     try:
         with ZipFile(io.BytesIO(data)) as package:
-            def xml(name: str):
+            names = Counter(package.namelist())
+            form_bytes = 0
+
+            def xml(name: str, *, form_part=False):
+                nonlocal form_bytes
                 part = package.getinfo(name)
-                if part.file_size > KANBAN_ATTACHMENT_MAX_BYTES or package.namelist().count(name) != 1:
+                if part.file_size > KANBAN_ATTACHMENT_MAX_BYTES or names[name] != 1:
                     raise ValueError(f"Invalid DOCX part {name}")
+                if form_part:
+                    form_bytes += part.file_size
+                    if form_bytes > KANBAN_ATTACHMENT_MAX_BYTES:
+                        raise ValueError("Word form header and footer parts exceed the attachment size limit")
                 return ElementTree.fromstring(package.read(part))
 
             # Follow the package relationship so a stray word/document.xml cannot pass
@@ -59,7 +68,7 @@ def _read_docx(data: bytes, *, form_policy=None, template=False) -> None:
                 raise ValueError("DOCX has no Word document body")
             if form_policy:
                 from hermes_cli.kanban_document_form import check_form_elements
-                check_form_elements(body, ns, form_policy["required_elements"])
+                check_form_elements(body, ns, form_policy["required_elements"], main, xml)
     except (BadZipFile, LookupError, ElementTree.ParseError, RuntimeError, OSError, zlib.error) as exc:
         raise ValueError("The saved Word document could not be reopened") from exc
 
