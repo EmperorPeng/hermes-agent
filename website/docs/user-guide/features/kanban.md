@@ -300,6 +300,14 @@ proposal. Use `support-status` on the same board and tenant for the investigatio
 
 ### Local suggestions for personal work
 
+When `work-plan` cannot fit a task within its deadline or selected working hours, read
+`capacity_alternatives` for the minutes missing after higher-priority tasks have been
+allocated. Each alternative shows the time the owner could retain and the minutes to
+consider sharing if the work can be split. For a late task that fits later in the
+same window, it also gives the proposed later finish. An already overdue deadline
+requires a new deadline. These alternatives are independent per task. No availability
+is assumed for a delegate and the plan does not assign work or write calendar events.
+
 Run `hermes kanban work-attention` to see which tracked commitments need attention and why.
 It uses the active board, current profile and optional `--tenant`. Each suggestion identifies
 its card and deadline or approval request. It includes a Korean explanation, the estimated
