@@ -98,14 +98,19 @@ def accept_reply(conn, task_id, tenant, proof):
         return _queue(conn, config, proof, "reply_sent")
 
 
-def crm_status(conn, task_id):
+def crm_status(conn, task_id, *, include_notice_receipts=False):
     config = conn.execute("SELECT * FROM task_support_crm WHERE task_id=?", (task_id,)).fetchone()
     if not config:
         return None
     updates = [dict(row) for row in conn.execute("SELECT version,operation_id,state,remote_record,receipt,payload "
                "FROM task_support_crm_updates WHERE task_id=? ORDER BY version", (task_id,))]
+    from hermes_cli.kanban_crm_notices import receipt_counts
+
+    notices = receipt_counts([update["operation_id"] for update in updates]) if include_notice_receipts else {}
     for update in updates:
         update["payload"] = json.loads(update["payload"])
+        if update["operation_id"] in notices:
+            update["notification_receipts"] = notices[update["operation_id"]]
     replies = [json.loads(row[0]) for row in conn.execute(
         "SELECT proof FROM task_support_replies WHERE task_id=? ORDER BY mailbox_id,reply_id", (task_id,))]
     return {**dict(config), "updates": updates, "sent_replies": replies,

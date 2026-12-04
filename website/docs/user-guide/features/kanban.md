@@ -600,6 +600,16 @@ inconsistent receipts leave the operation pending. Confirmation emits a card eve
 for the existing gateway notification subscriptions. `support-status` retains the
 operation's receipt even if the subscriber is offline.
 
+For passive CRM confirmation messages, the gateway also records the CRM operation
+ID and a hash of the destination in the host's delivery ledger before sending.
+Restoring an older board cursor on that fleet will not post the same confirmation
+to that destination again. After an adapter returns successfully,
+`support-status` counts the notification as `accepted`. A disconnected or
+interrupted send remains `unconfirmed`; the operator can check the destination
+chat against the CRM operation. The counts describe sends recorded by this gateway
+version, and do not indicate whether a recipient read a message. Agent wake events
+follow their own delivery lifecycle.
+
 For a commitment with recorded support work, `completion-review` shows the current
 investigation state, next action, elapsed investigation time and latest observation in
 `review.customer_support`. Configured CRM cases also show the estimate and its basis,

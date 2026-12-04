@@ -176,7 +176,7 @@ def support_status(conn, task_id, tenant):
     from hermes_cli.kanban_support_crm import crm_status
     from hermes_cli.kanban_service_health_followup import case_followups
     return {"task_id": task_id, "tenant": tenant, "card_status": case["status"], "sources": case["sources"],
-            "crm": crm_status(conn, task_id),
+            "crm": crm_status(conn, task_id, include_notice_receipts=True),
             "service_health_followup": list(case_followups(entries).values()),
             "investigation": investigation(entries), "entries": entries, "evidence_by_claim": evidence}
 
