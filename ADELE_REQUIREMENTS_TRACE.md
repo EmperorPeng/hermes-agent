@@ -4,7 +4,7 @@
 
 원본은 `Adele_Technical_Design_v0.2.html`이며 SHA-256은 `4580bf3b3be84947dd917346f065a61c8742d7923bc177f0f84087ebc946e7a7`이다. 작업 계획서의 사용자 요구 510개는 별도 집계다. 인수 기준 후보는 설계의 질문 단위에 연결했다.
 
-아래의 **소스 대조** 표에서 커밋 링크를 열면 해당 시점의 구현을 읽을 수 있다. 소스를 대조한 항목은 42개다. **개별 근거 미기입**은 이 색인에서 해당 항목을 아직 소스까지 대조하지 않았다는 뜻이다. 이번 작업의 인수 시험은 보류 중이다. 과거 시험의 실행 범위와 결과는 [세부 작업 계획](ADELE_DETAILED_WORK_PLAN.md)에서 확인할 수 있다.
+아래의 **소스 대조** 표에서 커밋 링크를 열면 해당 시점의 구현을 읽을 수 있다. 소스를 대조한 항목은 45개다. **개별 근거 미기입**은 이 색인에서 해당 항목을 아직 소스까지 대조하지 않았다는 뜻이다. 이번 작업의 인수 시험은 보류 중이다. 과거 시험의 실행 범위와 결과는 [세부 작업 계획](ADELE_DETAILED_WORK_PLAN.md)에서 확인할 수 있다.
 
 ## Q.001 존재 목적과 역할
 
@@ -525,7 +525,15 @@
 
 ## Q.070 구독 사용량 관리
 
-**개별 근거 미기입** `ADE-070-01`, `ADE-070-02`, `ADE-070-03`, `ADE-070-04`
+**소스 대조**
+
+| 원자 항목 | 구현 근거 | 남은 확인 |
+| --- | --- | --- |
+| `ADE-070-02` 로컬 처리를 적극 활용한다. | Gateway 세션의 자동 정리와 대화 중 자동 요약은 로컬 모델을 사용한다. 로컬 요약에 실패하면 기록을 보존한다. [Gateway 정리](https://github.com/EmperorPeng/hermes-agent/blob/4d66521dd5af99b06bd2f35b69b69a630013ea66/gateway/run_turn_hygiene.py) · [대화 압축](https://github.com/EmperorPeng/hermes-agent/blob/063abe8aa303f0857c2c150e6e9f729125d28fd3/agent/conversation_compression.py) | 로컬 모델 가용성·실측 |
+| `ADE-070-03` 관측 가능한 잔여 사용량과 초기화 시각을 활용한다. | Codex 구독 창의 사용률과 초기화 시각을 읽고, 관측했던 창이 전송 전에 만료되면 호출을 보류한다. [구독 정보](https://github.com/EmperorPeng/hermes-agent/blob/986eaf75f0029a23b1979cf7a221f08279f95076/agent/adele_codex_sdk_usage.py) | 실제 계정의 한도 전환 |
+| `ADE-070-04` 사용자 직접 요청과 자율 활동을 구분해 사용량을 조절한다. | 자동 압축에 로컬 정책을 적용하고 사용자가 직접 요청한 압축은 별도 경로로 처리한다. [자동 압축](https://github.com/EmperorPeng/hermes-agent/blob/063abe8aa303f0857c2c150e6e9f729125d28fd3/agent/compression_facade.py) | 다른 자동·수동 호출 경로 |
+
+**개별 근거 미기입** `ADE-070-01`
 
 **인수 기준 후보** `AC-070-01`, `AC-070-02`
 
