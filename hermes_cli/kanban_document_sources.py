@@ -167,13 +167,17 @@ def source_impact(review, directory, remote_readers, derived):
         version = entry["expected"]
         original = next((item for item in review.get("work_source_status", [])
                          if item["attachment_id"] == version["attachment_id"]), None)
+        if (version.get("origin") or {}).get("provider") == "kanban-project-passage":
+            check = next((item for item in review.get("project_citations", [])
+                          if item["attachment_id"] == version["attachment_id"]), None)
+            original = {"status": check["status"]} if check else None
         originals.append({"role": entry["role"], "attachment_id": version["attachment_id"],
                           "filename": version["filename"], "expected_sha256": version["sha256"],
                           "uri": (version.get("origin") or {}).get("uri"),
                           **(original or _original_state(root, version, remote_readers))})
     statuses = {item["status"] for item in originals}
     result = "match"
-    if statuses & {"changed", "missing"}:
+    if statuses & {"changed", "missing", "unavailable_or_changed", "different_project"}:
         result = "needs_review"
     elif statuses != {"match"}:
         result = "incomplete"

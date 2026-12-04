@@ -213,6 +213,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "record-document-draft",
     "import-document-source", "import-test-evidence", "link-document-copy", "search-project-passages", "prepare-project-search",
+    "cite-project-passage",
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log", "prepare-work-document",
     "ask-support-information", "mark-support-question-delivered", "receive-support-information", "resume-support-information",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
@@ -1670,6 +1671,18 @@ def _cmd_search_project_passages(args):
     return 0
 
 
+def _cmd_cite_project_passage(args):
+    from hermes_cli.kanban_document_citations import import_citation
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Attach project citations from an operator session")
+    with kbc.connect_closing() as conn:
+        receipt = import_citation(conn, args.task_id, _document_query_tenant(args), args.customer, args.project,
+                                  args.source_task_id, args.approval_event_id, args.attachment_id, args.sha256,
+                                  args.paragraph, args.excerpt, _profile_author())
+    _print_json(receipt, ascii=True)
+    return 0
+
+
 def _cmd_prepare_project_search(args):
     from hermes_cli.kanban_document_search_index import configure
     if os.environ.get("HERMES_KANBAN_TASK"):
@@ -2240,6 +2253,7 @@ _HANDLERS = {
     "document-history": _cmd_document_status,
     "find-project-documents": _cmd_find_project_documents,
     "search-project-passages": _cmd_search_project_passages,
+    "cite-project-passage": _cmd_cite_project_passage,
     "prepare-project-search": _cmd_prepare_project_search,
     "record-project-entry": _cmd_project_history,
     "link-work-project-entry": _cmd_project_history,

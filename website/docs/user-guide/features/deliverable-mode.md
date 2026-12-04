@@ -384,6 +384,21 @@ Use `--before` with the returned `next_before` value for the next page. The sear
 completed cards and their approved source plans and reports unavailable or changed inputs.
 By default it reads local board copies on demand.
 
+To reuse a search result in another plan, select the exact excerpt and ask Adele to cite it on the
+open plan. The operator CLI accepts the same selection:
+
+```sh
+hermes kanban cite-project-passage PLAN CUSTOMER PROJECT SOURCE_CARD --tenant TENANT \
+  --approval-event-id APPROVAL --attachment-id FILE_ID --sha256 FILE_SHA --paragraph N --excerpt "selected words"
+```
+
+Include the returned attachment ID in the plan's `source_attachment_ids` and use the same tenant,
+customer and project for its filing. The attachment contains the selected text and its attribution.
+When producing the Word document, include that attribution in the quote paragraph or the next
+paragraph. Review checks the signed source version and the actual Word text. `document-status`
+reports the current state of each citation. A changed source or a withdrawn approval requires
+review before publishing a new copy.
+
 Run `hermes kanban prepare-project-search CUSTOMER PROJECT --tenant TENANT` to prepare
 that project's signed Word files for repeated substring searches. The command processes one
 page of existing approvals. Pass the returned `next_before` as `--before` for the next page.

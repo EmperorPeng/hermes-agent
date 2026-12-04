@@ -34,7 +34,7 @@ def document_board_snapshot():
         yield conn
 
 
-def _read_docx(data: bytes, *, form_policy=None, template=False, evidence=None) -> tuple[ElementTree.Element, str]:
+def _read_docx(data: bytes, *, form_policy=None, template=False, evidence=None, citations=None) -> tuple[ElementTree.Element, str]:
     """Read the Word main body and its namespace. Visual layout is a separate review."""
     from hermes_cli.kanban_db import KANBAN_ATTACHMENT_MAX_BYTES
 
@@ -84,6 +84,9 @@ def _read_docx(data: bytes, *, form_policy=None, template=False, evidence=None) 
             if evidence:
                 from hermes_cli.kanban_document_evidence import check_word_evidence
                 check_word_evidence(body, ns, main, package, xml, evidence)
+            if citations:
+                from hermes_cli.kanban_document_citations import check_output
+                check_output(body, ns, citations)
             return body, ns
     except (BadZipFile, LookupError, ElementTree.ParseError, RuntimeError, OSError, zlib.error) as exc:
         raise ValueError("The saved Word document could not be reopened") from exc
@@ -117,7 +120,7 @@ def read_version_bytes(path: Path) -> bytes:
     return data
 
 
-def _attachment_version(conn, directory, attachment_id, *, output, form_policy=None, evidence=None):
+def _attachment_version(conn, directory, attachment_id, *, output, form_policy=None, evidence=None, citations=None):
     from hermes_cli import kanban_db as kb
 
     row = kb.get_attachment(conn, attachment_id)
@@ -130,7 +133,7 @@ def _attachment_version(conn, directory, attachment_id, *, output, form_policy=N
         raise ValueError("The output attachment must be a DOCX file")
     data = read_version_bytes(path)
     if output or form_policy:
-        _read_docx(data, form_policy=form_policy, template=not output, evidence=evidence)
+        _read_docx(data, form_policy=form_policy, template=not output, evidence=evidence, citations=citations)
     version = {"attachment_id": attachment_id, "filename": row.filename, "size": len(data),
                "sha256": hashlib.sha256(data).hexdigest()}
     if not output:
@@ -393,6 +396,7 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
             conn, directory if is_output else input_directory, attachment_id, output=is_output,
             form_policy=official if is_output or attachment_id == template else None,
             evidence=approved.get("verification_evidence") if binding and is_output else None,
+            citations=approved.get("project_citations") if binding and is_output else None,
         )
         if version["size"] != stored_size:
             raise ValueError(f"Size differs from the stored attachment record for {attachment_id}")
@@ -405,6 +409,15 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
     manifest = {"output": versions.get(output), "sources": [versions[i] for i in sources],
                 "template": versions.get(template)}
     from hermes_cli.kanban_document_evidence import evidence_manifest
+    from hermes_cli.kanban_document_citations import PROVIDER, citation_status
+    citations = [source["origin"]["citation"] for source in manifest["sources"]
+                 if (source.get("origin") or {}).get("provider") == PROVIDER]
+    if citations:
+        if contract == CONTRACT and (not binding or citations != approved.get("project_citations")):
+            raise ValueError("Produce the cited document on the production card for its signed plan")
+        if any(citation_status(conn, citation, filing) != "match" for citation in citations):
+            raise ValueError("Review the cited project's classification, approval and retained source before signing")
+        manifest["project_citations"] = citations
     if collected := evidence_manifest(manifest["sources"]):
         if contract == CONTRACT and (not binding or approved.get("verification_evidence") != collected):
             raise ValueError("Verification evidence requires a production card linked to the approved evidence plan")
@@ -532,12 +545,18 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
     from hermes_cli.kanban_document_quality import quality_status
     from hermes_cli.kanban_work_documents import review_sources
     work_sources = review_sources(conn, plan["task_id"] if plan else task_id, versions["sources"], card["tenant"])
+    from hermes_cli.kanban_document_citations import citation_status
+    citation_checks = [{**source["origin"]["citation"], "attachment_id": source["attachment_id"],
+                        "status": citation_status(conn, source["origin"]["citation"], versions.get("filing"))}
+                       for source in versions["sources"]
+                       if source.get("origin", {}).get("provider") == "kanban-project-passage"]
     saved_copies = [{**json.loads(row[1]), "save_event_id": row[0]} for row in saved]
     from hermes_cli.kanban_document_copies import linked_copies
     drive_copies = [link for receipt in saved_copies if integrity == "match" and receipt.get("output") == versions["output"]
                     and receipt.get("approval_event_id") == approval[0] for link in linked_copies(conn, task_id, receipt)]
     return {"task_id": task_id, "card_status": card["status"], "review_event_id": review["id"],
             **({"work_source_status": work_sources} if work_sources else {}),
+            **({"project_citations": citation_checks} if citation_checks else {}),
             **({"verification_evidence": versions["verification_evidence"]} if "verification_evidence" in versions else {}),
             **({"form_policy": versions["form_policy"]} if "form_policy" in versions else {}),
             **({"design_review": versions["design_review"]} if "design_review" in versions else {}),
