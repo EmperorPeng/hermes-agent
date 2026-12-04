@@ -47,6 +47,7 @@ import { type ActiveRuntimeState, classifyActiveRuntime } from './active-runtime
 import { currentAdeleTaskScope, readAdeleFleetStatus, readAdelePresence, readAdeleRunHistory, readAdeleStopReceipt, readAdeleTaskStatus } from './adele-fleet-status'
 import { submitPresence } from './adele-presence-change'
 import { operateAdeleRun } from './adele-run-cancel'
+import { personalWorkDocuments } from './adele-work-documents'
 import { desktopDocument } from './adele-document-publication'
 import { HERMES_API_EXPECTED_404 } from './api-expected-404'
 import {
@@ -13951,6 +13952,11 @@ ipcMain.handle('hermes:adele:fleet-status', event => {
 ipcMain.handle('hermes:adele:task-scope', event => {
   adeleOperatorWindow(event)
   return currentAdeleTaskScope(app.getPath('userData'))
+})
+
+ipcMain.handle('hermes:adele:work-document-brief', (event, input) => {
+  adeleOperatorWindow(event)
+  return personalWorkDocuments(app.getPath('userData'), () => adeleOperatorWindow(event), input)
 })
 
 ipcMain.handle('hermes:adele:personal-presence', (event, profile) => {

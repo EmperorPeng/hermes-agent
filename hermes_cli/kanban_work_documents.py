@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 import json
 import re
+import time
 from urllib.parse import quote
 
 from hermes_cli import kanban_db as kb
@@ -24,6 +25,10 @@ _EXCLUDED = re.compile(r"(?:하지\s*(?:않|말)|금지|불필요|작성\s*여�
 
 class WorkProposalChanged(ValueError):
     """The selected briefing entry is no longer eligible at its displayed revision."""
+
+
+class WorkProposalExpired(ValueError):
+    """The preparation deadline passed before the board write lock was acquired."""
 
 
 def document_kind(title):
@@ -123,8 +128,10 @@ def _source_uri(task_id, proposal_id):
     return f"kanban:commitments/{quote(task_id, safe='')}/{proposal_id}"
 
 
-def prepare(conn, task_id, proposal_id, tenant=None):
+def prepare(conn, task_id, proposal_id, tenant=None, *, valid_until=None):
     with ExitStack() as cleanup, kb.write_txn(conn):
+        if valid_until is not None and not 0 < valid_until - int(time.time()) <= 900:
+            raise WorkProposalExpired("The signing window expired")
         work = detail(conn, task_id, tenant)
         task = kb.get_task(conn, task_id)
         if task.assignee and task.assignee != work["owner"]:

@@ -358,12 +358,12 @@ def register_control_verbs(server, home: Path) -> None:
         identity = {"fleet_id": policy["fleet_id"], "request_id": request["request_id"]}
         if verb == WORK_DOCUMENT_VERB:
             from hermes_cli import kanban_desktop_work_brief as work
-            from hermes_cli.kanban_work_documents import WorkProposalChanged
+            from hermes_cli.kanban_work_documents import WorkProposalChanged, WorkProposalExpired
             try:
                 receipt = work.prepare(root, home, policy, params)
             except WorkProposalChanged:
                 return {"status": "rejected", "code": "source_changed", **identity}
-            except work.ApprovalExpired:
+            except WorkProposalExpired:
                 return {"status": "rejected", "code": "request_expired", **identity}
             except PermissionError:
                 return {"status": "rejected", "code": "operator_not_authorized", **identity}
