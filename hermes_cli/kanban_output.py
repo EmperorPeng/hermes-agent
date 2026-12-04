@@ -14,18 +14,18 @@ from hermes_cli import kanban_workflow
 _STATUS_ICONS = {c.key: c.icon for c in kanban_workflow.DEFAULT_WORKFLOW} | {kanban_workflow.ARCHIVED: "—"}
 
 _TASK_DICT_FIELDS = (
-    "id", "title", "body", "assignee", "status", "priority", "tenant",
+    "id", "title", "body", "assignee", "status", "work_state", "priority", "tenant",
     "workspace_kind", "workspace_path", "branch_name", "project_id",
     "created_by", "created_at", "started_at", "completed_at", "result",
     "skills", "max_runtime_seconds", "max_retries", "model_override", "provider_override",
     "session_id", "workflow_template_id", "current_step_key", "completion_contract", "operator_review", "last_failure_error",
 )
 _SHOW_RUN_FIELDS = (
-    "id", "profile", "step_key", "status", "outcome", "summary", "error",
+    "id", "profile", "step_key", "status", "work_state", "outcome", "summary", "error",
     "metadata", "worker_pid", "started_at", "ended_at",
 )
 _RUNS_RUN_FIELDS = (
-    "id", "profile", "status", "outcome", "started_at", "ended_at",
+    "id", "profile", "status", "work_state", "outcome", "started_at", "ended_at",
     "summary", "error", "metadata", "worker_pid", "step_key",
 )
 _ATTACHMENT_FIELDS = ("id", "filename", "content_type", "size", "uploaded_by", "stored_path", "created_at")
@@ -73,7 +73,7 @@ def _fmt_task_line(t: kb.Task) -> str:
     icon = _STATUS_ICONS.get(t.status, "?")
     assignee = t.assignee or "(unassigned)"
     tenant = f" [{t.tenant}]" if t.tenant else ""
-    return f"{icon} {t.id}  {t.status:8s}  {assignee:20s}{tenant}  {t.title}"
+    return f"{icon} {t.id}  {t.status:8s} [{t.work_state}]  {assignee:20s}{tenant}  {t.title}"
 
 
 def _obj_dict(obj: Any, fields: tuple[str, ...]) -> dict[str, Any]:

@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import Field
+from session_rules.work_state import WorkState
 
 from .base import JsonValue, Params, Result, WireEnum
 from .common import OkResult, OpenModel, PlanUsage, ProfileParams, SessionLiveInfo
@@ -699,6 +700,7 @@ class GoalSnapshot(Result):
 
     title: str
     status: str
+    work_state: WorkState | None = None
     turns_used: int
     max_turns: int
     contract: GoalContractSnapshot

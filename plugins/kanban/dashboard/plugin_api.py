@@ -176,9 +176,14 @@ BOARD_COLUMNS: list[str] = list(kanban_workflow.DEFAULT_WORKFLOW.keys())
 _CARD_SUMMARY_PREVIEW_CHARS = 200
 
 
+def _run_dict(run: kanban_db.Run) -> dict[str, Any]:
+    return {**asdict(run), "work_state": run.work_state}
+
+
 def _task_dict(task: kanban_db.Task, *, latest_summary: Optional[str] = None,
                current_run_started_at: Optional[int] = None) -> dict[str, Any]:
     d = asdict(task)
+    d["work_state"] = task.work_state
     # Derived age metrics so the UI can colour stale cards without client deltas.
     try:
         d["age"] = kanban_db.task_age(task)
@@ -408,7 +413,7 @@ def get_task(
             "child_results": [
                 {"id": c.id, "title": c.title, "status": c.status, "latest_summary": child_summaries.get(c.id), "result": c.result}
                 for c in children],
-            "runs": [asdict(r) for r in kanban_db.list_runs(conn, task_id, state_type=run_state_type, state_name=run_state_name)]}
+            "runs": [_run_dict(r) for r in kanban_db.list_runs(conn, task_id, state_type=run_state_type, state_name=run_state_name)]}
 
 
 # --- POST /tasks ------------------------------------------------------------
@@ -939,7 +944,7 @@ def list_active_workers(board: Optional[str] = _BOARD_Q):
 def get_run_endpoint(run_id: int, board: Optional[str] = _BOARD_Q):
     """``{run: {...}}`` with the same serialisation as ``GET /tasks/{id}``; 404 if unknown."""
     with _board_conn(board) as (board, conn):
-        return {"run": asdict(_require_run(conn, run_id))}
+        return {"run": _run_dict(_require_run(conn, run_id))}
 
 
 @router.get("/runs/{run_id}/inspect")
@@ -1762,16 +1767,10 @@ class _EventTail:
         if self._conn is None:
             self._conn = kbc.connect(board=self._board)
         rows = self._conn.execute(
-            "SELECT id, task_id, run_id, kind, payload, created_at "
+            "SELECT id, task_id, run_id, kind, payload, created_at, recorded_status, recorded_operator_review "
             "FROM task_events WHERE id > ? ORDER BY id ASC LIMIT 200",
             (cursor,)).fetchall()
-        out: list[dict] = []
-        for r in rows:
-            try:
-                payload = json.loads(r["payload"]) if r["payload"] else None
-            except Exception:
-                payload = None
-            out.append({**dict(r), "payload": payload})
+        out = [asdict(kanban_db.Event.from_row(row)) for row in rows]
         return (rows[-1]["id"] if rows else cursor), out
 
     def _close(self) -> None:

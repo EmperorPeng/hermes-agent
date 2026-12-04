@@ -50,9 +50,12 @@ def _safe_goal_snapshot(state) -> dict | None:
     """Return only stable, frontend-safe GoalState fields."""
     if state is None or state.status == "cleared":
         return None
+    from hermes_cli.goals import goal_state_view
+
     snapshot = {
         "title": state.goal,
         "status": state.status,
+        "work_state": goal_state_view(state),
         "turns_used": state.turns_used,
         "max_turns": state.max_turns,
         "contract": state.contract.to_dict(),

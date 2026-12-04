@@ -432,15 +432,15 @@ def _opt_int(value: Any, default: Optional[int] = None) -> Optional[int]:
 
 
 _TASK_FIELDS = tuple(
-    "id title body assignee status tenant priority workspace_kind workspace_path created_by "
+    "id title body assignee status work_state tenant priority workspace_kind workspace_path created_by "
     "created_at started_at completed_at result current_run_id model_override "
     "provider_override completion_contract operator_review last_failure_error".split())
 _TASK_SUMMARY_FIELDS = tuple(
-    "id title assignee status priority tenant workspace_kind workspace_path project_id created_by "
+    "id title assignee status work_state priority tenant workspace_kind workspace_path project_id created_by "
     "created_at started_at completed_at current_run_id model_override provider_override".split())
-_RUN_FIELDS = tuple("id profile status outcome summary error metadata started_at ended_at".split())
+_RUN_FIELDS = tuple("id profile status work_state outcome summary error metadata started_at ended_at".split())
 _COMMENT_FIELDS = ("author", "body", "created_at")
-_EVENT_FIELDS = ("kind", "payload", "created_at", "run_id")
+_EVENT_FIELDS = ("kind", "work_state", "payload", "created_at", "run_id")
 _ATTACHMENT_FIELDS = tuple(
     "id filename content_type size uploaded_by stored_path created_at".split())
 _CREATED_FIELDS = ("status", "workspace_kind", "workspace_path", "project_id")

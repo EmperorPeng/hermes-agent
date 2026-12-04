@@ -963,6 +963,7 @@ export interface SessionControlSnapshot {
 export interface GoalSnapshot {
   title: string
   status: string
+  work_state?: 'planned' | 'in_progress' | 'waiting' | 'awaiting_approval' | 'completed' | 'failed' | 'stopped' | 'archived' | 'unknown' | null
   turns_used: number
   max_turns: number
   contract: GoalContractSnapshot

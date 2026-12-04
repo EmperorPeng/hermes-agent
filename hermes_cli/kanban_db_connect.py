@@ -798,14 +798,7 @@ def connect(db_path: Optional[Path] = None, *, board: Optional[str] = None) -> s
             if resolved not in _INITIALIZED_PATHS:
                 conn.executescript(_kb.SCHEMA_SQL)
                 _migrate_add_optional_columns(conn)
-                # Older processes sharing a migrated board also have to stop at human review.
-                conn.execute("""CREATE TRIGGER IF NOT EXISTS operator_review_completion
-                    BEFORE UPDATE OF status ON tasks
-                    WHEN OLD.operator_review = 1 AND NEW.status = 'done' AND OLD.status != 'done'
-                      AND (OLD.status != 'review' OR COALESCE((
-                        SELECT kind FROM task_events WHERE task_id = OLD.id ORDER BY id DESC LIMIT 1
-                      ), '') != 'operator_completion_approved')
-                    BEGIN SELECT RAISE(ABORT, 'signed operator completion required'); END""")
+                _install_event_triggers(conn)
                 identity = _file_identity(path, conn)
                 if identity is not None:
                     _INITIALIZED_FILES[resolved] = identity
@@ -989,6 +982,9 @@ def _migrate_add_optional_columns(conn: sqlite3.Connection) -> None:
     # runs and can't be attributed).
     if "run_id" not in _column_names(conn, "task_events"):
         _add_column_if_missing(conn, "task_events", "run_id", "run_id INTEGER")
+    for column, sql_type in (("recorded_status", "TEXT"), ("recorded_operator_review", "INTEGER")):
+        if column not in _column_names(conn, "task_events"):
+            _add_column_if_missing(conn, "task_events", column, f"{column} {sql_type}")
 
     # Same ordering rule as the ``tasks`` indexes above: index after column.
     conn.execute("CREATE INDEX IF NOT EXISTS idx_events_run ON task_events(run_id, id)")
@@ -1099,7 +1095,7 @@ _REBUILD_SPECS = {
         "CREATE TABLE task_events ("
         " id INTEGER PRIMARY KEY AUTOINCREMENT,"
         " task_id TEXT NOT NULL, run_id INTEGER, kind TEXT NOT NULL,"
-        " payload TEXT, created_at INTEGER NOT NULL)",
+        " payload TEXT, recorded_status TEXT, recorded_operator_review INTEGER, created_at INTEGER NOT NULL)",
         (
             "CREATE INDEX idx_events_task ON task_events(task_id, created_at)",
             "CREATE INDEX idx_events_run ON task_events(run_id, id)",
@@ -1156,6 +1152,25 @@ def _table_has_drifted(conn: sqlite3.Connection, table: str) -> bool:
     return not ((id_col["type"] or "").upper() == "INTEGER" and id_col["pk"])
 
 
+def _install_event_triggers(conn: sqlite3.Connection) -> None:
+    # Install after migration so historical events retain NULL and all board writers
+    # capture the card that existed at insertion time.
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS capture_card_state_on_event
+        AFTER INSERT ON task_events WHEN NEW.recorded_status IS NULL
+        BEGIN
+            UPDATE task_events SET (recorded_status, recorded_operator_review) =
+                (SELECT status, operator_review FROM tasks WHERE id = NEW.task_id)
+            WHERE id = NEW.id;
+        END""")
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS operator_review_completion
+        BEFORE UPDATE OF status ON tasks
+        WHEN OLD.operator_review = 1 AND NEW.status = 'done' AND OLD.status != 'done'
+          AND (OLD.status != 'review' OR COALESCE((
+            SELECT kind FROM task_events WHERE task_id = OLD.id ORDER BY id DESC LIMIT 1
+          ), '') != 'operator_completion_approved')
+        BEGIN SELECT RAISE(ABORT, 'signed operator completion required'); END""")
+
+
 def _rebuild_drifted_tables(conn: sqlite3.Connection) -> None:
     """Rebuild any kanban table whose column types drifted from SCHEMA_SQL.
 
@@ -1177,6 +1192,9 @@ def _rebuild_drifted_tables(conn: sqlite3.Connection) -> None:
     try:
         for table in drifted:
             create_sql, index_sqls = _REBUILD_SPECS[table]
+            if table == "task_events":
+                # SQLite otherwise rewrites the trigger on tasks to read the renamed legacy table.
+                conn.execute("DROP TRIGGER IF EXISTS operator_review_completion")
             old_cols = [c["name"] for c in conn.execute(f"PRAGMA table_info({table})")]
             _kb._log.info("kanban migration: rebuilding %s to match current schema", table)
             conn.execute(f"ALTER TABLE {table} RENAME TO {table}_legacy")
@@ -1197,6 +1215,8 @@ def _rebuild_drifted_tables(conn: sqlite3.Connection) -> None:
             conn.execute(f"DROP TABLE {table}_legacy")
             for index_sql in index_sqls:
                 conn.execute(index_sql)
+            if table == "task_events":
+                _install_event_triggers(conn)
         conn.execute("COMMIT")
     except Exception:
         with contextlib.suppress(sqlite3.OperationalError):

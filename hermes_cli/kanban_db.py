@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from hermes_cli.kanban_workflow import DEFAULT_STATUSES as VALID_STATUSES
+from session_rules.work_state import WorkState, card_work_state, run_work_state
 from hermes_cli.kanban_db_project_link import project_from_source_task
 from tools.toolsets import get_toolset_names
 from utils import unlink_files_older_than
@@ -641,6 +642,10 @@ class Task:
     completion_contract: Optional[str] = None
     operator_review: bool = False
 
+    @property
+    def work_state(self) -> WorkState:
+        return card_work_state(self.status, self.operator_review)
+
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Task:
         g = lambda col, default=None: _lossy_text(_row_get(row, col, default))
@@ -701,6 +706,10 @@ class Run:
     summary: Optional[str]
     metadata: Optional[dict]
     error: Optional[str]
+
+    @property
+    def work_state(self) -> WorkState:
+        return run_work_state(self.status, self.outcome)
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Run:
@@ -763,14 +772,17 @@ class Event:
     payload: Optional[dict]
     created_at: int
     run_id: Optional[int] = None
+    work_state: Optional[WorkState] = None
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Event:
         run_id = _row_get(row, "run_id")
+        status = _row_get(row, "recorded_status")
         return cls(
             id=row["id"], task_id=row["task_id"], kind=_lossy_text(row["kind"]),
             payload=_json_or(_lossy_text(row["payload"])), created_at=_to_epoch(row["created_at"]) or 0,
             run_id=_opt_int(run_id),
+            work_state=card_work_state(status, bool(_row_get(row, "recorded_operator_review"))) if status else None,
         )
 
 
@@ -901,6 +913,8 @@ CREATE TABLE IF NOT EXISTS task_events (
     run_id     INTEGER,
     kind       TEXT NOT NULL,
     payload    TEXT,
+    recorded_status TEXT,
+    recorded_operator_review INTEGER,
     created_at INTEGER NOT NULL
 );
 

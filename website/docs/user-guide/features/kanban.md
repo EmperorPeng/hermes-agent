@@ -94,6 +94,18 @@ guard, not OS isolation against arbitrary direct database writes. GitHub Enterpr
 is not covered. Related publication/lifecycle work: #91230, #84254, #52311; local
 verification and publication alone are not remote acceptance.
 
+## Reading work state
+
+`hermes kanban show <id> --json` reports a common `work_state` for the card, each
+worker attempt, and each recorded event. For example, if a worker crashes and the
+card returns to `ready`, the attempt shows `failed` and the card shows `planned`.
+A card submitted for operator approval shows `awaiting_approval` until a decision.
+`/goal status` uses the same term when a goal requires confirmation.
+
+Events report the card state at the moment the event was inserted. Events that
+predate state recording have a null `work_state`. The native card `status` and
+attempt `outcome` remain available for workflow-specific details.
+
 ## Operator-approved completion
 
 Create a card with `hermes kanban create "Release handoff" --operator-review` when its result

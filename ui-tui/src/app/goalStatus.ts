@@ -50,6 +50,10 @@ export function goalLine(goal: GoalSnapshot | null): GoalLine | null {
     return { detail: `${until}${reason} · ${turns}`, glyph: '⏳', label: 'goal parked', title: goal.title }
   }
 
+  if (goal.work_state === 'awaiting_approval') {
+    return { detail: `/goal status · ${turns}`, glyph: '⏸', label: 'goal awaiting approval', title: goal.title }
+  }
+
   if (goal.status === 'paused') {
     const reason = goal.paused_reason ? `${goal.paused_reason} · ` : ''
 

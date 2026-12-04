@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from hermes_cli._subprocess_compat import noninteractive_git_env
 from hermes_time import safe_strftime
+from session_rules.work_state import WorkState, goal_work_state
 
 logger = logging.getLogger(__name__)
 
@@ -1101,6 +1102,16 @@ def draft_contract(objective: str, *, timeout: Optional[float] = None) -> Option
 
 # ── GoalManager — the orchestration surface CLI + gateway talk to ──────
 
+def goal_state_view(state: Optional[GoalState]) -> Optional[WorkState]:
+    """Project the recorded goal and its barriers without advancing the goal."""
+    if state is None:
+        return None
+    waiting = (state.waiting_on_session is not None or state.waiting_on_pid is not None
+               or bool(state.waiting_until and time.time() < state.waiting_until))
+    return goal_work_state(state.status, waiting=waiting,
+                           confirmation_pending=bool(state.requires_confirmation and state.confirmation_ref))
+
+
 def _decision(status, should_continue: bool, prompt: Optional[str], verdict: str, reason: str, message: str) -> dict[str, Any]:
     return {"status": status, "should_continue": should_continue, "continuation_prompt": prompt,
             "verdict": verdict, "reason": reason, "message": message}
@@ -1152,16 +1163,16 @@ class GoalManager:
         sub = f", {len(s.subgoals)} subgoal{'s' if len(s.subgoals) != 1 else ''}" if s.subgoals else ""
         con = ", contract" if self.has_contract() else ""
         gat = f", {len(s.gates)} gate{'s' if len(s.gates) != 1 else ''}" if s.gates else ""
-        meta = f"{turns}{sub}{con}{gat}"
+        meta = f"{turns}{sub}{con}{gat}, work state: {goal_state_view(s)}"
         if s.requires_confirmation:
             meta += ", user confirmation"
             if s.status == "paused" and s.confirmation_ref:
                 return (f"Goal awaiting confirmation ({meta}): {s.goal}\nJudge: {s.last_reason}\n"
                         f"Accept with /goal confirm {s.confirmation_ref} or continue with /goal resume.")
         if s.status == "active":
-            if s.waiting_on_session and _session_waiting(s.waiting_on_session):
+            if s.waiting_on_session is not None:
                 return f"⏳ Goal (parked on {s.waiting_reason or f'session {s.waiting_on_session}'}, {meta}): {s.goal}"
-            if s.waiting_on_pid and _pid_alive(s.waiting_on_pid):
+            if s.waiting_on_pid is not None:
                 return f"⏳ Goal (parked on {s.waiting_reason or f'pid {s.waiting_on_pid}'}, {meta}): {s.goal}"
             if s.waiting_until and time.time() < s.waiting_until:
                 remaining = int(s.waiting_until - time.time())
@@ -1560,13 +1571,18 @@ class GoalManager:
                                                    active_delegations=active_delegations)
         except GoalWriteConflict:
             self.refresh()
-            return _decision(self._state.status if self._state else None, False, None, "skipped",
-                             "goal changed during evaluation", "")
+            observed = self._state
+            decision = _decision(observed.status if observed else None, False, None, "skipped",
+                                 "goal changed during evaluation", "")
         except GoalStorageUnavailable as exc:
-            return _decision(original.status if original else None, False, None, "skipped",
-                             str(exc), "Goal decision could not be saved. Check /goal status before continuing.")
-        if self._state is original:
-            self._state = worker._state
+            observed = original
+            decision = _decision(original.status if original else None, False, None, "skipped",
+                                 str(exc), "Goal decision could not be saved. Check /goal status before continuing.")
+        else:
+            observed = worker._state
+            if self._state is original:
+                self._state = observed
+        decision["work_state"] = goal_state_view(observed)
         return decision
 
     def _evaluate_after_turn(self, last_response, *, background_processes, active_delegations):

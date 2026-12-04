@@ -19913,6 +19913,29 @@
             "title": "Status",
             "type": "string"
           },
+          "work_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "planned",
+                  "in_progress",
+                  "waiting",
+                  "awaiting_approval",
+                  "completed",
+                  "failed",
+                  "stopped",
+                  "archived",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Work State"
+          },
           "turns_used": {
             "title": "Turns Used",
             "type": "integer"
