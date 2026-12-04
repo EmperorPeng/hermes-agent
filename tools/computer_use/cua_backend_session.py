@@ -287,7 +287,7 @@ class _CuaDriverSession:
                     {c for c in caps if isinstance(c, str)} if isinstance(caps, list) else set())
                 self._tool_schemas[tool_name] = dict(schema) if isinstance(schema, dict) else {}
         except Exception as e:
-            logger.debug("cua-driver tools/list capability discovery failed: %s", e)
+            logger.debug("cua-driver tools/list capability discovery failed (%s)", type(e).__name__)
 
     def start(self) -> None:
         with self._lock:
@@ -336,7 +336,7 @@ class _CuaDriverSession:
             if (callback := getattr(self, "_transport_reset_callback", None)) is not None:
                 callback()
         except Exception as exc:
-            logger.debug("cua-driver transport reset callback failed: %s", exc)
+            logger.debug("cua-driver transport reset callback failed (%s)", type(exc).__name__)
 
     def _stop_lifecycle_locked(self) -> None:
         self._signal_shutdown_locked()
@@ -347,7 +347,7 @@ class _CuaDriverSession:
         except concurrent.futures.TimeoutError:
             logger.warning("cua-driver session shutdown timed out (5s)")
         except Exception as e:
-            logger.warning("cua-driver shutdown error: %s", e)
+            logger.warning("cua-driver shutdown error (%s)", type(e).__name__)
 
     def _signal_shutdown_locked(self) -> None:
         """Set the asyncio shutdown event from the caller's thread."""
@@ -397,9 +397,9 @@ class _CuaDriverSession:
             validator.check_schema(schema)
             return validator(schema, registry=Registry()).evolve(
                 schema=schema["properties"][property_name]).is_valid(value)
-        except Exception:
-            logger.debug("cua-driver input value schema validation failed for %s.%s", tool, property_name,
-                         exc_info=True)
+        except Exception as exc:
+            logger.debug("cua-driver input value schema validation failed for %s.%s (%s)", tool, property_name,
+                         type(exc).__name__)
             return False
 
     @property
@@ -431,7 +431,7 @@ class _CuaDriverSession:
         session_id = self._declared_session_id
         result = self._bridge.run(self._call_tool_async("start_session", {"session": session_id}), timeout=timeout)
         if result.get("isError") is True:
-            logger.warning(failure_msg, session_id, _logical_error_text(result))
+            logger.warning(failure_msg, session_id)
         return result.get("isError") is not True
 
     def _recreate_session(self, name: str, timeout: float, log_msg: str, *, restart: bool = True,
@@ -448,7 +448,7 @@ class _CuaDriverSession:
                     if self._started:
                         self._stop_lifecycle_locked()
                 except Exception as e:
-                    logger.debug("cua-driver session cleanup before reconnect failed: %s", e)
+                    logger.debug("cua-driver session cleanup before reconnect failed (%s)", type(e).__name__)
                 self._started = False
                 self._capabilities, self._tool_schemas = {}, {}
                 self._start_lifecycle_locked()
@@ -456,7 +456,7 @@ class _CuaDriverSession:
             if clear_timeout_suspect:
                 self._timeout_suspect = False
         if getattr(self, "_declared_session_id", None):
-            self._redeclare_session(timeout, "cua-driver public session label %s could not be restored: %s")
+            self._redeclare_session(timeout, "cua-driver public session label %s could not be restored")
 
     def refetch_observation(self, name: str, args: dict[str, Any], timeout: float) -> dict[str, Any]:
         """Retry a read against the bound desktop. The local CLI only serves host desktops."""
@@ -537,7 +537,7 @@ class _CuaDriverSession:
             session_id = self._declared_session_id
             if session_id and name not in self._LIFECYCLE_CALLS:
                 logger.warning("cua-driver session %s ended during %s; reviving and retrying once", session_id, name)
-                if self._redeclare_session(timeout, "cua-driver session %s could not be revived: %s"):
+                if self._redeclare_session(timeout, "cua-driver session %s could not be revived"):
                     result = self._bridge.run(self._call_tool_async(name, args), timeout=timeout)
         elif name == "end_session" and ok and declared_id == self._declared_session_id:
             self._declared_session_id = None

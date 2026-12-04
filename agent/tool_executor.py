@@ -1103,6 +1103,13 @@ def _emit_tool_complete_and_risk(agent, ref: _ToolCallRef, result, risk_metadata
         )
 
 
+def _log_dispatch_exception(tool_name: str, exc: Exception, template: str) -> None:
+    if tool_name == "computer_use":
+        logger.error("computer_use raised %s", type(exc).__name__)
+    else:
+        logger.error(template, tool_name, exc, exc_info=True)
+
+
 def _commit_tool_result(
     agent,
     messages: list,
@@ -1140,7 +1147,8 @@ def _commit_tool_result(
                 function_name, function_args, function_result, failed=is_error, tool_call_id=tool_call_id,
             )
         if is_error:
-            logger.warning("Tool %s returned error (%.2fs): %s", function_name, tool_duration, error_preview(function_result))
+            detail = "[screen details omitted]" if function_name == "computer_use" else error_preview(function_result)
+            logger.warning("Tool %s returned error (%.2fs): %s", function_name, tool_duration, detail)
         elif success_log_chars is not None:
             logger.info("tool %s completed (%.2fs, %d chars)", function_name, tool_duration, success_log_chars)
         if not blocked:
@@ -1152,8 +1160,9 @@ def _commit_tool_result(
                 logging.debug("file-mutation verifier record failed: %s", _ver_err)
         if agent.verbose_logging:
             logging.debug("Tool %s completed in %.2fs", function_name, tool_duration)
-            _log_result = verbose_text(function_result)
-            logging.debug("Tool result (%d chars): %s", len(_log_result), _log_result)
+            if function_name != "computer_use":
+                _log_result = verbose_text(function_result)
+                logging.debug("Tool result (%d chars): %s", len(_log_result), _log_result)
 
     agent._current_tool = None
     _status_suffix = " (error)" if is_error else ""
@@ -1434,13 +1443,14 @@ class _ConcurrentBatch:
             return _ToolOutcome(ref, result, duration, True, False)
         except Exception as tool_error:
             result = f"Error executing tool '{ref.name}': {tool_error}"
-            logger.error("_invoke_tool raised for %s: %s", ref.name, tool_error, exc_info=True)
+            _log_dispatch_exception(ref.name, tool_error, "_invoke_tool raised for %s: %s")
         duration = time.time() - start
         if not blocked and not dispatched:
             ref.emit_post(agent, result, duration_ms=int(duration * 1000))
         is_error, _ = _detect_tool_failure(ref.name, result)
         if is_error:
-            logger.info("tool %s failed (%.2fs): %s", ref.name, duration, str(result)[:200])
+            detail = "[screen details omitted]" if ref.name == "computer_use" else str(result)[:200]
+            logger.info("tool %s failed (%.2fs): %s", ref.name, duration, detail)
         else:
             result_chars = len(result) if isinstance(result, str) else len(str(result))
             logger.info(
@@ -1861,7 +1871,7 @@ def _run_sequential_call(
         if dispatch.error_result is None:
             raise
         function_result = dispatch.error_result(tool_error)
-        logger.error(dispatch.error_log, ref.name, tool_error, exc_info=True)
+        _log_dispatch_exception(ref.name, tool_error, dispatch.error_log)
         managed = _ManagedToolResult(result=function_result, args=ref.args, middleware_trace=ref.trace, blocked=False, dispatched=False)
     finally:
         if dispatch.is_delegate:

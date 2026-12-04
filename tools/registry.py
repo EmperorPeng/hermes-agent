@@ -1036,7 +1036,10 @@ class ToolRegistry:
             return flag_unknown_args(self._normalize_handler_result(name, result), name, unknown, valid)
         except Exception as e:
             # exc_info already renders the exception, so keep the message copy bounded.
-            logger.exception("Tool %s dispatch error: %s", name, _bound_error_text(str(e)))
+            if name == "computer_use":
+                logger.error("computer_use dispatch failed (%s)", type(e).__name__)
+            else:
+                logger.exception("Tool %s dispatch error: %s", name, _bound_error_text(str(e)))
             # Sanitize so framing tokens/CDATA/fences in exception text aren't structural noise.
             from storage_user_copy import error_type_name
             raw = f"Tool execution failed: {error_type_name(e)}: {e}"

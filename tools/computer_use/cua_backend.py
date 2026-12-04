@@ -351,7 +351,7 @@ class CuaDriverBackend(_CaptureMixin, _InputMixin, ComputerUseBackend):
         try:
             fn(*args, **kwargs)
         except Exception as e:
-            logger.debug("cua-driver %s: %s", what, e)
+            logger.debug("cua-driver %s (%s)", what, type(e).__name__)
 
     def is_available(self) -> bool:
         return sys.platform in ("darwin", "win32", "linux") and cua_driver_binary_available()  # other Unix-likes untested E2E
@@ -426,7 +426,7 @@ class CuaDriverBackend(_CaptureMixin, _InputMixin, ComputerUseBackend):
         try:
             out = self._session.call_tool(name, args)
         except Exception as e:
-            logger.exception("cua-driver %s call failed", name)
+            logger.error("cua-driver %s call failed (%s)", name, type(e).__name__)
             return ActionResult(ok=False, action=name, message=f"cua-driver error: {e}")
         data = out["data"]
         structured = out.get("structuredContent") or {}

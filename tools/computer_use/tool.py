@@ -252,7 +252,7 @@ def release_computer_use_session(session_id: str) -> bool:
     if backend is None:
         return False
     _stop_backend(backend, call_lock,
-                  lambda e: logger.debug("computer_use backend release failed for session %s", sid, exc_info=True))
+                  lambda e: logger.debug("computer_use backend release failed (%s)", type(e).__name__))
     return True
 
 @atexit.register
@@ -271,7 +271,7 @@ def _shutdown_backend_atexit() -> None:
     with _approval_lock:
         _escalation_warned.clear()
     for backend, call_lock in unique.values():
-        _stop_backend(backend, call_lock, lambda e: logger.debug("cua-driver atexit teardown failed: %s", e))
+        _stop_backend(backend, call_lock, lambda e: logger.debug("cua-driver atexit teardown failed (%s)", type(e).__name__))
 
 # ── Dispatch ────────────────────────────────────────────────────────────────
 def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
@@ -335,7 +335,7 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
     except _bd_lease.HumanHasControl as e:
         return _refused(e)
     except Exception as e:
-        logger.exception("computer_use %s failed", action)
+        logger.error("computer_use %s failed (%s)", action if action in _ACTIONS else "unknown action", type(e).__name__)
         return json.dumps({"error": f"{action} failed: {e}"})
 
 def _request_approval(action: str, args: dict[str, Any]) -> Optional[str]:
@@ -722,7 +722,7 @@ def _maybe_follow_capture(backend: ComputerUseBackend, res: ActionResult, do_cap
         cap = backend.capture(mode=_capture_after_mode(), **(exact if None not in exact.values()
                                                             else {"app": getattr(backend, "_last_app", None)}))
     except Exception as e:
-        logger.warning("follow-up capture failed: %s", e)
+        logger.warning("follow-up capture failed (%s)", type(e).__name__)
         return _text_response(res)
     fence()  # a frame taken after a takeover never reaches the dedup cache nor the model
     resp, payload = _capture_response(cap, session_id=session_id), _action_payload(res)
@@ -804,7 +804,7 @@ def _write_cache_file(what: str, subdir: str, legacy: str, name: str, pattern: s
         write(path := _cache_file(subdir, legacy, name, pattern, cap))
         return str(path)
     except Exception as exc:  # pragma: no cover - defensive
-        logger.debug("computer_use: %s failed: %s", what, exc)
+        logger.debug("computer_use: %s failed (%s)", what, type(exc).__name__)
         return None
 
 def _persist_capture_image(cap: CaptureResult) -> Optional[str]:
@@ -847,7 +847,7 @@ def _shrink_capture_for_vision(raw: bytes, ext: str, max_dim: int = _MAX_VISION_
                          else f"multiply any x coordinates you report by {fx:.2f} and any y coordinates by {fy:.2f} to map back to the real screen.")
         return out.getvalue(), f"Screenshot downscaled from {orig_w}x{orig_h} to {new_w}x{new_h} for vision; {factor_clause}"
     except Exception as exc:
-        logger.debug("computer_use: vision downscale skipped: %s", exc)
+        logger.debug("computer_use: vision downscale skipped (%s)", type(exc).__name__)
         return raw, None
 
 def _should_route_through_aux_vision() -> bool:
@@ -866,7 +866,7 @@ def _should_route_through_aux_vision() -> bool:
         # screenshot takes the same lane whichever tool produced it; anything it cannot vouch for goes to aux.
         return not _native_tool_result_images(provider, model, load_config_readonly())
     except Exception as exc:  # pragma: no cover - defensive
-        logger.debug("computer_use: aux-vision routing %s failed: %s", stage, exc)
+        logger.debug("computer_use: aux-vision routing %s failed (%s)", stage, type(exc).__name__)
         return False
 
 def _capture_after_mode() -> str:

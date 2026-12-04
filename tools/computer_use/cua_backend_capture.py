@@ -192,7 +192,7 @@ class _CaptureMixin:
         except Exception as exc:
             # A title can still be the only usable identity on X11 when app enumeration is unavailable,
             # so keep the title fallback below.
-            logger.debug("computer_use list_apps fallback failed for %r: %s", app, exc)
+            logger.debug("computer_use list_apps fallback failed (%s)", type(exc).__name__)
             running_apps = []
         exact_pids, partial_pids = set(), set()
         for raw_app in running_apps:
@@ -363,7 +363,7 @@ class _CaptureMixin:
             sc = self._session.call_tool("get_config", {"session": self._session_id}, timeout=10.0).get("structuredContent")
             previous_scope = sc["capture_scope"] if isinstance(sc, dict) and isinstance(sc.get("capture_scope"), str) else None
         except Exception as e:
-            logger.debug("cua-driver get_config before full-screen capture failed: %s", e)
+            logger.debug("cua-driver get_config before full-screen capture failed (%s)", type(e).__name__)
         _set_scope = lambda value: self._session.call_tool(
             "set_config", {"key": "capture_scope", "value": value, "session": self._session_id}, timeout=10.0)
         try:
@@ -375,7 +375,7 @@ class _CaptureMixin:
                 try:
                     _set_scope(previous_scope)
                 except Exception as e:
-                    logger.debug("cua-driver restore capture_scope failed: %s", e)
+                    logger.debug("cua-driver restore capture_scope failed (%s)", type(e).__name__)
         png_b64, image_mime_type = _image_from_tool_result(out)
         if not png_b64:
             return self._failed_capture(mode, _NO_DESKTOP_IMAGE_MSG)
