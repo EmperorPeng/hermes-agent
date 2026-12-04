@@ -1,9 +1,10 @@
-"""Global emergency stop (ESTOP) — a resumable pause for NEW work only.
+"""Admission checks for the Hermes pause marker and the Adele fleet stop.
 
 ``hermes pause`` writes a sentinel at ``$HERMES_HOME/ESTOP``; ``hermes resume``
 removes it. While it exists the cron scheduler, kanban dispatcher and new gateway
-turns skip work; in-flight work is never killed. The check is one or two uncached
-``os.stat`` calls (process home + fleet root when they differ). The body is optional
+turns skip work; the marker does not cancel in-flight work. The Adele fleet
+latch is read from its own control store and cannot be cleared through this
+module. The marker body is optional
 JSON ``{"reason", "engaged_at"}``; a corrupt/empty file still counts as engaged
 (fail safe, e.g. ``touch ~/.hermes/ESTOP``). Ported from gastownhall/gastown estop.go (MIT).
 """
@@ -19,8 +20,10 @@ from pathlib import Path
 from typing import Optional
 
 from agent.i18n import t
+from persistence.authority.adele_stop import StopState, StopStateUnavailable, read_stop_state
 
 SENTINEL_NAME = "ESTOP"
+FLEET_STOP_NOTICE = "⏸️ Adele fleet stop is active. New work is on hold pending authorized rearm."
 
 # Per-component "logged already for this engagement" flags: log once per engagement, not per tick.
 _log_lock = threading.Lock()
@@ -55,8 +58,34 @@ def _candidate_sentinel_paths() -> list:
     return [primary, root] if distinct else [primary]
 
 
+def read_fleet_stop() -> StopState | None:
+    return read_stop_state(_canonical_root())
+
+
+def fleet_stop_holds() -> bool:
+    """Check the Adele latch independently of legacy pause markers."""
+    try:
+        state = read_fleet_stop()
+    except Exception:
+        return True
+    return bool(state and state.latched)
+
+
+def fleet_stop_notice() -> str | None:
+    try:
+        state = read_fleet_stop()
+    except Exception:
+        return t("gateway.pause.check_unavailable")
+    return FLEET_STOP_NOTICE if state is not None and state.latched else None
+
+
 def is_engaged() -> bool:
-    """True if ANY candidate sentinel exists; fail SAFE (True) on stat errors."""
+    """Hold new work if either control is engaged or its state is unavailable."""
+    return fleet_stop_holds() or _legacy_pause_engaged()
+
+
+def _legacy_pause_engaged() -> bool:
+    """True if any pause marker exists or its status cannot be determined."""
     saw_stat_error = False
     try:
         paths = _candidate_sentinel_paths()
@@ -92,9 +121,12 @@ def engage(reason: Optional[str] = None) -> Path:
 
 
 def disengage() -> bool:
-    """Remove every visible sentinel (process-local and fleet-root)."""
+    """Remove visible pause markers only when there is no fleet stop."""
     lifted = False
     try:
+        state = read_fleet_stop()
+        if state is not None and state.latched:
+            return False
         paths = _candidate_sentinel_paths()
     except Exception:
         return False  # Never partially resume when the fleet-wide state is unknown.
@@ -110,9 +142,17 @@ def disengage() -> bool:
 def get_state() -> Optional[dict]:
     """Return ``{"reason", "engaged_at"}`` or None when not engaged; an unreadable/corrupt
     body still reports engaged with both fields None."""
-    if not is_engaged():
-        return None
     state = {"reason": None, "engaged_at": None}
+    try:
+        fleet = read_fleet_stop()
+    except StopStateUnavailable:
+        return {**state, "fleet_stop_unavailable": True}
+    except Exception:
+        return state
+    if fleet is not None and fleet.latched:
+        return {**state, "engaged_at": fleet.engaged_at, "fleet_stop": True}
+    if not _legacy_pause_engaged():
+        return None
     try:
         paths = _candidate_sentinel_paths()
     except Exception:
@@ -142,6 +182,10 @@ def paused_reply() -> Optional[str]:
     state = get_state()
     if state is None:
         return None
+    if state.get("fleet_stop"):
+        return FLEET_STOP_NOTICE
+    if state.get("fleet_stop_unavailable"):
+        return t("gateway.pause.check_unavailable")
     tag = f" ({state['reason']})" if state.get("reason") else ""
     return f"⏸️ Hermes is paused{tag}. New work is on hold; run `hermes resume` to pick things back up."
 
@@ -152,9 +196,13 @@ def pause_command(args: str) -> str:
     args = args.strip()
     if args.lower() in {"off", "resume", "stop", "disengage"}:
         lifted = disengage()
+        if fleet_stop_holds():
+            return "Unable to confirm resume: Adele fleet stop is active or its state cannot be verified."
         if is_engaged():
             return "Unable to confirm resume: an emergency-stop sentinel remains or cannot be checked."
         return t("gateway.pause.resumed") if lifted else t("gateway.pause.not_paused")
+    if notice := fleet_stop_notice():
+        return notice
     state = get_state()
     if state is not None and not args:
         suffix = t("gateway.pause.reason_suffix", reason=state.get("reason")) if state.get("reason") else ""
@@ -177,7 +225,14 @@ def check_paused(component: str, logger: logging.Logger) -> bool:
         first = component not in _logged_components
         _logged_components.add(component)
     if first:
-        reason = (get_state() or {}).get("reason")
+        state = get_state() or {}
+        if state.get("fleet_stop"):
+            logger.info("%s dispatch held by the Adele fleet stop", component)
+            return True
+        if state.get("fleet_stop_unavailable"):
+            logger.warning("%s dispatch held because Adele fleet stop state is unavailable", component)
+            return True
+        reason = state.get("reason")
         suffix = f" (reason: {reason})" if reason else ""
         logger.info(
             "%s dispatch paused by global emergency stop%s — remove with `hermes resume` (%s)",

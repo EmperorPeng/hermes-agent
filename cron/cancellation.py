@@ -146,24 +146,39 @@ class _CombinedCancelEvent:
 
 
 class CancelRequest:
-    """``_CancelEventLike`` view of one execution's cancel marker.
+    """``_CancelEventLike`` view of an execution's cancel marker and optional fleet latch.
 
-    Implements ``set()`` for the protocol but never latches: this source is owned by another
-    process, so a local ``set()`` would claim a cancel nobody asked for.
+    The worker can remember a fleet stop it observed. It cannot set either
+    source itself through the cancellation event protocol.
     """
 
-    def __init__(self, execution_id: str) -> None:
+    def __init__(self, execution_id: str, *, observe_fleet_stop: bool = False) -> None:
         self.execution_id = str(execution_id or "")
+        self._observe_fleet_stop = observe_fleet_stop
+        self._fleet_stop_seen = False
         self._reason: Optional[str] = None
 
     def is_set(self) -> bool:
-        return cancel_requested(self.execution_id)
+        if self._fleet_stop_seen or cancel_requested(self.execution_id):
+            return True
+        if self._observe_fleet_stop:
+            try:
+                from agent.estop import read_fleet_stop
+
+                state = read_fleet_stop()
+            except Exception as exc:
+                raise CancellationStateUnavailable("Adele fleet stop state could not be verified") from exc
+            if state is not None and state.latched:
+                self._fleet_stop_seen = True
+        return self._fleet_stop_seen
 
     def set(self) -> None:  # pragma: no cover — protocol shape only
         raise NotImplementedError("a cancel request is set by the requesting process, not the run")
 
     @property
     def reason(self) -> str:
+        if self._fleet_stop_seen:
+            return "Adele fleet emergency stop"
         if self._reason is None:
             with contextlib.suppress(ValueError, OSError):
                 recorded = _marker_path(self.execution_id).read_text(encoding="utf-8-sig").strip()
@@ -178,14 +193,16 @@ def cancel_reason(cancel_event: Any) -> str:
     return getattr(cancel_event, "reason", None) or "cron fire ownership was lost"
 
 
-def finish_cancelled_run(job: dict[str, Any], execution_id: str, fire_owner: Optional[str]) -> None:
+def finish_cancelled_run(
+    job: dict[str, Any], execution_id: str, fire_owner: Optional[str], *, reason: Optional[str] = None,
+) -> None:
     """Book an operator-cancelled run: ledger row ``cancelled`` with the recorded reason, and the
     job's ``last_status`` — without a failure alert or a failure-streak bump, since the operator
     asked for it. A job removed mid-run has no record left to mark; its ledger row still lands."""
     from cron import scheduler
     from cron.unreachable_retry import is_retry_run
 
-    reason = CancelRequest(execution_id).reason
+    reason = reason or CancelRequest(execution_id).reason
     if not scheduler.self_removal_delivery_allowed(job["id"]):
         owner = {"expected_fire_owner": fire_owner} if fire_owner is not None else {}
         # A stopped ladder re-run re-ran an occurrence that already counted: no second repeat slot.
@@ -214,13 +231,16 @@ def run_job_unless_cancelled(run_job, job, run_kwargs, teardown, fence, executio
     its claim, and the run must book the cancel, not "fire claim ownership lost" (#123045).
     ``run_job`` hands the agent back even when raising, so ``teardown`` runs on every path
     (BaseException, so KeyboardInterrupt/SystemExit mid-run still tear down)."""
+    if fence.operator_cancelled():
+        finish_cancelled_run(job, execution_id, fire_owner, reason=fence.operator_cancel.reason)
+        return None
     try:
         result = run_job(job, **run_kwargs)
     except BaseException as exc:
         teardown()
         if not (isinstance(exc, Exception) and fence.operator_cancelled()):
             raise
-        finish_cancelled_run(job, execution_id, fire_owner)
+        finish_cancelled_run(job, execution_id, fire_owner, reason=fence.operator_cancel.reason)
         return None
     try:
         cancelled = fence.operator_cancelled()
@@ -230,7 +250,7 @@ def run_job_unless_cancelled(run_job, job, run_kwargs, teardown, fence, executio
     if not cancelled:
         return result
     teardown()
-    finish_cancelled_run(job, execution_id, fire_owner)
+    finish_cancelled_run(job, execution_id, fire_owner, reason=fence.operator_cancel.reason)
     return None
 
 

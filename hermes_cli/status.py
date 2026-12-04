@@ -101,6 +101,10 @@ def _estop_status_line():
     state = get_state()
     if state is None:
         return None
+    if state.get("fleet_stop"):
+        return "⏸️  Adele fleet stop is active. Authorized rearm is required."
+    if state.get("fleet_stop_unavailable"):
+        return "⏸️  New work is on hold. Adele fleet stop state could not be verified."
     reason = state.get("reason")
     return f"⏸️  PAUSED (global emergency stop{f' — reason: {reason}' if reason else ''}; `hermes resume` to lift)"
 

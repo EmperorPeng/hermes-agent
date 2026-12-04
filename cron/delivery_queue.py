@@ -326,12 +326,15 @@ def recover_abandoned() -> int:
 
 
 def drain(
-    send: Callable[[dict, str, bool], Optional[str]], *, limit: int = 20
+    send: Callable[[dict, str, bool], Optional[str]], *, limit: int = 20,
+    hold_dispatch: Callable[[], bool] | None = None,
 ) -> int:
     """Deliver pending rows through *send*, terminalizing every claimed row."""
     recover_abandoned()
     processed = 0
     for _ in range(max(0, limit)):
+        if hold_dispatch is not None and hold_dispatch():
+            break
         row = claim_next()
         if row is None:
             break

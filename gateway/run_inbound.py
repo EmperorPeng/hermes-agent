@@ -290,6 +290,20 @@ class GatewayInboundMixin(
         Placed after auth so unauthorized senders can't probe pause state. A synthetic heartbeat that
         slipped past the poller's pause check gets "" (blocked, nothing sent): nobody typed it, and
         settle_heartbeat_attempt leaves its tick due for after resume."""
+        try:
+            from agent.estop import fleet_stop_notice
+
+            fleet_notice = fleet_stop_notice()
+        except Exception:
+            fleet_notice = t("gateway.pause.check_unavailable")
+        if fleet_notice is not None:
+            # The fleet latch must also gate internal continuations and the approvals
+            # and steering that the legacy pause lets through on a busy session.
+            if is_internal or getattr(event, "_heartbeat_session_id", None):
+                return ""
+            if event.get_command() in {"stop", "status", "pause"}:
+                return None
+            return "" if self._mute_drops(event) else fleet_notice
         if is_internal:
             return None
         try:

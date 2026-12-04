@@ -1345,12 +1345,13 @@ def _reclaim_fds_best_effort() -> None:
 
 def drain_delivery_queue(adapters, loop) -> int:
     """Send queued worker results through this gateway's live adapters."""
+    from agent.estop import fleet_stop_holds
     from cron.delivery_queue import _path, drain
 
     # Only restart-safe workers create the queue file.  Every gateway (macOS,
     # Windows, launchd, Docker) runs this housekeeping tick, so skip the sqlite
     # open/create entirely until a worker has actually queued something.
-    if not _path().exists():
+    if not _path().exists() or fleet_stop_holds():
         return 0
     def send(queued_job, queued_content, queued_for_failure):
         error = _deliver_result(
@@ -1364,7 +1365,7 @@ def drain_delivery_queue(adapters, loop) -> int:
             _mark_incident_alerted(queued_job.get("_failure_incident_id"))
         return error
 
-    return drain(send)
+    return drain(send, hold_dispatch=fleet_stop_holds)
 
 
 _DEFAULT_SCRIPT_TIMEOUT = 3600  # seconds (1 hour)
@@ -3182,7 +3183,8 @@ def _run_one_job_body(
     job = dict(job, execution_id=execution_id)
     # The execution id is resolved BEFORE the fence so ``hermes cron cancel`` can join the same
     # cancel seam: the marker it writes is polled by whichever process owns this attempt.
-    fence = _FireOwnership(job, claim_lost, transport_cancel, CancelRequest(execution_id))
+    cancel_request = CancelRequest(execution_id, observe_fleet_stop=True)
+    fence = _FireOwnership(job, claim_lost, transport_cancel, cancel_request)
     fire_owner = fence.owner
     _side_effect_fence = fence.side_effect_fence
     _fire_claim_ownership_lost = fence.lost
@@ -3282,7 +3284,7 @@ def _run_one_job_body(
 
         if cancelled_before_delivery:
             from cron.cancellation import finish_cancelled_run
-            finish_cancelled_run(job, execution_id, fire_owner)
+            finish_cancelled_run(job, execution_id, fire_owner, reason=cancel_request.reason)
             return True
 
         if d.side_effect_ownership_lost:

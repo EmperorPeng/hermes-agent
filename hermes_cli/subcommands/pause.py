@@ -13,8 +13,11 @@ import argparse
 
 def cmd_pause(args: argparse.Namespace) -> int:
     """Engage the global emergency stop."""
-    from agent.estop import engage, get_state, is_engaged
+    from agent.estop import engage, fleet_stop_notice, get_state, is_engaged
 
+    if notice := fleet_stop_notice():
+        print(notice)
+        return 1
     reason = getattr(args, "reason", None)
     already = is_engaged()
     try:
@@ -36,9 +39,12 @@ def cmd_pause(args: argparse.Namespace) -> int:
 
 def cmd_resume(args: argparse.Namespace) -> int:
     """Disengage the global emergency stop."""
-    from agent.estop import disengage, is_engaged, sentinel_path
+    from agent.estop import disengage, fleet_stop_holds, is_engaged, sentinel_path
 
     lifted = disengage()
+    if fleet_stop_holds():
+        print("Unable to confirm resume: Adele fleet stop is active or its state cannot be verified.")
+        return 1
     if is_engaged():
         print("Unable to confirm resume: an emergency-stop sentinel remains or cannot be checked.")
         return 1

@@ -239,7 +239,6 @@ def test_unreadable_cancel_state_does_not_send_or_report_success(home, monkeypat
 
     job = jobs.create_job(prompt="long", schedule="every 1h", deliver="slack:target")
     execution_id = create_execution(job["id"], source="test")["id"]
-    request_cancel(execution_id, reason="preserve this request")
     marker = _marker_path(execution_id)
     real_stat = Path.stat
 
@@ -248,10 +247,11 @@ def test_unreadable_cancel_state_does_not_send_or_report_success(home, monkeypat
             raise PermissionError("synthetic cancellation storage failure")
         return real_stat(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "stat", stat)
     closed = []
 
     def run_job(*_args, defer_agent_teardown, **_kwargs):
+        request_cancel(execution_id, reason="preserve this request")
+        monkeypatch.setattr(Path, "stat", stat)
         defer_agent_teardown.append("agent")
         return True, "output", "result", None
 
