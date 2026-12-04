@@ -22,9 +22,7 @@ from utils import atomic_json_write
 logger = logging.getLogger(__name__)
 
 # Prepended to upload-bound content when redaction is enabled so paste reviewers know.
-_REDACTION_BANNER = (
-    "[hermes debug share: log content redacted at upload time. "
-    "run with --no-redact to disable]\n")
+_REDACTION_BANNER = "[hermes debug share: credential and personal-data masking applied]\n"
 _PASTE_RS_URL = "https://paste.rs/"  # primary; dpaste.com is the fallback
 _DPASTE_COM_URL = "https://dpaste.com/api/"
 _USER_AGENT = "hermes-agent/debug-share"
@@ -341,10 +339,8 @@ def _capture_log_snapshot(
             log_path, size, max_bytes, tail_lines
         )
         all_text = raw.decode("utf-8", errors="replace")
-        if redact:
-            # The support scrub needs the complete logical field before either
-            # the summary-line cap or full-log byte cap can remove its key.
-            all_text = redact_debug_support_text(all_text)
+        # Scrub before the summary-line or full-log byte cap can remove the credential's label.
+        all_text = redact_debug_support_text(all_text, mask_personal_data=redact)
         if start_offset and not starts_on_boundary:
             all_text = all_text.split("\n", 1)[1] if "\n" in all_text else ""
         tail_text = "".join(all_text.splitlines(keepends=True)[-tail_lines:]).rstrip("\n")
@@ -377,15 +373,13 @@ def _capture_default_log_snapshots(
 
 
 def _capture_dump(redact: bool = True) -> str:
-    """Run ``hermes dump`` and return its stdout, force-redacted unless *redact* is False: the dump
-    is upload-bound and quotes config values (e.g. ``fallback_providers``), so URL credentials are
-    redacted too, as in the uploaded logs."""
+    """Capture the system dump for support; redact also enables email and phone masking."""
     from hermes_cli.dump import run_dump
     capture = io.StringIO()
     with contextlib.redirect_stdout(capture), contextlib.suppress(SystemExit):
         run_dump(SimpleNamespace(show_keys=False))
     text = capture.getvalue()
-    return redact_debug_support_text(text) if redact else text
+    return redact_debug_support_text(text, mask_personal_data=redact)
 
 
 def collect_debug_report(
@@ -436,7 +430,8 @@ def collect_share_bundle(log_lines: int = 200, redact: bool = True) -> dict[str,
     log_snapshots = _capture_default_log_snapshots(log_lines, redact=redact)
     report = collect_debug_report(log_lines=log_lines, dump_text=dump_text,
                                   log_snapshots=log_snapshots)
-    banner = _REDACTION_BANNER if redact else ""
+    report = redact_debug_support_text(report, mask_personal_data=redact)
+    banner = _REDACTION_BANNER if redact else "[hermes debug share: credential filtering applied]\n"
     bundle: dict[str, str] = {"report": banner + report}
     from hermes_cli.logs import LOG_FILES
     for name in _FULL_LOGS:
@@ -449,9 +444,13 @@ def collect_share_bundle(log_lines: int = 200, redact: bool = True) -> dict[str,
 def build_nous_bundle(bundle: dict[str, str], redact: bool = True) -> bytes:
     """Gzip a :func:`collect_share_bundle` mapping into the Nous envelope (shape parsed by the
     discord-support viewer — keep it stable)."""
+    files = {}
+    for label, body in bundle.items():
+        safe_label = redact_debug_support_text(label, mask_personal_data=redact)
+        files[safe_label] = redact_debug_support_text(body, mask_personal_data=redact)
     envelope = {"format": _NOUS_BUNDLE_FORMAT, "redacted": bool(redact),
                 "created": datetime.datetime.now(datetime.UTC).isoformat(),
-                "files": bundle}
+                "files": files}
     return gzip.compress(json.dumps(envelope).encode("utf-8"))
 
 
@@ -619,7 +618,7 @@ def _run_debug_share_nous(args, *, log_lines: int, redact: bool) -> None:
     if not _confirm_upload(args):
         return
     if not redact:
-        print("⚠️  --no-redact is set: secrets in your logs will NOT be redacted before upload.\n")
+        print("Optional email and phone masking is off. Credential filtering is active.\n")
     print("Collecting debug report...")
     _best_effort_sweep_expired_pastes()
     bundle = collect_share_bundle(log_lines=log_lines, redact=redact)
@@ -699,7 +698,7 @@ Options (share):
   --local      Print report locally instead of uploading
   --nous       Upload to Nous-internal storage (private, staff-only,
                auto-deletes in 14 days) instead of a public paste
-  --no-redact  Disable secret redaction of --nous / --local logs (default: redact)
+  --no-redact  Disable optional email and phone masking for --nous / --local logs
 
 Options (delete):
   <url> ...    One or more paste URLs to delete"""

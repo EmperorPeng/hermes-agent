@@ -22,7 +22,7 @@ Examples:
     hermes debug share --lines 500  Scan/include more log lines
     hermes debug share --expire 30  Keep dpaste.com fallback pastes for 30 days
     hermes debug share --local      Print report locally (no upload)
-    hermes debug share --nous --no-redact  Send unredacted logs to Nous storage
+    hermes debug share --nous --no-redact  Include email addresses and phone numbers
     hermes debug share --nous       Upload to Nous-internal storage (private)
     hermes debug delete <url>       Delete a previously uploaded paste
 """)
@@ -48,16 +48,13 @@ Examples:
             "no TTY on stdin, the command refuses rather than upload silently.")
     share_parser.add_argument(
         "--no-redact", action="store_true",
-        help="Disable secret redaction of the logs sent with --nous or printed "
-            "with --local (default: redact). The public paste never carries log "
-            "text, so this flag cannot put logs there.")
+        help="Skip optional email and phone masking for --nous and --local. Credential filtering stays active.")
     share_parser.add_argument(
         "--nous", action="store_true",
         help="Upload the debug bundle to Nous-internal storage (AWS S3) instead "
             "of a public paste service. The bundle is private — viewable only "
             "by Nous staff (and allowlisted Discord mods) via a Google-login-"
-            "gated viewer — and auto-deletes after 14 days. Still force-redacts "
-            "secrets unless --no-redact is also passed.")
+            "gated viewer — and auto-deletes after 14 days. Credentials are filtered before upload.")
     delete_parser = debug_sub.add_parser(
         "delete", help="Delete a paste uploaded by 'hermes debug share'")
     delete_parser.add_argument(

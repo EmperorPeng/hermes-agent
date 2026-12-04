@@ -8,7 +8,7 @@ from agent.redact import (
     _SENSITIVE_QUERY_PARAMS,
     REDACTION_UNAVAILABLE,
     _canonical_url_param_name,
-    redact_sensitive_text,
+    redact_for_egress,
 )
 from agent.redact_headers import SECRET_HEADER_NAME_LIST
 
@@ -199,7 +199,7 @@ def _redact_headers_and_argv(text: str) -> str:
     )
 
 
-def redact_debug_support_text(value: object, *, max_chars: int | None = None) -> str:
+def redact_debug_support_text(value: object, *, max_chars: int | None = None, mask_personal_data: bool = True) -> str:
     """Strictly scrub one debug/support value, then apply an optional character cap.
 
     This is deliberately stricter than ordinary model/tool output: support text is
@@ -210,10 +210,11 @@ def redact_debug_support_text(value: object, *, max_chars: int | None = None) ->
     if not text:
         return text
     try:
-        text = redact_sensitive_text(text, force=True, redact_url_credentials=True)
+        text = redact_for_egress(text, urls=True, keep_phone_numbers=not mask_personal_data)
         text = _redact_url_params(text)
         text = _redact_headers_and_argv(text)
-        text = _EMAIL_ADDRESS_RE.sub("[REDACTED_EMAIL]", text)
+        if mask_personal_data:
+            text = _EMAIL_ADDRESS_RE.sub("[REDACTED_EMAIL]", text)
     except Exception:
         return REDACTION_UNAVAILABLE
     return text[:max_chars] if max_chars is not None else text
