@@ -15,6 +15,48 @@ class CancelConflict(ValueError):
     pass
 
 
+def return_manual_work(conn, *, board, tenant, task_id, request_id, summary):
+    """Return an operator's correction to an acknowledged, cancelled worker's card."""
+    from hermes_cli import kanban_db as kb
+    from hermes_cli.kanban_db_context import _CTX_MAX_COMMENT_BYTES
+
+    if not isinstance(summary, str) or not 1 <= len(summary.strip()) <= _CTX_MAX_COMMENT_BYTES:
+        raise ValueError(f"Describe the work you changed in 1 to {_CTX_MAX_COMMENT_BYTES} characters")
+    summary = summary.strip()
+    with kb.write_txn(conn):
+        card = conn.execute("SELECT status,assignee,current_run_id,claim_lock,block_kind FROM tasks "
+                            "WHERE id=? AND COALESCE(tenant,'')=?", (task_id, tenant or "")).fetchone()
+        cancel = conn.execute("SELECT run_id,returned_at FROM adele_run_cancellations "
+                              "WHERE board=? AND task_id=? AND request_id=?",
+                              (board, task_id, request_id)).fetchone() if card and _has_ledger(conn) else None
+        if not cancel or cancel["returned_at"] is None:
+            raise CancelConflict("No returned worker turn for that card and cancellation request")
+        run_id = cancel["run_id"]
+        digest = review_digest([task_id, request_id, summary])
+        previous = kb._latest_event(conn, task_id, "operator_work_returned", run_id)
+        if previous:
+            saved = json.loads(previous["payload"])
+            if saved["digest"] != digest:
+                raise CancelConflict("This handback was already recorded with different corrections")
+            return {**saved, "task_id": task_id, "replayed": True, "current_status": card["status"]}
+        block = kb._latest_event(conn, task_id, "blocked")
+        latest_run = conn.execute("SELECT MAX(id) FROM task_runs WHERE task_id=?", (task_id,)).fetchone()[0]
+        if (card["status"] != "blocked" or card["block_kind"] != "needs_input" or card["current_run_id"] is not None
+                or card["claim_lock"] or latest_run != run_id or not block
+                or json.loads(block["payload"] or "{}").get("request_id") != request_id):
+            raise CancelConflict("The card has moved since this cancellation. Review its current run and status")
+        if not card["assignee"]:
+            raise CancelConflict("Assign the card to the profile that should continue the work")
+        comment_id = kb.add_comment(conn, task_id, "operator", summary)
+        if not kb.unblock_task(conn, task_id):
+            raise CancelConflict("Unable to resume the selected card")
+        status = conn.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
+        saved = {"digest": digest, "request_id": request_id, "cancelled_run_id": run_id, "comment_id": comment_id,
+                 "assignee": card["assignee"], "status_after_handback": status}
+        kb._append_event(conn, task_id, "operator_work_returned", saved, run_id=run_id)
+        return {**saved, "task_id": task_id, "replayed": False, "current_status": status}
+
+
 def permitted(policy, decision):
     entry = policy["keys"][decision["key_id"]]
     targets = entry.get("kanban_cancel_targets")

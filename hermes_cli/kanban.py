@@ -2028,6 +2028,24 @@ def _cmd_unblock(args: argparse.Namespace) -> int:
                            lambda tid: f"cannot unblock {tid} (not blocked/scheduled?)")
 
 
+def _cmd_return_manual_work(args: argparse.Namespace) -> int:
+    from hermes_cli.adele_control import valid_status_request_id
+    from hermes_cli.kanban_run_cancel import return_manual_work
+
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Return manual work from the operator session")
+    pinned = os.environ.get("HERMES_TENANT")
+    if pinned and args.tenant and pinned != args.tenant:
+        raise ValueError("Use the assigned tenant")
+    if not valid_status_request_id(args.cancel_request):
+        raise ValueError("Use the original cancellation request ID")
+    with kbc.connect_closing() as conn:
+        result = return_manual_work(conn, board=kb.get_current_board(), tenant=args.tenant or pinned,
+                                    task_id=args.task_id, request_id=args.cancel_request, summary=args.summary)
+    _print_json(result, ascii=True)
+    return 0
+
+
 def _cmd_request_review(args: argparse.Namespace) -> int:
     tid = args.task_id
     summary = _stripped_or_none(getattr(args, "summary", None))
@@ -2436,6 +2454,7 @@ _HANDLERS = {
     "correct-work-source": _cmd_correct_work_source,
     "save-document": _cmd_save_document,
     "schedule": _cmd_schedule, "unblock": _cmd_unblock,
+    "return-manual-work": _cmd_return_manual_work,
     "request-review": _cmd_request_review, "request-changes": _cmd_request_changes,
     "reopen-review": _cmd_reopen_review, "promote": _cmd_promote,
     "archive": _cmd_archive, "tail": _cmd_tail, "dispatch": _cmd_dispatch,

@@ -860,6 +860,20 @@ same window, it also gives the proposed later finish. An already overdue deadlin
 requires a new deadline. These alternatives are independent per task. No availability
 is assumed for a delegate and the plan does not assign work or write calendar events.
 
+After the fleet reports that the cancelled worker turn has returned, the card
+stays blocked for operator input. To hand the card back after making changes,
+use the same board, tenant and original cancellation request:
+
+```sh
+hermes kanban return-manual-work TASK_ID --tenant sales --cancel-request REQUEST_ID --summary "I corrected the dates in the working draft. Continue with the review."
+```
+
+The command appends the correction to the card comments used for the worker's
+next context and releases the card through the normal dependency and review
+rules in one transaction. The receipt identifies the comment and resulting
+card state. Resending the same correction returns that receipt. A newer run
+or a different blocking event makes the old cancellation ineligible for handback.
+
 Run `hermes kanban work-attention` to see which tracked commitments need attention and why.
 It uses the active board, current profile and optional `--tenant`. Each suggestion identifies
 its card and deadline or approval request. It includes a Korean explanation, the estimated
