@@ -368,6 +368,15 @@ attachment versions and the recorded source locations and revision metadata. Use
 `--document-type` to narrow the result. A live source freshness check can be requested on
 the selected card with `document-status`. The search reads the selected board directly.
 
+To find other signed handoffs that may need updating, run
+`hermes kanban document-dependents PRODUCTION_ID --tenant sales`. It matches cited source
+locations to recorded project saves, including earlier final copies. Use
+`--source-attachment ID` on a signed plan or production card to find other cards citing the
+same imported source. Results identify matches by provider item identity or local file URI
+within the signed customer and project. They distinguish identical bytes from another
+revision at that source. A zero `traceable_origins` count means the board has no recorded
+location it can use for that reference. This lookup does not contact the source service.
+
 After signed completion, run `hermes kanban save-document TASK_ID DIRECTORY` to place the reviewed
 DOCX in an existing project folder under its attachment filename. Hermes reopens the board copy,
 compares it with the approved version, and checks the saved bytes before returning a JSON receipt

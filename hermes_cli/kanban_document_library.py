@@ -2,7 +2,7 @@
 
 import json
 
-from hermes_cli.kanban_document_review import CONTRACT, PLAN_CONTRACT
+from hermes_cli.kanban_document_review import CONTRACT, PLAN_CONTRACT, _approved_review
 
 
 def project_reviews(conn, tenant, customer, project):
@@ -59,3 +59,84 @@ def find_documents(conn, tenant, customer, project, document_type, query, limit)
             matches.append({**card, "sources": inputs, "output": output,
                             "input_task_id": (versions.get("plan") or card)["task_id"]})
     return {"documents": matches, "has_more": False}
+
+
+def _source_key(origin):
+    if not origin:
+        return None
+    provider = origin.get("provider")
+    fields = {"microsoft-graph": ("drive_id", "item_id"),
+              "outlook": ("mailbox_id", "kind", "item_id"),
+              "teams-transcript": ("user_id", "meeting_id", "transcript_id")}
+    if provider in fields:
+        parts = tuple(origin.get(field) for field in fields[provider])
+        return (provider, *parts) if all(parts) else None
+    if provider is None and isinstance(origin.get("uri"), str) and origin["uri"].startswith("file:"):
+        return ("file", origin["uri"])
+    return None
+
+
+def _project_copies(conn, task_id, filing):
+    # Include prior versioned filenames when looking for documents in need of revision.
+    rows = conn.execute(
+        "SELECT s.payload, r.metadata FROM task_events s JOIN task_events a "
+        "ON a.task_id=s.task_id AND a.id=json_extract(s.payload,'$.approval_event_id') "
+        "AND a.kind='operator_completion_approved' JOIN task_events e ON e.task_id=a.task_id AND e.run_id=a.run_id "
+        "AND e.id=json_extract(a.payload,'$.review_event') AND e.id=json_extract(s.payload,'$.review_event_id') "
+        "AND e.kind='review_requested' JOIN task_runs r ON r.task_id=e.task_id AND r.id=e.run_id "
+        "WHERE s.task_id=? AND s.kind='document_saved'", (task_id,),
+    )
+    copies = {}
+    for receipt_data, metadata in rows:
+        versions = json.loads(metadata)["document_versions"]
+        previous = versions.get("filing") or {}
+        if any(previous.get(key) != filing[key] for key in ("customer", "project", "tenant")):
+            continue
+        receipt = json.loads(receipt_data)
+        if receipt["output"] == versions["output"]:
+            key = _source_key({"uri": receipt["uri"]})
+            if key:
+                copies.setdefault(key, set()).add(versions["output"]["sha256"])
+    return copies
+
+
+def dependents(conn, task_id, tenant, attachment_id):
+    row = conn.execute("SELECT completion_contract FROM tasks WHERE id=? AND tenant IS ?", (task_id, tenant)).fetchone()
+    if not row or row[0] not in (PLAN_CONTRACT, CONTRACT):
+        raise ValueError("Choose a signed document card in the selected tenant")
+    _, binding, metadata = _approved_review(conn, task_id, row[0])
+    versions = metadata["document_versions"]
+    filing = versions.get("filing")
+    if not filing or filing["tenant"] != tenant:
+        raise ValueError("The selected review requires a signed project classification for this tenant")
+    if attachment_id is None:
+        output = versions["output"]
+        if not output:
+            raise ValueError("On a plan, select a cited source or template with --source-attachment")
+        origins = _project_copies(conn, task_id, filing)
+        reference = {"role": "published_output", "sha256": output["sha256"]}
+    else:
+        selected = next(((role, f) for role, f in cited_files(versions) if f["attachment_id"] == attachment_id), None)
+        if not selected:
+            raise ValueError("Select the attachment ID of a source or template from this signed review")
+        role, file = selected
+        key = _source_key(file.get("origin"))
+        origins = {key: {file["sha256"]}} if key else {}
+        reference = {"role": role, "attachment_id": attachment_id, "sha256": file["sha256"]}
+    matches = []
+    if origins:
+        for card, target in project_reviews(conn, tenant, filing["customer"], filing["project"]):
+            if card["task_id"] == task_id:
+                continue
+            inputs = []
+            for role, version in cited_files(target):
+                key = _source_key(version.get("origin"))
+                if key in origins:
+                    inputs.append({"role": role, "attachment_id": version["attachment_id"],
+                                   "filename": version["filename"], "origin": version["origin"],
+                                   "same_as_reference": version["sha256"] == reference["sha256"],
+                                   "recorded_version_match": version["sha256"] in origins[key]})
+            if inputs:
+                matches.append({**card, "matching_inputs": inputs, "output": target["output"],
+                                "input_task_id": (target.get("plan") or card)["task_id"]})
+    return {**binding, "reference": reference, "traceable_origins": len(origins), "dependents": matches}
