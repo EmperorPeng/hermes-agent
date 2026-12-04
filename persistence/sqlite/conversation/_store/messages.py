@@ -1011,13 +1011,23 @@ def set_user_message_content(holder: StoreHolder, session_id: str, row_id: int, 
     if not session_id or isinstance(row_id, bool) or not isinstance(row_id, int) or row_id <= 0:
         return 0
     if display_metadata is None:
-        return holder._write_rowcount(
+        return holder._write_rowcount(*user_content_update(session_id, row_id, content))
+    return holder._write_rowcount(*user_content_update(session_id, row_id, content, display_metadata))
+
+
+def user_content_update(session_id: str, row_id: int, content: Any, display_metadata: Any = _INVALID) -> tuple[str, tuple]:
+    """Prepare an active-row edit. An explicit metadata patch also invalidates the old sidecar."""
+    from agent.redaction.transcript import transcript_value
+
+    encoded = _encode_content(transcript_value(content))
+    if display_metadata is _INVALID:
+        return (
             "UPDATE messages SET content = ? WHERE id = ? AND session_id = ? AND role = 'user' AND active = 1",
-            (_encode_content(content), row_id, session_id))
-    return holder._write_rowcount(
+            (encoded, row_id, session_id))
+    return (
         f"UPDATE messages SET content = ?, api_content = NULL, display_metadata = {_MERGE_DISPLAY_META} "
         "WHERE id = ? AND session_id = ? AND role = 'user' AND active = 1",
-        (_encode_content(content), _encode_display_metadata(display_metadata), row_id, session_id))
+        (encoded, _encode_display_metadata(transcript_value(display_metadata)), row_id, session_id))
 
 
 def deactivate_message(holder: StoreHolder, session_id: str, row_id: int) -> int:

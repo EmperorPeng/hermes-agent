@@ -180,6 +180,7 @@ def close_discarded_turn(holder, conn, row, notice=None, *, replace_after=None, 
     ``display_metadata`` (``{error, error_surface}``) rides the boundary so a reopened chat redraws
     the turn's error card from history (``agent.conversation_loop._failed_turn_display_metadata``)."""
     import time
+    from agent.redaction.transcript import transcript_value
     from session_rules.turns import FAILED_TURN_DISPLAY_KIND, PARTIAL_FAILED_TURN_NOTICE
     from ..conversation._store.messages import _append_messages_in_transaction, _encode_display_metadata
     from ._admission_store import _canonical_chain
@@ -187,6 +188,8 @@ def close_discarded_turn(holder, conn, row, notice=None, *, replace_after=None, 
     target = _canonical_chain(conn, local_physical_target(conn, row['target_session_id']))[-1]
     tail = conn.execute("SELECT role, tool_calls, id, display_kind FROM messages WHERE session_id=? AND active=1 "
                         "AND role NOT IN ('session_meta','system') ORDER BY id DESC LIMIT 1", (target,)).fetchone()
+    notice = transcript_value(notice)
+    display_metadata = transcript_value(display_metadata)
     if (notice is not None and type(replace_after) is int and tail is not None and tail[0] == 'assistant'
             and tail[3] == FAILED_TURN_DISPLAY_KIND and tail[2] > replace_after):
         conn.execute("UPDATE messages SET content=?, display_metadata=? WHERE id=?",
