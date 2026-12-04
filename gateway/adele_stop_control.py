@@ -35,6 +35,7 @@ TASK_STATUS_VERB = "adele-task-status"
 TASK_RUNS_VERB = "adele-task-runs"
 PRESENCE_VERB = "adele-personal-presence"
 PRESENCE_WRITE_VERB = "adele-personal-presence-set"
+WORK_DOCUMENT_VERB = "adele-work-document-prepare"
 TASK_REVIEW_VERB = "adele-task-review"
 RUN_STOP_INSPECT_VERB = "adele-kanban-run-stop-inspect"
 RUN_CANCEL_VERB = "adele-kanban-run-cancel"
@@ -49,6 +50,7 @@ _TRUST_DIRECTORY = Path("/etc/adele")
 _TRUST_FILENAME = "fleet-operators.json"
 _MAX_TRUST_BYTES = 64 * 1024
 _FIELDS = {
+    WORK_DOCUMENT_VERB: {"request_id", "profile", "board", "tenant", "task_id", "valid_until"},
     PRESENCE_WRITE_VERB: {"request_id", "profile", "board", "tenant", "mode", "mode_until", "issued_at", "valid_until", "revision"},
     STOP_VERB: {"request_id", "reason"},
     REARM_VERB: {"request_id", "authority_epoch", "generation", "review_id"},
@@ -127,7 +129,7 @@ def _authorize(root: Path, verb: str, params: dict) -> tuple[str, dict, dict]:
                 raise ValueError("Invalid Adele stop generation")
         elif not isinstance(value, str) or len(value) > (1024 if field == "reason" else 256):
             raise ValueError("Invalid Adele control request value")
-        elif not value.strip() and field != "reason" and not (verb == PRESENCE_WRITE_VERB and field == "tenant"):
+        elif not value.strip() and field != "reason" and not (verb in (PRESENCE_WRITE_VERB, WORK_DOCUMENT_VERB) and field == "tenant"):
             raise ValueError("Missing Adele control request value")
 
     try:
@@ -309,6 +311,21 @@ def register_control_verbs(server, home: Path) -> None:
             return {"state": "unavailable", "code": "task_status_unavailable", **identity}
         return {"state": "available", "task": task, **identity}
 
+    def work_brief(params, _peer):
+        from hermes_cli.adele_control import valid_status_request_id
+        from hermes_cli.kanban_desktop_work_brief import listing
+        if set(params) != {"profile", "after", "fleet_id", "request_id"} or not valid_status_request_id(params["request_id"]):
+            raise ValueError("Invalid personal briefing request")
+        root = fleet_root()
+        policy = _trusted_policy(root)
+        if params["fleet_id"] != policy["fleet_id"]:
+            return {"state": "unavailable", "code": "target_unverified"}
+        try:
+            page = listing(root, home, policy, params["profile"], params["after"])
+            return {"state": "available", **params, **page}
+        except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError, sqlite3.Error):
+            return {"state": "unavailable", "code": "work_brief_unavailable", **params}
+
     def document_control(params, *, publish):
         from hermes_cli import kanban_desktop_document as document
         if not document.valid_request(params):
@@ -339,6 +356,20 @@ def register_control_verbs(server, home: Path) -> None:
         except ValueError:
             return {"status": "rejected", "code": "invalid_signed_request"}
         identity = {"fleet_id": policy["fleet_id"], "request_id": request["request_id"]}
+        if verb == WORK_DOCUMENT_VERB:
+            from hermes_cli import kanban_desktop_work_brief as work
+            from hermes_cli.kanban_work_documents import WorkProposalChanged
+            try:
+                receipt = work.prepare(root, home, policy, params)
+            except WorkProposalChanged:
+                return {"status": "rejected", "code": "source_changed", **identity}
+            except work.ApprovalExpired:
+                return {"status": "rejected", "code": "request_expired", **identity}
+            except PermissionError:
+                return {"status": "rejected", "code": "operator_not_authorized", **identity}
+            except (ValueError, OSError, RuntimeError, sqlite3.Error):
+                return {"status": "unconfirmed", "code": "work_brief_unavailable", **identity}
+            return {"status": "accepted", **identity, **receipt}
         if verb == PRESENCE_WRITE_VERB:
             from hermes_cli import kanban_presence_control as correction
             if not correction.valid(params):
@@ -448,6 +479,8 @@ def register_control_verbs(server, home: Path) -> None:
         return result
 
     server.private_handlers.update({
+        "adele-work-document-brief": work_brief,
+        WORK_DOCUMENT_VERB: lambda params, _peer: signed_control(WORK_DOCUMENT_VERB, params),
         "adele-document-inspect": lambda params, _peer: document_control(params, publish=False),
         "adele-document-publish": lambda params, _peer: document_control(params, publish=True),
         STATUS_VERB: status,

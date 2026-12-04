@@ -16,6 +16,8 @@ from uuid import uuid4
 
 _PROTOCOL = "adele-control-v1"
 _VERBS = {
+    "work-document-brief": "adele-work-document-brief",
+    "work-document-prepare": "adele-work-document-prepare",
     "document-inspect": "adele-document-inspect",
     "document-publish": "adele-document-publish",
     "status": "adele-stop-status",
@@ -35,7 +37,7 @@ _VERBS = {
     "reconcile-tool": "adele-tool-dispatch-reconcile",
     "observe-tool-exit": "adele-tool-exit-observe",
 }
-_READ_ACTIONS = {"status", "task-status", "task-runs", "task-review", "stop-receipt", "presence-status"}
+_READ_ACTIONS = {"status", "task-status", "task-runs", "task-review", "stop-receipt", "presence-status", "work-document-brief"}
 _RUN_PROPOSALS = {"task-stop-prepare": "task-stop-check", "task-cancel-prepare": "task-cancel"}
 _MAX_REQUEST = 16 * 1024
 _MAX_REPLY = 512 * 1024
@@ -206,7 +208,8 @@ def _query_private_gateway(home: Path, verb: str, params: dict) -> dict | None:
     import time
 
     # PR-backed card completion can take longer than a status read or latch update.
-    timeout = 30.0 if verb in (_VERBS["approve-task"], _VERBS["document-inspect"], _VERBS["document-publish"]) else 2.0
+    timeout = 30.0 if verb in (_VERBS["approve-task"], _VERBS["document-inspect"], _VERBS["document-publish"],
+                               _VERBS["work-document-brief"], _VERBS["work-document-prepare"]) else 2.0
     payload = {"protocol": CONTROL_PROTOCOL_VERSION, "id": 1, "verb": verb, "params": params}
     with connect_private(home, timeout) as peer:
         peer.sendall(json.dumps(payload, separators=(",", ":")).encode("ascii") + b"\n")
@@ -255,7 +258,7 @@ def _local_request(args, params) -> dict:
             known = {"review_key_unavailable", "stop_not_observed", "stop_receipt_mismatch"}
             return _response(args, params, "unconfirmed", code=code if code in known else "stop_receipt_unavailable")
         code = {"task-status": "task_status_unavailable", "task-runs": "task_status_unavailable", "task-review": "task_review_unavailable",
-                "presence-status": "presence_unavailable"}.get(
+                "presence-status": "presence_unavailable", "work-document-brief": "work_brief_unavailable"}.get(
             args.action, "stop_state_unavailable")
         if args.action == "task-review" and result.get("code") == "review_key_unavailable":
             code = "review_key_unavailable"
@@ -267,7 +270,8 @@ def _local_request(args, params) -> dict:
                         else "control_receipt_unverified")
                 return _response(args, params, "unconfirmed", code=code)
             return _response(args, params, "accepted", result=result)
-        if result.get("status") == "rejected" and code == "control_conflict":
+        if result.get("status") == "rejected" and (code == "control_conflict" or
+                (args.action == "work-document-prepare" and code in ("source_changed", "request_expired"))):
             return _response(args, params, "rejected", code=code, result=result)
     unavailable_codes = ("codex_usage_unavailable", "tool_journal_unavailable", "task_receipt_unavailable", "presence_unavailable")
     unavailable = code if code in unavailable_codes else "stop_state_unavailable"
@@ -299,6 +303,10 @@ def _valid_stop_state(stop) -> bool:
 def _available_status(action, params, result) -> bool:
     if result.get("state") != "available":
         return False
+    if action == "work-document-brief":
+        return (result.get("profile") == params["profile"] and result.get("after") == params["after"] and
+                valid_board(result.get("board")) and isinstance(result.get("tenant"), str) and
+                type(result.get("can_prepare")) is bool and isinstance(result.get("items"), list) and len(result["items"]) <= 16)
     if action == "presence-status":
         return valid_presence_snapshot(result, params["profile"])
     if action == "status":
@@ -379,6 +387,11 @@ def _matches_stop_receipt(action, params, result) -> bool:
 
 
 def _matches_receipt(action, params, result) -> bool:
+    if action == "work-document-prepare":
+        from hermes_cli.kanban_operator_review import review_digest
+        return (result.get("proposal_id") == params["request_id"] and result.get("task_id") == params["task_id"]
+                and _identifier(result.get("plan_task_id")) and type(result.get("replayed")) is bool
+                and result.get("decision_sha256") == review_digest(params))
     if action == "presence-set":
         from hermes_cli.kanban_operator_review import review_digest
         from hermes_cli.kanban_presence_control import valid
@@ -465,6 +478,8 @@ def _forward_to_wsl(args, params) -> dict:
             command.append(f"--cursor={params['cursor']}")
         if args.action == "presence-status":
             command.append(f"--presence-profile={params['profile']}")
+        if args.action == "work-document-brief":
+            command.extend([f"--work-profile={params['profile']}", f"--work-after={params['after']}"])
         if args.action == "stop-receipt":
             command.extend([f"--stop-request-id={params['stop_request_id']}", f"--reason-sha256={params['reason_sha256']}"])
         if args.action in ("task-review", "stop-receipt"):
@@ -475,7 +490,7 @@ def _forward_to_wsl(args, params) -> dict:
         environment = {key: value for key, value in os.environ.items() if key.upper() != "WSLENV"}
         completed = subprocess.run(
             command, input=body, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=45 if args.action in ("approve-task", "document-inspect", "document-publish") else 20,
+            timeout=45 if args.action in ("approve-task", "document-inspect", "document-publish", "work-document-brief", "work-document-prepare") else 20,
             env=environment, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         reply = (json.loads(completed.stdout, object_pairs_hook=_json_object)
@@ -541,6 +556,13 @@ def _stop_status(args, correlation) -> dict:
 
 def _execute(args) -> dict:
     params = {}
+    if args.action == "work-document-brief":
+        after = args.work_after or "start"
+        if not _identifier(args.work_profile) or not args.work_profile.isprintable() or not re.fullmatch(r"start|[1-9][0-9]{0,8}\.[a-f0-9]{64}", after):
+            return _response(args, params, "invalid_request", code="invalid_target")
+        params.update(profile=args.work_profile, after=after)
+    elif getattr(args, "work_profile", None) is not None or getattr(args, "work_after", None) is not None:
+        return _response(args, params, "invalid_request", code="invalid_target")
     profile = getattr(args, "presence_profile", None)
     if args.action == "presence-status":
         if not _identifier(profile) or not profile.isprintable():
@@ -603,7 +625,7 @@ def _execute(args) -> dict:
         return _stop_status(args, params)
     if args.action in _READ_ACTIONS:
         params["fleet_id"] = args.fleet_id
-        if args.action == "presence-status" and "request_id" not in params:
+        if args.action in ("presence-status", "work-document-brief") and "request_id" not in params:
             params["request_id"] = uuid4().hex
     else:
         try:
@@ -634,6 +656,8 @@ def _add_arguments(parser) -> None:
     parser.add_argument("--task-id", help="Kanban card ID for a card query")
     parser.add_argument("--cursor", help="Continuation from task-runs (first page when omitted)")
     parser.add_argument("--presence-profile", help="Expected local operator profile for presence-status")
+    parser.add_argument("--work-profile", help="Expected local operator profile for work-document-brief")
+    parser.add_argument("--work-after", help="Continuation returned by work-document-brief")
     parser.add_argument("--run-id", help="Exact assigned run ID for task-stop-prepare or task-cancel-prepare")
     parser.add_argument("--key-id", help="Operator key for task-review, stop-receipt or a locally prepared proposal")
     parser.add_argument("--stop-request-id", help="Original emergency stop request ID for stop-receipt")

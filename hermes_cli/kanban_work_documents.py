@@ -22,6 +22,10 @@ _EXCLUDED = re.compile(r"(?:하지\s*(?:않|말)|금지|불필요|작성\s*여�
                        r"\b(?:no|not|never|review|read|receive|request|ask|delegate|whether)\b)", re.I)
 
 
+class WorkProposalChanged(ValueError):
+    """The selected briefing entry is no longer eligible at its displayed revision."""
+
+
 def document_kind(title):
     if _EXCLUDED.search(title):
         return None
@@ -124,7 +128,7 @@ def prepare(conn, task_id, proposal_id, tenant=None):
         work = detail(conn, task_id, tenant)
         task = kb.get_task(conn, task_id)
         if task.assignee and task.assignee != work["owner"]:
-            raise ValueError("The selected commitment has been delegated")
+            raise WorkProposalChanged("The selected commitment has been delegated")
         kind = document_kind(work["title"])
         previous = _previous_plan(conn, task_id, kind, proposal_id)
         if previous and previous["proposal_id"] == proposal_id:
@@ -133,10 +137,10 @@ def prepare(conn, task_id, proposal_id, tenant=None):
                 raise ValueError("The recorded document plan is unavailable in this tenant")
             return {**previous, "replayed": True}
         if not kind or not work["sources"] or task.status in ("review", "archived", "done", "blocked", "triage"):
-            raise ValueError("This work is not eligible for a new draft")
+            raise WorkProposalChanged("This work is not eligible for a new draft")
         snapshot = _snapshot(work, kind)
         if review_digest(snapshot) != proposal_id:
-            raise ValueError("The work or its sources changed. Read work-brief and select the current proposal.")
+            raise WorkProposalChanged("The work or its sources changed. Read work-brief and select the current proposal.")
         plan = kb.create_task(conn, title=snapshot["title"], assignee=work["owner"], created_by=work["owner"],
                               tenant=task.tenant, workspace_kind="scratch", skills=["microsoft-office"],
                               completion_contract=PLAN_CONTRACT,
