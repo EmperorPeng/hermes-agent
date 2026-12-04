@@ -5,13 +5,14 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { getHermesConfigRecord, type HermesConfigRecord, retainConfigReadOrigin, saveHermesConfig } from '@/hermes'
 import { usePortalPresentation } from '@/store/shell-presentation'
 
-import { TRANSLATIONS } from './catalog'
+import { isBundledLocale, TRANSLATIONS } from './catalog'
 import {
   DEFAULT_LOCALE,
   isRtlLocale,
   isSupportedLocaleValue,
   localeConfigValue,
   normalizeLocale,
+  osPreferredLocale,
   resolveInitialLocale
 } from './languages'
 import { $appLocaleVersion, normalizeLocaleId, resolveTranslations, shellWordingFor } from './registry'
@@ -120,6 +121,7 @@ export function I18nProvider({
   // set to from here). A ref, not the atom: another provider's or an earlier
   // scope's ask must never be promoted into this one.
   const requestedRef = useRef<null | string>(null)
+  const machineLocaleRef = useRef<null | string>(null)
 
   // eslint-disable-next-line no-restricted-syntax -- legitimate non-atom ref write (see eslint rule comment)
   useEffect(() => {
@@ -135,11 +137,14 @@ export function I18nProvider({
   useEffect(() => {
     const requested = requestedRef.current
 
-    if (!requested || userLocaleRef.current || !isSupportedLocaleValue(requested)) {
+    if (userLocaleRef.current) {
       return
     }
 
-    const next = normalizeLocale(requested)
+    const inferred = osPreferredLocale(machineLocaleRef.current)
+    const next = requested && isSupportedLocaleValue(requested) ? normalizeLocale(requested) : inferred
+    if (!next) { return }
+    if (!requested && inferred && !isBundledLocale(inferred)) { $requestedLocale.set(inferred) }
 
     if (next !== localeRef.current) {
       setLocaleState(next)
@@ -151,6 +156,7 @@ export function I18nProvider({
     scopeGenerationRef.current += 1
     userLocaleRef.current = false
     requestedRef.current = null
+    machineLocaleRef.current = null
     setSaveError(null)
     setIsSavingLocale(false)
 
@@ -202,6 +208,9 @@ export function I18nProvider({
           const machineProfile = await window.hermesDesktop?.getMachineProfile?.().catch(() => null)
 
           if (!cancelled && !userLocaleRef.current) {
+            machineLocaleRef.current = machineProfile?.locale ?? null
+            const inferred = osPreferredLocale(machineLocaleRef.current)
+            if (!requestedRef.current && inferred && !isBundledLocale(inferred)) { $requestedLocale.set(inferred) }
             setLocaleState(resolveInitialLocale(requestedRef.current, machineProfile?.locale))
           }
         })

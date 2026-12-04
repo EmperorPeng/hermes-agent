@@ -246,15 +246,13 @@ export function osPreferredLocale(tag: string | null | undefined): Locale | null
     return null
   }
 
-  const exact = LOCALE_ALIASES[normalize(tag)]
-
-  if (exact) {
-    return exact
+  const id = normalizeLocaleId(tag)
+  for (const candidate of [id, id.split('-')[0]]) {
+    const alias = LOCALE_ALIASES[normalize(candidate)]
+    if (alias) { return alias }
+    if (isRegisteredLocale(candidate)) { return candidate }
   }
-
-  const base = tag.split(/[-_]/)[0]
-
-  return (base && LOCALE_ALIASES[normalize(base)]) || null
+  return null
 }
 
 /** An explicit choice must win even when it differs from the OS language. */
