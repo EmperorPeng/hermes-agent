@@ -212,7 +212,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "import-document-source",
     "import-drive-source", "import-outlook-source", "track-work", "update-work", "correct-work-source", "support-log",
-    "support-estimate", "support-sync-replies", "support-crm-deliver",
+    "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "gc",
 })
 
@@ -956,6 +956,26 @@ def _cmd_find_outlook_mail(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_find_teams_transcripts(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_teams_transcripts import TeamsTranscripts
+
+    teams = TeamsTranscripts(_graph_file_session())
+    _print_json(teams.find(args.meeting, args.join_id, args.limit), ascii=True)
+    return 0
+
+
+def _cmd_import_teams_transcript(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_teams_transcripts import TeamsTranscripts
+
+    _worker_run_id_for(args.task_id)
+    teams = TeamsTranscripts(_graph_file_session())
+    with kbc.connect_closing() as conn:
+        receipt = teams.capture(conn, args.task_id, args.user_id, args.meeting_id, args.transcript_id,
+                                args.representation, _profile_author())
+    _print_json(receipt, ascii=True)
+    return 0
+
+
 def _cmd_find_outlook_meetings(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_outlook_sources import OutlookSources
 
@@ -1136,21 +1156,26 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
     directory = getattr(args, "source_directory", None)
     check_remote = getattr(args, "check_drive_sources", False)
     check_outlook = getattr(args, "check_outlook_sources", False)
+    check_teams = getattr(args, "check_teams_sources", False)
+    compare_remote = check_remote or check_outlook or check_teams
     with closing(sqlite3.connect(uri, uri=True)) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
         status = document_status(conn, args.task_id, args.review_event)
-        if directory or check_remote or check_outlook:
+        if directory or compare_remote:
             derived = derived_production_cards(conn, status)
-    if directory or check_remote or check_outlook:
+    if directory or compare_remote:
         readers = {}
-        graph = _graph_file_session() if check_remote or check_outlook else None
+        graph = _graph_file_session() if compare_remote else None
         if check_remote:
             graph.require_user()
             readers["microsoft-graph"] = graph.compare_source
         if check_outlook:
             from hermes_cli.kanban_outlook_sources import OutlookSources
             readers["outlook"] = OutlookSources(graph).compare_source
+        if check_teams:
+            from hermes_cli.kanban_teams_transcripts import TeamsTranscripts
+            readers["teams-transcript"] = TeamsTranscripts(graph).compare_source
         status["source_impact"] = source_impact(status, directory, readers, derived)
     saved_directory = getattr(args, "saved_directory", None)
     if saved_directory:
@@ -1643,6 +1668,8 @@ _HANDLERS = {
     "import-drive-source": _cmd_import_drive_source,
     "find-outlook-mail": _cmd_find_outlook_mail,
     "find-outlook-meetings": _cmd_find_outlook_meetings,
+    "find-teams-transcripts": _cmd_find_teams_transcripts,
+    "import-teams-transcript": _cmd_import_teams_transcript,
     "import-outlook-source": _cmd_import_outlook_source,
     "track-work": _cmd_track_work,
     "work-brief": _cmd_work_brief,

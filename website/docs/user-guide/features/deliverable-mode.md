@@ -178,6 +178,28 @@ sender and received time. Attachments and linked content are excluded. Use the r
 ID in the plan's source list. Later comparisons use the item's immutable ID and change key within
 the original mailbox. [Microsoft Graph Outlook IDs](https://learn.microsoft.com/en-us/graph/outlook-immutable-id)
 
+For a scheduled Teams meeting, list the available transcript segments and import the
+selected segment before signing the plan. Each command below accepts a delegated work
+or school Graph token on stdin. Use the same signed-in user for subsequent comparisons.
+
+```sh
+hermes kanban find-teams-transcripts MEETING_ID
+hermes kanban import-teams-transcript PLAN_ID USER_ID MEETING_ID TRANSCRIPT_ID
+hermes kanban document-status PLAN_ID --check-teams-sources
+```
+
+Use `find-teams-transcripts INVITATION_NUMBER --join-id` when you have the numeric
+meeting ID from the invitation. Discovery returns the account and Graph meeting IDs
+and the times of each segment. Select the segment for the intended occurrence.
+Use its imported attachment ID in the plan's source list. The default text includes
+timestamps without speaker names. For an attributed WebVTT copy, pass
+`--representation attributed` when importing and use a tenant that permits attribution.
+The receipt records the requested format and the content hash. Reopening a review with
+`--check-teams-sources` reads the same format and reports whether the bytes changed or
+became unavailable. Meeting statements are reference material for the producer and reviewer.
+Read access requires `User.Read` and `OnlineMeetingTranscript.Read.All`. Invitation-number
+lookup also requires `OnlineMeetings.Read`. [Microsoft Graph meeting lookup](https://learn.microsoft.com/en-us/graph/api/onlinemeeting-get?view=graph-rest-1.0) · [Transcript content and permissions](https://learn.microsoft.com/en-us/graph/api/calltranscript-get?view=graph-rest-1.0).
+
 The operator inspects the plan with `hermes kanban completion-review PLAN_ID --fleet-id FLEET --key-id KEY`
 and submits the signed decision with `hermes kanban approve-completion PLAN_ID` on standard input.
 Then run `hermes kanban start-document PLAN_ID --assignee PROFILE` with a worker profile from your board.
