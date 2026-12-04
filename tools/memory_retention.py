@@ -81,7 +81,7 @@ def _save(home, target, values, removing=(), adding=()):
 
 
 @contextmanager
-def record_memory_change(home, target, before, after):
+def record_memory_change(home, target, before, after, *, age_changes=()):
     """Called under the memory file lock. Record removals before publishing the new file.
 
     A pending edit is resolved against the live memory file under this same lock
@@ -97,7 +97,9 @@ def record_memory_change(home, target, before, after):
     revived = records.intersection(_fingerprint(target, entry) for entry in new - old)
     if retiring or revived or pending:
         _save(home, target, records, retiring, revived)
-    yield
+    from tools.memory_age import record_age_change
+    with record_age_change(home, target, old, new, age_changes):
+        yield
     if retiring or revived:
         _save(home, target, (records | retiring) - revived)
 
@@ -129,10 +131,12 @@ def memory_location(path: Path, root: Path):
 def restore_copy(location, *, portable=()):
     """Take the same lock as add/edit/forget through the caller's atomic publication."""
     from tools.memory_tool_store import ENTRY_DELIMITER, MemoryStore
+    from tools.memory_age import settle_before_restore
 
     home, filename, target = location
     live = home / "memories" / filename
     with MemoryStore._file_lock(live):
+        settle_before_restore(home, target, live)
         if not portable and not _has_ledger(home, target):
             yield None
             return

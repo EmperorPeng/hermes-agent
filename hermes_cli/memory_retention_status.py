@@ -1,6 +1,7 @@
 """Report content-free counts from the selected profile's existing restore evidence."""
 
 from contextlib import closing
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 import sqlite3
@@ -11,7 +12,7 @@ from hermes_cli import backup_deletion_ledger as portable
 from hermes_cli.sqlite_safe_read import connect_tracked
 from persistence.sqlite._state.holders import read_only_db_uri
 from persistence.sqlite.admin._restore_retirement import read_restore_records
-from tools import memory_retention
+from tools import memory_age, memory_retention
 
 
 _SCOPE = (
@@ -43,13 +44,20 @@ def _file_snapshot(home, filename, target):
 
     live = home / "memories" / filename
     ledger = memory_retention._ledger_path(home, target)
+    paths = (live, ledger, memory_age.age_path(home, target))
     for _ in range(2):
-        before = _signature(live), _signature(ledger)
+        before = tuple(_signature(path) for path in paths)
         raw = live.read_text(encoding="utf-8-sig") if before[0] else ""
         entries = MemoryStore._parse_entries(raw)
         retired, pending = memory_retention._read(home, target, entries)
-        if before == (_signature(live), _signature(ledger)):
+        dates = memory_age.known_dates(home, target, entries)
+        today = datetime.now(UTC).date()
+        entry_keys = (memory_retention._fingerprint(target, entry) for entry in entries)
+        observed = [dates[key] for key in entry_keys if key in dates]
+        if before == tuple(_signature(path) for path in paths):
             return {"state": "available", "file_present": before[0] is not None, "entries": len(entries),
+                    "known_first_write": len(observed), "unknown_first_write": len(entries) - len(observed),
+                    "due_now": sum(memory_age.due(day, today) for day in observed),
                     "retired": len(retired), "reconciled_in_flight_change": pending}, retired
     raise OSError("The file or its retention ledger changed during inspection")
 
@@ -79,7 +87,8 @@ def _retention_policy(home):
     from yaml import YAMLError
 
     policy = {"conversation_design_years": 1, "long_term_memory_design_years": 5,
-              "file_memory_age_expiry": "no_per_entry_expiry_record"}
+              "file_memory_age_expiry": "five_calendar_years_from_observed_first_write_utc",
+              "file_memory_unknown_age": "retain"}
     try:
         sessions = load_user_config_effective(home / "config.yaml", fail_closed=True).get("sessions", {})
         if not isinstance(sessions, dict):
@@ -131,6 +140,28 @@ def retention_status(home, *, archive=None, identity=None):
     return report
 
 
+def prune_command(args):
+    from hermes_constants import get_hermes_home
+
+    home = get_hermes_home().resolve()
+    failed = False
+    for filename, target in memory_retention._FILES.items():
+        if args.target not in ("all", target):
+            continue
+        try:
+            if args.dry_run:
+                snapshot, _ = _file_snapshot(home, filename, target)
+                print(f"{target}: {snapshot['due_now']} eligible entries")
+            else:
+                _, count = memory_age.prune_file(home / "memories" / filename, target)
+                print(f"{target}: pruned {count} expired entries")
+        except (OSError, UnicodeError, RuntimeError):
+            print(f"{target}: retention operation could not be completed. Inspect retention-status.")
+            failed = True
+    if failed:
+        raise SystemExit(1)
+
+
 def status_command(args):
     from hermes_constants import get_hermes_home
 
@@ -142,14 +173,17 @@ def status_command(args):
     else:
         policy = report["retention_policy"]
         print("Design targets: conversation history 1 year; long-term memory 5 years.")
-        print("Built-in memory has no per-entry age expiry record. Retired counts below reflect recorded changes.")
+        print("Built-in memory expires on the fifth anniversary of its recorded UTC first-write day. "
+              "Entries with unknown dates are retained.")
         if policy["state"] == "available":
             print(f"Ended-session auto-prune: {'on' if policy['session_auto_prune'] else 'off'}; "
                   f"configured inactivity threshold {policy['ended_session_inactivity_days']} days.")
         else:
             print("Session prune settings are unavailable.")
         for target, value in report["memory"].items():
-            print(f"{target}: " + (f"{value['entries']} current entries, {value['retired']} retired fingerprints"
+            print(f"{target}: " + (f"{value['entries']} current entries, {value['retired']} retired fingerprints, "
+                                    f"{value['known_first_write']} dated, {value['unknown_first_write']} unknown age, "
+                                    f"{value['due_now']} eligible for pruning"
                                      if value["state"] == "available" else value["state"]))
         store = report["session_store"]
         if store["state"] == "available":

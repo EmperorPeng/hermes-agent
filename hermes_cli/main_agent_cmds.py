@@ -50,10 +50,15 @@ def _cmd_memory_reset(args):
             return
 
     from tools.memory_tool_store import MemoryStore
+    from tools.memory_retention import _FILES, record_memory_change
     for f, desc in existing:
         path = mem_dir / f
         with MemoryStore._file_lock(path):
-            path.unlink(missing_ok=True)
+            raw, readable = MemoryStore._read_raw_checked(path)
+            if not readable:
+                raise SystemExit(f"Could not read {f} to record its deletion.")
+            with record_memory_change(mem_dir.parent, _FILES[f], MemoryStore._parse_entries(raw), []):
+                path.unlink(missing_ok=True)
         print(f"  ✓ Deleted {f} ({desc})")
 
     print("\n  Memory reset complete. New sessions will start with a blank slate.")
@@ -72,6 +77,9 @@ def cmd_memory(args):
     elif sub == "retention-status":
         from hermes_cli.memory_retention_status import status_command
         status_command(args)
+    elif sub == "prune":
+        from hermes_cli.memory_retention_status import prune_command
+        prune_command(args)
     else:
         from hermes_cli.memory_setup import memory_command
         memory_command(args)
