@@ -132,6 +132,13 @@ def start_document(conn, plan_id: str, *, assignee: str | None, author: str) -> 
         inputs = document_versions(conn, plan_id, metadata, PLAN_CONTRACT)
         if inputs != metadata.get("document_versions"):
             raise ValueError("The plan inputs changed after approval. Submit the revised plan for approval.")
+        reviewer = inputs.get("independent_reviewer")
+        if reviewer:
+            from hermes_cli.profiles import profile_exists
+            if not profile_exists(reviewer):
+                raise ValueError(f"The approved reviewer profile {reviewer!r} is unavailable")
+            if kb._canonical_assignee(assignee) == reviewer:
+                raise ValueError("Choose a producer other than the independent reviewer")
         source_ids = [item["attachment_id"] for item in inputs["sources"]]
         template_id = inputs["template"]["attachment_id"] if inputs["template"] else None
         body = (
@@ -159,7 +166,20 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
     template = spec.get("template_attachment_id")
     directory = input_directory = _task_directory(conn, task_id)
     binding = None
+    reviewer = None
+    if contract == PLAN_CONTRACT:
+        importance = spec.get("importance", "standard")
+        if importance not in ("standard", "important-customer"):
+            raise ValueError("Document importance must be standard or important-customer")
+        if importance == "important-customer":
+            from hermes_cli.profiles import normalize_profile_name, validate_profile_name
+            reviewer = normalize_profile_name(spec.get("reviewer_profile"))
+            validate_profile_name(reviewer)
+        elif "reviewer_profile" in spec:
+            raise ValueError("Set importance to important-customer to designate an independent reviewer")
     if contract == CONTRACT:
+        if "importance" in spec or "reviewer_profile" in spec:
+            raise ValueError("Select the document review policy in the production plan before signing")
         started = conn.execute("SELECT payload FROM task_events WHERE task_id=? AND kind='document_production_started'",
                                (task_id,)).fetchone()
         if started:
@@ -170,6 +190,7 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
             if "source_attachment_ids" in spec or "template_attachment_id" in spec:
                 raise ValueError("Production inputs come from the signed plan. Supply only the output attachment ID.")
             approved = plan_metadata["document_versions"]
+            reviewer = approved.get("independent_reviewer")
             sources = [item["attachment_id"] for item in approved["sources"]]
             template = approved["template"]["attachment_id"] if approved["template"] else None
             input_directory = _task_directory(conn, binding["task_id"])
@@ -192,6 +213,8 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
         versions[attachment_id] = version
     manifest = {"output": versions.get(output), "sources": [versions[i] for i in sources],
                 "template": versions.get(template)}
+    if reviewer:
+        manifest["independent_reviewer"] = reviewer
     if binding:
         if manifest["sources"] != approved["sources"] or manifest["template"] != approved["template"]:
             raise ValueError("The original source or template differs from the signed plan")
@@ -239,7 +262,9 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
         "SELECT payload FROM task_events WHERE task_id=? AND kind='document_saved' "
         "AND json_extract(payload,'$.review_event_id')=? ORDER BY id", (task_id, review["id"]),
     )
+    from hermes_cli.kanban_document_quality import quality_status
     return {"task_id": task_id, "card_status": card["status"], "review_event_id": review["id"],
             "review_run_id": review["run_id"], "approval_event_id": approval[0] if approval else None,
             "plan": plan, "files_match": all(entry["status"] == "match" for entry in files), "files": files,
-            "saved_copies": [json.loads(row[0]) for row in saved]}
+            "saved_copies": [json.loads(row[0]) for row in saved],
+            "independent_review": quality_status(conn, task_id, review["id"]) if plan and versions.get("independent_reviewer") else None}

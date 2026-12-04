@@ -2849,6 +2849,9 @@ def complete_task(
             if reviewed:
                 raise operator.OperatorReviewRequired("The reviewed card could not be closed.")
             return False
+        if not reviewed:
+            from hermes_cli.kanban_document_quality import record_quality_decision
+            record_quality_decision(conn, task_id, expected_run_id, metadata)
         if isinstance(metadata, dict) and not reviewed:
             _stage_completion_artifacts(conn, task_id, metadata, now)
         run_id = _end_run(
@@ -3535,6 +3538,10 @@ def request_review(
             if staged:
                 payload["artifacts"] = staged
             _append_event(conn, task_id, "review_requested", payload, run_id=run_id)
+            if (trow["completion_contract"] in DOCUMENT_CONTRACTS and versions.get("plan")
+                    and versions.get("independent_reviewer")):
+                from hermes_cli.kanban_document_quality import assign_quality_review
+                assign_quality_review(conn, task_id, run_id, expected_run_id, versions)
     except Exception:
         if staged_copies:
             _discard_staged_copies(staged_copies, staged_copies[0].parent)
@@ -3761,7 +3768,7 @@ def reopen_review_task(conn: sqlite3.Connection, task_id: str) -> bool:
     Preserves ``consecutive_failures`` and the block loop counter (review is
     not a block; only :func:`complete_task` clears them)."""
     now = int(time.time())
-    with write_txn(conn):
+    with write_txn(conn, allow_nested=True):
         _reclaim_dangling_run(
             conn, task_id, statuses=("review",), now=now,
             note="invariant recovery on review reopen",
@@ -4181,7 +4188,8 @@ def gc_events(conn: sqlite3.Connection, *, older_than_seconds: int = 30 * 24 * 3
     with write_txn(conn):
         cur = conn.execute(
             "DELETE FROM task_events WHERE created_at < ? AND kind NOT IN "
-            "('decomposed','operator_completion_approved','document_production_started','document_production_created','document_saved') "
+            "('decomposed','operator_completion_approved','document_production_started','document_production_created',"
+            "'document_saved','document_quality_assignment','document_quality_requested','document_quality_decided') "
             "AND NOT (kind='review_requested' AND task_id IN "
             "(SELECT id FROM tasks WHERE completion_contract IN ('document-plan','document-docx'))) AND task_id IN "
             "(SELECT id FROM tasks WHERE status IN ('done', 'archived'))", (cutoff,),

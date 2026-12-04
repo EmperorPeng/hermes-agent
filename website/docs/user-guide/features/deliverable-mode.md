@@ -130,6 +130,29 @@ At submission and at signed completion Hermes compares the original source and t
 the plan approval. Use `hermes kanban document-status PRODUCTION_ID` to see the plan receipt,
 the card that owns each file, and whether the saved bytes still match.
 
+### Independent review for important customer documents
+
+Select the quality route in the plan handoff before signing. For example, with a reviewer profile
+named `editor` and a brief on attachment 1, supply this review metadata:
+
+```json
+{"document":{"source_attachment_ids":[1],"importance":"important-customer","reviewer_profile":"editor"}}
+```
+
+Assign production to a different profile. On each handoff from the claimed production run,
+Hermes creates a separate review task for the designated profile and pins it to that handoff
+and output hash. Run `hermes kanban document-status PRODUCTION_ID` to see the review task ID.
+Ordinary plans retain the existing producer review and operator sign-off.
+
+The independent reviewer opens the output, compares it with the signed plan and sources,
+and completes the assigned review task from its worker run. The task specifies the metadata
+format for six findings: accuracy, requirements coverage, editability, Office compatibility,
+design, and the amount of rework left for the user. Each finding includes a status and evidence.
+An issue or an unassessed item requires revision. Hermes sends the findings back to the
+producer as a card comment and reopens production. Submitting the next revision creates a
+fresh independent review. An accepted report becomes part of the operator's signing payload.
+Use `document-status PRODUCTION_ID --review-event ID` to see the decision for an earlier handoff.
+
 ### Review a saved Word document
 
 Create the document task with `hermes kanban create "Prepare report" --completion-contract document-docx`.

@@ -85,6 +85,7 @@ def snapshot(conn, task_id):
     if not run or not (run["summary"] or "").strip():
         raise OperatorReviewRequired("A submitted review with a nonempty handoff summary is required.")
     from hermes_cli.kanban_document_review import DOCUMENT_CONTRACTS, document_versions
+    quality = None
     if task["completion_contract"] in DOCUMENT_CONTRACTS:
         metadata = json.loads(run["metadata"] or "{}")
         try:
@@ -93,11 +94,18 @@ def snapshot(conn, task_id):
             raise OperatorReviewRequired(f"Document review unavailable: {exc}") from exc
         if versions != metadata.get("document_versions"):
             raise OperatorReviewRequired("The submitted file versions changed. Submit a new document review.")
+        if versions.get("plan") and versions.get("independent_reviewer"):
+            from hermes_cli.kanban_document_quality import quality_status
+            quality = quality_status(conn, task_id, event["id"])
+            if (not quality or quality.get("verdict") != "accept" or quality["output"] != versions["output"]
+                    or quality["reviewer"] != versions["independent_reviewer"]):
+                raise OperatorReviewRequired("This revision requires acceptance by the designated document reviewer.")
     board = next((row[2] for row in conn.execute("PRAGMA database_list") if row[1] == "main"), "")
     root = get_default_hermes_root().resolve()
     if not board or not Path(board).resolve().is_relative_to(root):
         raise OperatorReviewRequired("Signed completion requires a board inside the configured fleet home.")
     return {
+        **({"independent_review": quality} if quality else {}),
         "board": str(Path(board).resolve()), "card": dict(task), "review_event": dict(event), "run": dict(run),
         "last_event": conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=?", (task_id,)).fetchone()[0],
         "parents": [r[0] for r in conn.execute("SELECT parent_id FROM task_links WHERE child_id=? ORDER BY parent_id",
