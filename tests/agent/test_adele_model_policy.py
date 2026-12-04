@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+import time
 from contextlib import nullcontext
 from types import ModuleType, SimpleNamespace
 
@@ -265,7 +266,8 @@ def test_codex_app_server_checks_subscription_for_each_turn(monkeypatch):
             return {"account": {"type": "chatgpt", "planType": "pro"}, "requiresOpenaiAuth": True}
         if method == "account/rateLimits/read":
             return {"ordinaryUsageAllowed": True, "rateLimits": {
-                "primary": {"usedPercent": 10}, "credits": {"hasCredits": False, "unlimited": False}}}
+                "primary": {"usedPercent": 10, "resetsAt": int(time.time()) + 3600},
+                "credits": {"hasCredits": False, "unlimited": False}}}
         return {"turn": {"id": "synthetic"}}
 
     session = CodexAppServerSession()
@@ -289,7 +291,8 @@ def test_codex_app_server_blocks_account_changed_between_turns(monkeypatch):
             return {"account": account.copy(), "requiresOpenaiAuth": True}
         if method == "account/rateLimits/read":
             return {"ordinaryUsageAllowed": True, "rateLimits": {
-                "primary": {"usedPercent": 10}, "credits": {"hasCredits": False, "unlimited": False}}}
+                "primary": {"usedPercent": 10, "resetsAt": int(time.time()) + 3600},
+                "credits": {"hasCredits": False, "unlimited": False}}}
         return {"turn": {"id": "synthetic"}}
 
     session = CodexAppServerSession()
@@ -393,7 +396,8 @@ def test_codex_compaction_honors_interrupt_during_usage_check():
             return {"account": {"type": "chatgpt", "planType": "pro"}, "requiresOpenaiAuth": True}
         session._interrupt_event.set()
         return {"ordinaryUsageAllowed": True, "rateLimits": {
-            "primary": {"usedPercent": 10}, "credits": {"hasCredits": False, "unlimited": False}}}
+            "primary": {"usedPercent": 10, "resetsAt": int(time.time()) + 3600},
+            "credits": {"hasCredits": False, "unlimited": False}}}
 
     session._thread_id = "existing"
     session._resolved_model_provider = "openai"
@@ -414,7 +418,8 @@ def test_codex_app_server_honors_stop_during_usage_check():
             return {"account": {"type": "chatgpt", "planType": "pro"}, "requiresOpenaiAuth": True}
         session._interrupt_event.set()
         return {"ordinaryUsageAllowed": True, "rateLimits": {
-            "primary": {"usedPercent": 10}, "credits": {"hasCredits": False, "unlimited": False}}}
+            "primary": {"usedPercent": 10, "resetsAt": int(time.time()) + 3600},
+            "credits": {"hasCredits": False, "unlimited": False}}}
 
     session._thread_id = "existing"
     session._resolved_model_provider = "openai"

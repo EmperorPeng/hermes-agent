@@ -451,17 +451,17 @@ class CodexAppServerSession:
             return False
         return True
 
-    def _included_usage_for(self, result: TurnResult) -> bool:
-        """Require current included-usage evidence before starting a turn."""
-        from agent.adele_model_policy import included_codex_usage_available
+    def _included_usage_for(self, result: TurnResult) -> int | None:
+        """Carry the provider's earliest reset through the durable reservation."""
+        from agent.adele_model_policy import included_codex_usage_deadline
 
         response = self._request_for(result, "account/rateLimits/read", {}, "account/rateLimits/read")
         if response is None:
-            return False
-        if not included_codex_usage_available(response):
-            result.error = "Adèle could not verify available included Codex usage without credits"
-            return False
-        return True
+            return None
+        deadline = included_codex_usage_deadline(response)
+        if deadline is None:
+            result.error = "Adèle could not verify available included Codex usage and its reset time without credits"
+        return deadline
 
     def _run_with_usage_slot(self, result: TurnResult, drive: Callable) -> TurnResult:
         from agent.estop import FleetExecutionBlocked, open_fleet_execution_version
@@ -501,15 +501,17 @@ class CodexAppServerSession:
             self._usage_operation_lock.release()
         return result
 
-    def _admit_reserved_operation(self, result: TurnResult) -> bool:
+    def _admit_reserved_operation(self, result: TurnResult) -> int | None:
         if not self._start_for(result):
-            return False
+            return None
         if self._interrupt_event.is_set():
             result.interrupted = True
-            return False
-        return self._subscription_account_for(result) and self._included_usage_for(result)
+            return None
+        if not self._subscription_account_for(result):
+            return None
+        return self._included_usage_for(result)
 
-    def _request_under_usage_slot(self, result, slot, fleet_version, method, params):
+    def _request_under_usage_slot(self, result, slot, fleet_version, method, params, usage_deadline):
         from agent.estop import FleetExecutionBlocked, require_fleet_execution_version
 
         if self._interrupt_event.is_set():
@@ -525,6 +527,10 @@ class CodexAppServerSession:
         if self._interrupt_event.is_set():
             slot.finish()
             result.interrupted = True
+            return None
+        if time.time() >= usage_deadline:
+            slot.finish()
+            result.error = "Adèle deferred Codex because a reported quota window reset before dispatch"
             return None
         result.model_dispatch_attempted = True
         return self._request_for(result, method, params, method)
@@ -609,7 +615,8 @@ class CodexAppServerSession:
 
         def drive(slot, fleet_version):
             input_items, result.submitted_user_text = _build_turn_input(user_input)
-            if not self._admit_reserved_operation(result):
+            usage_deadline = self._admit_reserved_operation(result)
+            if usage_deadline is None:
                 return
             params: dict[str, Any] = {"threadId": self._thread_id, "input": input_items}
             if model:
@@ -618,7 +625,7 @@ class CodexAppServerSession:
                 params["effort"] = reasoning_effort
             if service_tier != self._service_tier_sent:
                 params["serviceTier"] = service_tier
-            ts = self._request_under_usage_slot(result, slot, fleet_version, "turn/start", params)
+            ts = self._request_under_usage_slot(result, slot, fleet_version, "turn/start", params, usage_deadline)
             if ts is not None:
                 turn = ts.get("turn") if isinstance(ts, dict) else None
                 if isinstance(turn, dict):
@@ -802,12 +809,13 @@ class CodexAppServerSession:
             result, slot, fleet_version, turn_timeout=turn_timeout, notification_poll_timeout=notification_poll_timeout))
 
     def _compact_reserved(self, result, slot, fleet_version, *, turn_timeout, notification_poll_timeout):
-        if not self._admit_reserved_operation(result):
+        usage_deadline = self._admit_reserved_operation(result)
+        if usage_deadline is None:
             return
         projector = CodexEventProjector()
 
         if self._request_under_usage_slot(
-                result, slot, fleet_version, "thread/compact/start", {"threadId": self._thread_id}) is None:
+                result, slot, fleet_version, "thread/compact/start", {"threadId": self._thread_id}, usage_deadline) is None:
             return
 
         def pre_scope_filter(note: dict, method: str) -> bool:

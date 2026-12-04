@@ -19,38 +19,40 @@ _ID = re.compile(r"[A-Za-z0-9_.:-]{1,200}", re.ASCII)
 _USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 
 
-def _included_usage(payload):
+def _included_usage_deadline(payload):
     if not isinstance(payload, dict) or payload.get("plan_type") not in (
         "go", "plus", "pro", "prolite", "promax",
     ):
-        return False
+        return None
     credits = payload.get("credits")
     if not isinstance(credits, dict) or credits.get("has_credits") is not False or credits.get("unlimited") is not False:
-        return False
+        return None
     spend = payload.get("spend_control")
     if (payload.get("rate_limit_reached_type") is not None
             or (spend is not None and (not isinstance(spend, dict) or spend.get("reached") is not False))):
-        return False
+        return None
     additional = payload.get("additional_rate_limits")
     if additional is None:
         additional = []
     if not isinstance(additional, list) or any(not isinstance(item, dict) for item in additional):
-        return False
+        return None
     now = time.time()
+    resets = []
     for limits in (payload.get("rate_limit"), *(item.get("rate_limit") for item in additional)):
         if (not isinstance(limits, dict) or limits.get("allowed") is not True
                 or limits.get("limit_reached") is not False):
-            return False
+            return None
         windows = [limits[k] for k in ("primary_window", "secondary_window") if limits.get(k) is not None]
         if not windows:
-            return False
+            return None
         for window in windows:
             if not isinstance(window, dict):
-                return False
+                return None
             used, reset = window.get("used_percent"), window.get("reset_at")
             if type(used) not in (int, float) or not 0 <= used < 100 or type(reset) is not int or reset <= now:
-                return False
-    return True
+                return None
+            resets.append(reset)
+    return min(resets)
 
 
 def check_reserved_request(request):
@@ -76,16 +78,20 @@ def check_reserved_request(request):
             response = probe.get(_USAGE_URL, headers={**headers, "cache-control": "no-cache"})
             response.raise_for_status()
             payload = response.json()
-            allowed = (response.headers.get("age", "0").strip() == "0" and _included_usage(payload)
+            deadline = _included_usage_deadline(payload)
+            allowed = (isinstance(payload, dict) and response.headers.get("age", "0").strip() == "0"
                        and payload.get("account_id", headers["chatgpt-account-id"]) == headers["chatgpt-account-id"])
     except (httpx.HTTPError, ValueError, RecursionError):
         raise ModelRouteDenied("Adèle could not confirm this Codex account's current included usage") from None
-    if not allowed:
+    if deadline is None or not allowed:
         raise ModelRouteDenied("Adèle could not verify available included Codex usage without credits")
     if attempt.cancelled and attempt.cancelled():
         raise InterruptedError("Codex request interrupted before dispatch")
     require_fleet_execution_version(attempt.fleet_version)
     attempt.slot.begin(attempt.operation, attempt.session)
+    if time.time() >= deadline:
+        attempt.slot.finish()
+        raise ModelRouteDenied("Adèle deferred Codex because a reported quota window reset before dispatch")
     attempt.request = request
     attempt.dispatched = True
 
