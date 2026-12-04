@@ -410,8 +410,17 @@ can itself return after refusing the requested command.
 
 Use `--before` with the returned cursor for older rows. The index covers grants
 issued after this feature was installed, within the current profile. It does not
-contain tool arguments, approval challenges, or older task associations. Memory
-and skill proposal reviews maintain their own records.
+contain tool arguments, approval challenges, or older task associations.
+
+The same listing includes memory and skill proposals staged by an identified
+`memory` or `skill_manage` call. The proposal ID can be used with the existing
+`/memory review` or `/skills review` command. `staging` indicates that the file
+has not yet been confirmed. `pending` awaits review, `awaiting_decision` means a
+review reference was issued, and `expired` means the current review window closed.
+The `proposal_creation` receipt refers to the tool that staged the write. The later
+decision is `denied`, `applying`, `applied` or `refused`. An interrupted application
+stays `applying` until its outcome can be established. Memory text, skill content,
+review tokens and reviewer identifiers are omitted from this listing.
 
 ### Mining Approval History (`hermes approvals suggest`)
 

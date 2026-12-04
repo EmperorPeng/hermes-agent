@@ -88,7 +88,9 @@ def stage_write(subsystem: str, payload: dict[str, Any], *, summary: str, origin
         "summary": (summary or "").strip(), "origin": origin or "foreground",
         "created_at": time.time(), "payload": payload,
     }
-    atomic_json_write(_pending_path(subsystem, pid), record, mode=0o600, fsync_dir=True)
+    from approval.staged_intent import staging_task
+    with staging_task(record):
+        atomic_json_write(_pending_path(subsystem, pid), record, mode=0o600, fsync_dir=True)
     return record
 
 

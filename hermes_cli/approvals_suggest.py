@@ -398,7 +398,7 @@ def approvals_command(args) -> int:
         "             command_allowlist (dry by default; --apply N,M to merge)\n"
         "  test       Dry-run the approval verdict for a command without\n"
         "             executing it (exit 0 allow / 2 ask / 3 deny)\n"
-        "  task       Inspect exact tool approvals and dispatch receipts for one task\n"
+        "  task       Inspect tool approvals, staged writes and dispatch receipts for one task\n"
         "\n"
         "Run `hermes approvals <subcommand> -h` for details."
     )
