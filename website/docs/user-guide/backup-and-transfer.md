@@ -63,7 +63,11 @@ On the recovery device, use the latest ledger you trust from that store and an i
 hermes -p work import sessions.zip.age --deletions-from deletions.zip.age --identity hermes-identity.txt
 ```
 
-Hermes matches the SQLite store identifier before applying the records to a staging copy. A different identifier or a backup predating store identifiers stops the import before it replaces selected files. Export a new ledger after further deletions. Each export covers permanent session deletion records present at that time. Temporary sweep records and separate files such as memory notes fall outside its scope.
+Hermes matches the SQLite store identifier before applying the records to a staging copy. A different identifier or a backup predating store identifiers stops the import before it replaces selected files. Export a new ledger after further deletions or retention sweeps.
+
+The ledger includes permanent session deletions. Starting with this version, pruning an ended CLI conversation also records a fingerprint of its store, session ID and start time. Restoring a matching generation removes its messages, including indexed text and stored compaction summaries, before the database becomes visible. A later conversation that reused the ID with a different start time remains eligible for restore. Same-profile restore uses the local records automatically. New-device recovery requires a ledger exported after the prune.
+
+An export with CLI retention fingerprints uses ledger format v2. Older v1 ledgers still restore their permanent deletions. Prunes that took place before fingerprints were recorded, other sources' temporary sweep records, and separate memory files are outside this CLI retention coverage.
 
 ## Transfer to Hermes Cloud
 
