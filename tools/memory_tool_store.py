@@ -256,7 +256,13 @@ class MemoryStore:
 
             mkdir_under_hermes_home(path.parent)
             # Deduplicate (order-preserving, first occurrence wins).
-            entries = list(dict.fromkeys(self._read_file(path)))
+            from tools.memory_age import prune_file
+            try:
+                entries, _ = prune_file(path, target)
+            except (OSError, RuntimeError):
+                logger.warning("Skipping %s in this prompt because its retention check failed.", path.name)
+                entries = []
+            entries = list(dict.fromkeys(entries))
             self._set_entries(target, entries)
             # External writers (MCP bridges, hand edits) can exceed the cap; the limit only fires on
             # add/replace, so the oversized block would silently ride in the prompt while every later
@@ -386,7 +392,8 @@ class MemoryStore:
         entry is over the whole-file limit (it may hold free text a flush would discard). Drift check and parse use the SAME raw snapshot —
         a failed second read used to count as "no drift". The closure may return a
         third value, a dict merged into the success payload (``_error``'s ``**extra``
-        convention) — e.g. the full text a replace overwrote (#117952). ANY dict the closure
+        convention) — e.g. the full text a replace overwrote (#117952). A fourth
+        value maps old and new entries for first-write date tracking. ANY dict the closure
         returns is passed through verbatim and nothing is persisted: error dicts, or the
         success payload of a read-only closure (``resolve_entry``, ``resolve_batch_entries``)."""
         from tools.context import host_feature_enabled
@@ -437,7 +444,8 @@ class MemoryStore:
             from hermes_constants import mkdir_under_hermes_home
 
             mkdir_under_hermes_home(path.parent)
-            with record_memory_change(path.parent.parent, target, before, result[0]):
+            changes = result[3] if len(result) > 3 else ()
+            with record_memory_change(path.parent.parent, target, before, result[0], age_changes=changes):
                 self._write_file(path, result[0])
             self._set_entries(target, result[0])
             return self._success_response(target, result[1], **extra_fields)
@@ -455,7 +463,7 @@ class MemoryStore:
                 return self._success_response(target, "Entry already exists (no duplicate added).")
             if len(ENTRY_DELIMITER.join(entries + [content])) > limit:
                 return self._add_overflow(target, content, limit)
-            return entries + [content], "Entry added."
+            return entries + [content], "Entry added.", {}, [(None, content)]
         # Append-only: skip the drift guard (appending never clobbers foreign
         # content) but still refuse a failed read — add rewrites the WHOLE file.
         return self._mutate(target, _add, skip_drift=True)
@@ -506,7 +514,7 @@ class MemoryStore:
                     f"text, or 'remove' other stale or less important entries to make room "
                     f"(see current_entries below), then retry — all in this turn."))
             return patched, "Entry patched.", {
-                "patched_entry_before": before, "patched_entry_after": after}
+                "patched_entry_before": before, "patched_entry_after": after}, [(before, after)]
         return self._mutate(target, _apply)
 
     def remove(self, target: str, old_text: str, matched_entry: Optional[str] = None) -> dict[str, Any]:
@@ -584,7 +592,7 @@ class MemoryStore:
                     f"Replacement {_over_limit(new_total, limit)}. Shorten the new content, or retry as ONE "
                     f"'operations' batch with this replace plus removes/shortenings of other stale entries "
                     f"(see current_entries below) — the limit is checked only on the batch result."))
-            return replaced, "Entry replaced.", {"replaced_entry": entries[idx]}
+            return replaced, "Entry replaced.", {"replaced_entry": entries[idx]}, [(entries[idx], new_content)]
         # The operator saw the complete entry and selected it by exact content. Preserve all
         # unrelated entries and avoid creating a drift backup of text deliberately removed.
         return self._mutate(target, _apply, skip_drift=operator_reviewed)
@@ -667,6 +675,7 @@ class MemoryStore:
 
         def _apply(entries, limit):
             working = list(entries)  # only committed if the whole batch validates
+            changes = []
             matched = []  # per op, the entry a replace/patch/remove selected (None for add)
             produced = {}  # 1-based op index -> the entry a patch produced
             for i, op in enumerate(ops):
@@ -680,6 +689,8 @@ class MemoryStore:
                 if msg:  # a failed op's second value is its closest_entries (or None)
                     return self._batch_failure(target, msg, failure_class, closest_entries=previous_content)
                 matched.append(previous_content)
+                new_value = {"patch": after, "remove": None}.get(act, content)
+                changes.append((previous_content, new_value))
                 if after is not None:
                     produced[i + 1] = after
             if entries and not working and not (len(ops) == 1 and ops[0].get("action") == "remove"):
@@ -722,7 +733,7 @@ class MemoryStore:
                 replaced_fields["patched_entries_after"] = produced
             if removed:
                 replaced_fields["removed_entries"] = removed
-            return working, f"Applied {len(operations)} operation(s).", replaced_fields
+            return working, f"Applied {len(operations)} operation(s).", replaced_fields, changes
         return self._mutate(target, _apply, skip_drift=not commit)
 
     def format_for_system_prompt(self, target: str) -> Optional[str]:

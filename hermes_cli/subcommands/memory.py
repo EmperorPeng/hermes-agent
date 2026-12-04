@@ -29,6 +29,9 @@ def build_memory_parser(subparsers, *, cmd_memory: Callable) -> None:
     retention.add_argument("--compare-ledger", type=Path, metavar="ENCRYPTED_LEDGER",
                            help="Compare a standalone encrypted deletion ledger with this profile")
     retention.add_argument("--identity", type=Path, help="age identity for --compare-ledger")
+    prune = memory_sub.add_parser("prune", help="Remove built-in memory entries at their fifth anniversary")
+    prune.add_argument("--target", choices=["all", "memory", "user"], default="all")
+    prune.add_argument("--dry-run", action="store_true", help="Count eligible entries without changing files")
     memory_sub.add_parser("off", help="Disable external provider (built-in only)")
     manage = memory_sub.add_parser("manage", help="Review, edit or delete individual built-in memory entries")
     manage.add_argument("--target", choices=["memory", "user"], default="memory",

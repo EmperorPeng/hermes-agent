@@ -88,8 +88,21 @@ The first command reports current entry counts in agent notes and the user profi
 retired entry counts, permanent session deletions, and pruned CLI session generations.
 It also shows the profile's ended-session auto-prune setting and inactivity threshold
 alongside the design targets of one year for conversations and five years for long-term
-memory. The built-in file ledger tracks explicit changes. It has no per-entry age
-field from which to establish five-year expiry.
+memory. Each built-in memory target reports counts for dated entries, unknown ages
+and entries eligible for pruning. A new entry saved through the memory tool has a
+UTC first-write date. Editing it preserves that date. Older entries and imported
+entries without local date evidence keep an unknown age.
+
+When the built-in memory store loads, it prunes dated entries on or after their
+fifth calendar anniversary before building the prompt. A 29 February entry is due
+on 28 February of the fifth year. To inspect or apply this policy without opening
+a chat, use `hermes memory prune --dry-run` or `hermes memory prune`. Add
+`--target user` to limit the command to the user profile. Pruning records the same
+restore evidence as an explicit removal. Re-adding removed text through the tool
+starts a new retention period. First-write dates belong to the local host and
+profile. A v3 portable deletion ledger can carry completed retirements to another
+device, but it does not carry ages for entries still present.
+
 The optional comparison decrypts the specified standalone ledger locally and checks
 its store identity. It reports how many records appear only in the current evidence
 or only in the supplied ledger. For example, an older ledger may lack a recent deletion,
