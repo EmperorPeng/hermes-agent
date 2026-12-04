@@ -15,6 +15,21 @@ def authoring_input(path, role, inputs):
     return data
 
 
+def project_citation(path, expected_sha256, inputs):
+    """Read one pinned two-line passage attachment returned by cite-project-passage."""
+    with Path(path).open("rb") as stream:
+        data = stream.read(8193)
+    digest = hashlib.sha256(data).hexdigest()
+    if len(data) > 8192 or digest != expected_sha256:
+        raise ValueError("The passage attachment differs from the selected plan source")
+    lines = data.decode("utf-8").split("\n")
+    if len(lines) != 3 or lines[-1] or not all(part.strip() for part in lines[:2]):
+        raise ValueError("Expected a quote followed by its source attribution")
+    if inputs is not None:
+        inputs.append({"role": "project-citation", "sha256": digest, "size": len(data)})
+    return lines[0], lines[1]
+
+
 def save_authored_document(doc, destination, script, inputs):
     if inputs is None:
         doc.save(destination)

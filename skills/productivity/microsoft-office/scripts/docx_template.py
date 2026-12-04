@@ -31,7 +31,7 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 from docx.text.run import Run
 
-from docx_common import authoring_input, iter_all_paragraphs, replace_in_paragraph, save_authored_document
+from docx_common import authoring_input, iter_all_paragraphs, project_citation, replace_in_paragraph, save_authored_document
 
 TOKEN_RE = re.compile(r"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}")
 
@@ -126,6 +126,8 @@ def main() -> int:
     ap.add_argument("output", help="output .docx path")
     ap.add_argument("--authoring-receipt", action="store_true", help="Emit a JSON receipt with input and output hashes")
     ap.add_argument("--content-controls", help="JSON mapping of Word plain-text control tags to values")
+    ap.add_argument("--project-citation", action="append", nargs=3, metavar=("TOKEN", "FILE", "SHA256"),
+                    default=[], help="Fill a standalone body paragraph token from an approved citation attachment")
     ap.add_argument("--strict", action="store_true",
                     help="fail if any token remains unfilled")
     args = ap.parse_args()
@@ -137,7 +139,22 @@ def main() -> int:
         ap.error("Choose a .docx output for the instantiated DOTX template")
     doc = _open_template(args.template, inputs)
     filled = {}
+    citation_paragraphs = {}
+    if args.project_citation:
+        slots = {}
+        for para in iter_all_paragraphs(doc, include_headers_footers=False):
+            if match := TOKEN_RE.fullmatch(para.text.strip()):
+                slots.setdefault(match[1], []).append(para)
+        for token, path, sha256 in args.project_citation:
+            targets = slots.pop(token, [])
+            if token in values or not targets:
+                ap.error("Choose a standalone body token without a second replacement for the same name")
+            quote, attribution = project_citation(path, sha256, inputs)
+            for para in targets:
+                citation_paragraphs[para._p] = (quote, attribution)
     for para in iter_all_paragraphs(doc):
+        if para._p in citation_paragraphs:
+            continue
         # Normalize whitespace variants like {{ name }} first.
         for m in set(TOKEN_RE.findall(para.text)):
             if m in values:
@@ -148,12 +165,20 @@ def main() -> int:
                     n = replace_in_paragraph(para, variant, str(values[m]))
                     filled[m] = filled.get(m, 0) + n
 
-    remaining = sorted({m for para in iter_all_paragraphs(doc)
+    remaining = sorted({m for para in iter_all_paragraphs(doc) if para._p not in citation_paragraphs
                         for m in TOKEN_RE.findall(para.text)})
     controls = None
     if args.content_controls:
         values = json.loads(authoring_input(args.content_controls, "controls", inputs).decode("utf-8"))
         controls = fill_content_controls(doc, values)
+    for para in iter_all_paragraphs(doc, include_headers_footers=False):
+        if para._p in citation_paragraphs:
+            token = TOKEN_RE.fullmatch(para.text.strip())
+            if token is None:
+                raise ValueError("The selected citation placeholder changed while filling the template")
+            quote, attribution = citation_paragraphs[para._p]
+            para.clear().add_run(quote + "\n" + attribution)
+            filled[token[1]] = filled.get(token[1], 0) + 1
     receipt = save_authored_document(doc, args.output, __file__, inputs)
     result = {"ok": True, "output": args.output, "filled": filled,
               "unfilled_tokens": remaining}

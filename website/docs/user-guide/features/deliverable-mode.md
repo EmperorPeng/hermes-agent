@@ -401,6 +401,12 @@ review before publishing a new copy.
 `document-dependents` on the source card lists signed plans and outputs using its selected paragraphs,
 including the approval and paragraph number even when the source file has no registered external copy.
 
+The Office generators can insert the quote and attribution directly. In a `docx_create.py` specification,
+add a block with `"type": "project-citation"`, the citation attachment's local `path` and its plan
+`sha256`. For a template, put a token such as `{{terms}}` in its own body paragraph and add
+`--project-citation terms FILE SHA256` to `docx_template.py`. Use the digest of the imported text
+attachment here. With `--authoring-receipt`, the handoff also binds that generator input to the signed plan.
+
 Run `hermes kanban prepare-project-search CUSTOMER PROJECT --tenant TENANT` to prepare
 that project's signed Word files for repeated substring searches. The command processes one
 page of existing approvals. Pass the returned `next_before` as `--before` for the next page.
