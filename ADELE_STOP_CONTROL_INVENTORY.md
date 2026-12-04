@@ -68,6 +68,8 @@ hermes adele-control status --fleet-id adele-local --gateway-home /home/operator
 - 앱은 화면을 새로 조회할 때마다 `status --request-id <조회 ID>`에 새 ID를 넣고 최신 조회의 응답을 표시한다. ID는 영문자·숫자·점·밑줄·하이픈으로 구성한 1~128자다. Gateway가 돌려준 ID를 WSL과 Windows에서 각각 대조한다. ID가 빠지거나 다르면 결과는 `unconfirmed`다. 옵션을 생략한 기존 호출은 응답의 `request_id`가 `null`이다.
 - 종료 코드 0은 `available`, `accepted` 또는 로컬 조회안의 `prepared`, 1은 `rejected` 또는 `unconfirmed`, 2는 입력 오류다. `unconfirmed`는 요청 결과를 확인하지 못한 상태다. 상태를 다시 조회하거나, 재전송을 결정했다면 동일한 서명 요청과 요청 ID를 유지한다.
 - 상태 응답의 `codex_usage`는 예약이 활성인지 또는 종료 미확인 보류가 있는지 보여 준다. `reconcile-codex`는 `adele-codex-usage-reconcile` 권한이 있는 운영자가 공급자 결과를 확인한 후 사용한다. 서명 대상은 동일한 `adele-stop-v1` 규칙으로 `verb`에 `adele-codex-usage-reconcile`을 넣는다. 요청 필드는 `fleet_id`, `key_id`, `request_id`, `hold_id`, `evidence_ref`, `signature`이다. 일치하는 보류만 해제할 수 있으며 전역 중지 상태는 계속 적용된다. 재가동 검토의 `codex_model_operations` 관측은 활성 Codex App Server 예약을 확인한다.
+- 운영자가 보관한 공급자 종료 이벤트가 있으면 같은 접속 옵션으로 `hermes adele-control reconcile-codex-prepare --fleet-id FLEET --gateway-home HOME --key-id KEY --hold-id HOLD`를 사용한다. 표준 입력은 UTF-8 JSON 이벤트 하나이며 최대 1 MiB다. 명령은 현재 플릿에서 해당 보류를 다시 조회한다. App Server의 `turn/completed`는 스레드·턴 ID와 종료 상태를, Responses 스트림은 응답 ID와 종료 이벤트 종류·상태를 대조한다. 턴 ID를 확보하지 못한 보류, 활성 예약, 불일치 이벤트에는 서명안을 생성하지 않는다.
+- `prepared` 결과에는 종료 상태, 대상 턴 및 서명할 `result.sign`이 담긴다. `evidence_ref`는 입력 원본 바이트의 SHA-256이다. 이벤트 원문은 호출자 쪽에서만 처리한다. 운영자가 원문 출처를 확인하고 해당 서명안을 서명한 뒤 기존 `reconcile-codex` 명령에 제출해야 보류가 해제된다. 준비 명령은 공급자 계정에 접속하거나 보류 상태를 변경하지 않는다.
 
 ### Kanban 카드 상태 조회
 
