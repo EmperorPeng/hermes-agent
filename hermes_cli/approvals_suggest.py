@@ -387,6 +387,9 @@ def approvals_command(args) -> int:
     if sub == "test":
         from hermes_cli.approvals_test import approvals_test_command
         return approvals_test_command(args)
+    if sub == "task":
+        from hermes_cli.approvals_task import task_command
+        return task_command(args)
     print(
         "usage: hermes approvals <subcommand>\n"
         "\n"
@@ -395,6 +398,7 @@ def approvals_command(args) -> int:
         "             command_allowlist (dry by default; --apply N,M to merge)\n"
         "  test       Dry-run the approval verdict for a command without\n"
         "             executing it (exit 0 allow / 2 ask / 3 deny)\n"
+        "  task       Inspect exact tool approvals and dispatch receipts for one task\n"
         "\n"
         "Run `hermes approvals <subcommand> -h` for details."
     )

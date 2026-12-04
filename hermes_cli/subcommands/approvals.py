@@ -11,13 +11,22 @@ from hermes_cli.subcommands._shared import add_json_flag
 def build_approvals_parser(subparsers, *, cmd_approvals: Callable) -> None:
     """Attach the ``approvals`` subcommand to ``subparsers``."""
     approvals_parser = subparsers.add_parser(
-        "approvals", help="Approval-prompt tools (mine history into allowlist proposals)",
+        "approvals", help="Inspect task approvals, evaluate commands and suggest allowlist rules",
         description="Tools for the dangerous-command approval system. "
             "`hermes approvals suggest` mines past approval decisions from "
             "the session database and proposes command_allowlist entries so "
             "repeatedly-approved commands stop prompting.")
     approvals_subparsers = approvals_parser.add_subparsers(
         dest="approvals_command", metavar="<subcommand>")
+
+    task_parser = approvals_subparsers.add_parser(
+        "task", help="Inspect the current profile's exact tool approvals and dispatch receipts for a task")
+    task_parser.add_argument("task_id", help="Runtime task ID, or Kanban card ID when --board is supplied")
+    task_parser.add_argument("--board", help="Canonical Kanban board slug of the originating worker")
+    task_parser.add_argument("--limit", type=int, default=50, help="Page size from 1 to 200 (default 50)")
+    task_parser.add_argument("--before", type=int, help="Read an older page using the previous result's cursor")
+    add_json_flag(task_parser, "Emit machine-readable approval states and receipt IDs")
+    task_parser.set_defaults(func=cmd_approvals)
 
     suggest_parser = approvals_subparsers.add_parser(
         "suggest", help="Propose command_allowlist entries from past approvals",

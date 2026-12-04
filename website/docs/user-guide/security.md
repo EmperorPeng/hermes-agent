@@ -390,6 +390,29 @@ already running stays approved in that session until it next writes the file
 removed it for safety reasons, restart.
 :::
 
+### Inspecting a task's tool approvals
+
+The exact plugin and terminal approval prompt includes the runtime task ID when available.
+From the originating Hermes profile, inspect the task or its Kanban worker card:
+
+```bash
+hermes approvals task TASK_ID
+hermes approvals task CARD_ID --board BOARD --json
+```
+
+Each row describes one approval and, when available, its associated tool dispatch
+receipt. `pending` is awaiting a decision. `approved` records consent before dispatch, `used`
+means the approved handler returned, and `expired`, `cancelled`, `denied` and
+`refused` identify different reasons the grant cannot be used. An in-flight or
+interrupted handler may still show `dispatching`. Inspect the separate dispatch
+state and operator outcome when checking an external effect. A terminal wrapper
+can itself return after refusing the requested command.
+
+Use `--before` with the returned cursor for older rows. The index covers grants
+issued after this feature was installed, within the current profile. It does not
+contain tool arguments, approval challenges, or older task associations. Memory
+and skill proposal reviews maintain their own records.
+
 ### Mining Approval History (`hermes approvals suggest`)
 
 Instead of answering the same prompt session after session, you can mine your
