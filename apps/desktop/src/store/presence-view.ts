@@ -20,7 +20,7 @@ import { isPrimaryRider } from './gateway-shared-route'
 import type { PresenceChannel, PresenceView } from './presence'
 import { isSessionOwnerRoute, type SessionOwnerScope, sessionRpcNeedsProfileRoute } from './session-request-router'
 import { knownOwnerForSession } from './session-states'
-import { boundRuntimeInView } from './visible-chat'
+import { boundRuntimeInView, boundVisibleTile, presenceTilePane } from './visible-chat'
 
 /** The open socket a request for this owner would ride, or `undefined` when the backend could not
  *  tell this session from another one: a profile riding the shared primary socket is told apart only
@@ -44,7 +44,8 @@ function ownerChannel(owner: SessionOwnerScope): PresenceChannel | null | undefi
 }
 
 export function presenceView(): PresenceView {
-  const bound = boundRuntimeInView()
+  const tilePane = presenceTilePane()
+  const bound = tilePane ? boundVisibleTile(tilePane) : boundRuntimeInView()
 
   if (!bound) {
     return { channel: $gateway.get(), kind: 'none' }
@@ -53,6 +54,9 @@ export function presenceView(): PresenceView {
   // Captured with the stored id first, exactly as the composer captures its destination; only an
   // exact route skips the dispatcher's own decision.
   const captured = knownOwnerForSession(bound.storedId)
+  // A foreground tile can belong to another connection, including one with the same profile name.
+  // An unbound or ambiguous tile must never borrow the main conversation's channel.
+  if (tilePane && !isSessionOwnerRoute(captured)) { return { kind: 'unroutable' } }
   const owner = isSessionOwnerRoute(captured) ? captured : sessionRpcOwner(bound.storedId, bound.runtimeId)
   const channel = ownerChannel(owner)
 

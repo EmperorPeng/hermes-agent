@@ -72,7 +72,10 @@ with none) withdraws by reporting what it shows now, and `sessions: []` withdraw
 the owner sees after a report counts again. A report names sessions by id only; on a socket that
 serves several profiles it counts for the one profile whose session of that id the connection is
 attached to, and for none while it is attached to same-id sessions in more than one. Notification plugins read it to
-stay quiet while the user is at a computer. Like the name, it is attribution only and grants
+stay quiet while the user is at a computer. In Desktop and Webapp, selecting a visible split chat
+can move the activity report to that tile's session. The tile must have a matching live transcript
+and a known gateway connection and profile. A covered or unresolved tile withdraws its claim.
+Like the name, it is attribution only and grants
 nothing.
 
 Each turn a connection submits is stamped with its label (`surface_v1.client` on the admission,

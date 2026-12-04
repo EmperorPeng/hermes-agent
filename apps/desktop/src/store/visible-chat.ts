@@ -3,7 +3,7 @@ import { findGroupOfPane } from '@/components/pane-shell/tree/model'
 import { $layoutTree, $paneVisible, isPaneVisible } from '@/components/pane-shell/tree/store'
 
 import { $activeSessionId, $selectedStoredSessionId } from './session'
-import { TILE_PANE_PREFIX } from './session-focus'
+import { $focusedTreePaneId, TILE_PANE_PREFIX } from './session-focus'
 import { $sessionStates, $sessionTiles } from './session-states'
 
 const MAIN_CHAT_PANE = 'workspace'
@@ -23,6 +23,20 @@ export function mainChatShowing(): boolean {
 }
 
 export const mainChatShowingStores = () => [$layoutTree, $paneVisible(MAIN_CHAT_PANE)] as const
+
+/** A tile must still show the transcript bound to its stored id before a second device may defer an alert. */
+export function boundVisibleTile(pane: string): null | { runtimeId: string; storedId: string } {
+  if (!pane.startsWith(TILE_PANE_PREFIX) || !isPaneVisible(pane) ||
+      isOverlayView(appViewForPath(window.location.hash.replace(/^#/, '')))) { return null }
+  const storedId = pane.slice(TILE_PANE_PREFIX.length)
+  const runtimeId = $sessionTiles.get().find(tile => tile.storedSessionId === storedId)?.runtimeId
+  return runtimeId && $sessionStates.get()[runtimeId]?.storedSessionId === storedId ? { runtimeId, storedId } : null
+}
+
+export function presenceTilePane(): string | null {
+  const pane = $focusedTreePaneId.get()
+  return pane?.startsWith(TILE_PANE_PREFIX) ? pane : null
+}
 
 /** Suppress an OS prompt only if this window is displaying that conversation. */
 export function sessionInVisibleChat(runtimeId: string): boolean {

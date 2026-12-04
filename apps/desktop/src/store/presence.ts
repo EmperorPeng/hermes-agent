@@ -18,13 +18,16 @@ import type { ClientActivityParams } from '@hermes/shared'
 
 import type { PresenceSnapshot } from '../../electron/presence'
 
+import { $paneVisible } from '@/components/pane-shell/tree/store'
+
 import { $browserNotificationPermission } from './browser-notification-permission'
 import { $gateway } from './gateway'
 import { $nativeNotifyPrefs, readHostNotifySupport, turnDoneNotificationWouldFire } from './native-notifications'
 import { presenceView } from './presence-view'
-import { mainChatShowing, mainChatShowingStores } from './visible-chat'
+import { boundVisibleTile, mainChatShowing, mainChatShowingStores, presenceTilePane } from './visible-chat'
 import { $activeSessionId, $gatewayState, $selectedStoredSessionId } from './session'
-import { $sessionStates } from './session-states'
+import { $focusedTreePaneId } from './session-focus'
+import { $focusedRuntimeId, $sessionStates, $sessionTiles } from './session-states'
 
 /** Evidence younger than this counts as the user being here. */
 export const PRESENCE_ACTIVE_SECONDS = 60
@@ -428,8 +431,11 @@ export function startPresenceReporter(): () => void {
   const reporter = createPresenceReporter({
     // The user sees the reply on screen, or this client would hand its own notification to a host
     // that can show it.
-    canAlert: sessionId =>
-      (documentVisible() && documentFocused() && mainChatShowing()) || turnDoneNotificationWouldFire(sessionId),
+    canAlert: sessionId => {
+      const pane = presenceTilePane()
+      const shown = pane ? boundVisibleTile(pane)?.runtimeId === sessionId : mainChatShowing()
+      return (documentVisible() && documentFocused() && shown) || turnDoneNotificationWouldFire(sessionId)
+    },
     focused: documentFocused,
     inputTarget: document,
     system: window.hermesDesktop?.presence,
@@ -442,11 +448,21 @@ export function startPresenceReporter(): () => void {
   // Main's answer about OS notifications decides can_alert in a background window: ask now, not at
   // the first blur, and read presence again once it is in.
   void readHostNotifySupport()?.then(() => !stopped && onView())
-  const boundStored = () => $sessionStates.get()[$activeSessionId.get() ?? '']?.storedSessionId
+  const boundStored = () => $sessionStates.get()[$focusedRuntimeId.get() ?? '']?.storedSessionId
   let boundStoredId = boundStored()
   let chatShowing = mainChatShowing()
 
+  let offTileVisibility: (() => void) | undefined
+  const watchFocusedTile = () => {
+    offTileVisibility?.()
+    const pane = presenceTilePane()
+    offTileVisibility = pane ? $paneVisible(pane).listen(onView) : undefined
+    onView()
+  }
   const offs = [
+    $focusedTreePaneId.subscribe(watchFocusedTile),
+    () => offTileVisibility?.(),
+    $sessionTiles.listen(onView),
     $activeSessionId.listen(onView),
     $selectedStoredSessionId.listen(onView),
     $gateway.listen(onView),
