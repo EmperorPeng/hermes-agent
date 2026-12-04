@@ -213,7 +213,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "import-document-source",
     "import-drive-source", "import-outlook-source", "track-work", "update-work", "correct-work-source", "support-log",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
-    "gc",
+    "work-presence", "work-feedback", "work-attention", "gc",
 })
 
 _DELEGATED_CHILD_DENIED_BOARD_ACTIONS: frozenset[str] = frozenset({
@@ -1022,6 +1022,30 @@ def _cmd_work_brief(args):
     return 0
 
 
+def _cmd_work_attention(args):
+    from hermes_cli import kanban_attention as attention
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Open personal attention controls from the operator session")
+    with kbc.connect_closing() as conn:
+        if args.kanban_action == "work-presence":
+            result = attention.set_presence(conn, args.tenant, args.mode, args.until)
+        elif args.kanban_action == "work-feedback":
+            result = attention.respond(conn, args.tenant, args.task_id, args.key, args.reaction, args.until)
+        elif args.watch:
+            try:
+                attention.watch(conn, args.tenant, args.hours, args.gap_minutes, args.interval,
+                                lambda item: print(json.dumps(item, ensure_ascii=False), flush=True))
+                print("Work attention watch stopped by the pause control.", file=sys.stderr)
+            except KeyboardInterrupt:
+                pass
+            return 0
+        else:
+            conn.execute("BEGIN")
+            result = attention.feed(conn, args.tenant, args.hours, args.gap_minutes)
+    _print_json(result, ascii=True)
+    return 0
+
+
 def _cmd_work_plan(args):
     from datetime import datetime, timezone
     import math
@@ -1673,6 +1697,9 @@ _HANDLERS = {
     "import-outlook-source": _cmd_import_outlook_source,
     "track-work": _cmd_track_work,
     "work-brief": _cmd_work_brief,
+    "work-attention": _cmd_work_attention,
+    "work-presence": _cmd_work_attention,
+    "work-feedback": _cmd_work_attention,
     "work-plan": _cmd_work_plan,
     "work-detail": _cmd_work_detail,
     "support-log": _cmd_support_log,

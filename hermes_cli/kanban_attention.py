@@ -1,0 +1,148 @@
+"""Local attention feed for personal commitments, scoped to a board, profile and tenant."""
+
+import hashlib
+import json
+import time
+
+from hermes_cli import kanban_db as kb
+from hermes_cli.kanban_commitments import _due, _owner, briefing
+
+
+PRESENCE = ("available", "focus", "meeting", "away")
+REACTIONS = ("useful", "used", "dismiss", "snooze", "poor-timing")
+MESSAGES = {
+    "overdue": "마감이 지났습니다. 업무 상태와 남은 일을 확인해 주세요.",
+    "insufficient_time": "마감까지 남은 시간이 예상 소요시간보다 짧습니다. 일정 조정이나 분담을 검토해 주세요.",
+    "awaiting_approval": "검토할 결과물이 있습니다. 업무 카드에서 승인 요청을 확인해 주세요.",
+    "due_soon": "이 업무의 마감이 다가옵니다.",
+}
+
+
+def _future(value, now):
+    moment = _due(value)
+    if moment is not None and moment <= now:
+        raise ValueError("Choose a future time including its UTC offset")
+    return moment
+
+
+def set_presence(conn, tenant, mode, until):
+    if mode not in PRESENCE or (mode == "available" and until is not None):
+        raise ValueError("Choose a supported presence mode; available has no expiry")
+    expires = _future(until, int(time.time()))
+    with kb.write_txn(conn):
+        conn.execute("INSERT INTO work_attention_presence(owner,tenant,mode,until_at) VALUES(?,?,?,?) "
+                     "ON CONFLICT(owner,tenant) DO UPDATE SET mode=excluded.mode,until_at=excluded.until_at",
+                     (_owner(), tenant or "", mode, expires))
+    return {"presence": mode, "until": expires}
+
+
+def _suggestion(conn, item):
+    reason = next((flag for flag in MESSAGES if flag in item["flags"]), None)
+    if not reason or not item["has_source"]:
+        return None
+    if reason == "awaiting_approval":
+        revision = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND kind='review_requested'",
+                                (item["id"],)).fetchone()[0]
+        basis = ["approval", revision]
+    else:
+        basis = ["deadline", item["due_at"]]
+    key = hashlib.sha256(json.dumps([item["id"], *basis]).encode()).hexdigest()
+    return {"task_id": item["id"], "key": key, "title": item["title"], "reason": reason,
+            "message": MESSAGES[reason], "due_at": item["due_at"], "estimate_minutes": item["estimate_minutes"],
+            "importance": item["importance"], "basis": basis}
+
+
+def feed(conn, tenant, hours, gap_minutes):
+    now = int(time.time())
+    if not 0 <= gap_minutes <= 1440:
+        raise ValueError("Choose a notification interval between 0 and 1440 minutes")
+    scope = (_owner(), tenant or "")
+    pref = conn.execute("SELECT mode,until_at FROM work_attention_presence WHERE owner=? AND tenant=?", scope).fetchone()
+    mode = pref["mode"] if pref and (pref["until_at"] is None or pref["until_at"] > now) else "available"
+    last = conn.execute("SELECT MAX(shown_at) FROM work_attention_responses WHERE owner=? AND tenant=?", scope).fetchone()[0]
+    changes = [pref["until_at"]] if pref and pref["until_at"] is not None else []
+    if last is not None:
+        changes.append(last + gap_minutes * 60)
+    results = []
+    for item in briefing(conn, tenant=tenant, horizon_hours=hours, now=now)["items"]:
+        due = _due(item["due_at"])
+        if due is not None:
+            changes.extend((due - hours * 3600, due + 1))
+            if item["estimate_minutes"]:
+                changes.append(due - item["estimate_minutes"] * 60 + 1)
+        suggestion = _suggestion(conn, item)
+        if not suggestion:
+            continue
+        recorded = conn.execute("SELECT shown_stage,reaction,resume_at FROM work_attention_responses WHERE "
+                                "owner=? AND tenant=? AND task_id=? AND suggestion_key=?",
+                                (*scope, item["id"], suggestion["key"])).fetchone()
+        reason = suggestion["reason"]
+        held = None
+        if recorded and recorded["reaction"] in ("used", "dismiss", "useful"):
+            held = recorded["reaction"]
+        elif recorded and recorded["resume_at"] is not None and recorded["resume_at"] > now:
+            held = recorded["reaction"]
+            changes.append(recorded["resume_at"])
+        elif recorded and recorded["shown_stage"] == reason and recorded["resume_at"] is None:
+            held = "already_shown"
+        elif mode in ("meeting", "away"):
+            held = mode
+        elif mode == "focus" and not (item["importance"] == 3 and reason in ("overdue", "insufficient_time")):
+            held = "focus"
+        elif last is not None and now < last + gap_minutes * 60:
+            held = "minimum_interval"
+        suggestion["deferred_by"] = held
+        results.append(suggestion)
+    return {"presence": mode, "tenant": tenant, "as_of": now, "suggestions": results,
+            "next_time_change": min((t for t in changes if t > now), default=None)}
+
+
+def respond(conn, tenant, task_id, key, reaction, until):
+    from hermes_cli.kanban_commitments import detail
+
+    now = int(time.time())
+    resumes = _future(until, now)
+    if reaction not in REACTIONS or (reaction in ("snooze", "poor-timing")) != (resumes is not None):
+        raise ValueError("Give an --until time for snooze or poor-timing only")
+    with kb.write_txn(conn):
+        detail(conn, task_id, tenant)
+        scope = (_owner(), tenant or "", task_id, key)
+        prior = conn.execute("SELECT 1 FROM work_attention_responses WHERE owner=? AND tenant=? AND task_id=? "
+                             "AND suggestion_key=?", scope).fetchone()
+        if not prior:
+            current = feed(conn, tenant, 366 * 24, 0)
+            if not any(s["task_id"] == task_id and s["key"] == key for s in current["suggestions"]):
+                raise ValueError("The suggestion no longer belongs to this task")
+        conn.execute("INSERT INTO work_attention_responses(owner,tenant,task_id,suggestion_key,reaction,resume_at) "
+                     "VALUES(?,?,?,?,?,?) ON CONFLICT(owner,tenant,task_id,suggestion_key) DO UPDATE SET "
+                     "reaction=excluded.reaction,resume_at=excluded.resume_at", (*scope, reaction, resumes))
+    return {"task_id": task_id, "key": key, "reaction": reaction, "resume_at": resumes}
+
+
+def watch(conn, tenant, hours, gap_minutes, interval, emit):
+    """Serialize concurrent watchers and record a presentation only after stdout flushes."""
+    from agent.estop import is_engaged
+    if not 1 <= interval <= 3600:
+        raise ValueError("Choose a poll interval between 1 and 3600 seconds")
+    previous_version = next_change = None
+    while not is_engaged():
+        version = conn.execute("PRAGMA data_version").fetchone()[0]
+        now = time.time()
+        if version != previous_version or (next_change is not None and next_change <= now):
+            previous_version = version
+            report = feed(conn, tenant, hours, gap_minutes)
+            next_change = report["next_time_change"]
+            if any(s["deferred_by"] is None for s in report["suggestions"]):
+                with kb.write_txn(conn):
+                    report = feed(conn, tenant, hours, gap_minutes)
+                    first = next((s for s in report["suggestions"] if s["deferred_by"] is None), None)
+                    if first and not is_engaged():
+                        emit(first)
+                        conn.execute("INSERT INTO work_attention_responses(owner,tenant,task_id,suggestion_key,shown_stage,shown_at) "
+                                     "VALUES(?,?,?,?,?,?) ON CONFLICT(owner,tenant,task_id,suggestion_key) DO UPDATE SET "
+                                     "shown_stage=excluded.shown_stage,shown_at=excluded.shown_at,resume_at=NULL",
+                                     (_owner(), tenant or "", first["task_id"], first["key"], first["reason"], int(time.time())))
+                # Local writes do not increment this connection's data_version.
+                previous_version = None
+        delay = interval if next_change is None else min(interval, max(0, next_change - time.time()))
+        time.sleep(delay)
