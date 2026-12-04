@@ -311,17 +311,19 @@ def register_control_verbs(server, home: Path) -> None:
             return {"state": "unavailable", "code": "task_status_unavailable", **identity}
         return {"state": "available", "task": task, **identity}
 
-    def work_brief(params, _peer):
+    def work_brief(params, _peer, *, measurements=False):
         from hermes_cli.adele_control import valid_status_request_id
-        from hermes_cli.kanban_desktop_work_brief import listing
-        if set(params) != {"profile", "after", "fleet_id", "request_id"} or not valid_status_request_id(params["request_id"]):
+        from hermes_cli import kanban_desktop_work_brief as work
+        selector = "days" if measurements else "after"
+        if set(params) != {"profile", selector, "fleet_id", "request_id"} or not valid_status_request_id(params["request_id"]):
             raise ValueError("Invalid personal briefing request")
         root = fleet_root()
         policy = _trusted_policy(root)
         if params["fleet_id"] != policy["fleet_id"]:
             return {"state": "unavailable", "code": "target_unverified"}
         try:
-            page = listing(root, home, policy, params["profile"], params["after"])
+            reader = work.measurements if measurements else work.listing
+            page = reader(root, home, policy, params["profile"], params[selector])
             return {"state": "available", **params, **page}
         except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError, sqlite3.Error):
             return {"state": "unavailable", "code": "work_brief_unavailable", **params}
@@ -479,6 +481,7 @@ def register_control_verbs(server, home: Path) -> None:
         return result
 
     server.private_handlers.update({
+        "adele-work-measurements": lambda params, peer: work_brief(params, peer, measurements=True),
         "adele-work-document-brief": work_brief,
         WORK_DOCUMENT_VERB: lambda params, _peer: signed_control(WORK_DOCUMENT_VERB, params),
         "adele-document-inspect": lambda params, _peer: document_control(params, publish=False),
