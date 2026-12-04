@@ -334,6 +334,12 @@ containing its review event ID and full content digest. Successive approvals can
 even when the producer submits the same original filename. Inspect a particular final copy with
 `hermes kanban document-status TASK_ID --review-event ID --saved-directory DIRECTORY --versioned`.
 
+To track a working draft, attach its DOCX to the open production card and run
+`hermes kanban record-document-draft TASK_ID ATTACHMENT_ID`. Use a new attachment for each
+revision you intend to keep. `hermes kanban document-history TASK_ID` lists these drafts,
+submitted reviews, signed finals and project save receipts in event order. It works before
+the first review. Drafts stay on the card until a version is reviewed, approved and explicitly saved.
+
 After signed completion, run `hermes kanban save-document TASK_ID DIRECTORY` to place the reviewed
 DOCX in an existing project folder under its attachment filename. Hermes reopens the board copy,
 compares it with the approved version, and checks the saved bytes before returning a JSON receipt

@@ -210,7 +210,8 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "claim", "comment", "attach", "attach-rm", "complete", "edit", "block",
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
-    "request-review", "request-changes", "reopen-review", "start-document", "save-document", "import-document-source",
+    "request-review", "request-changes", "reopen-review", "start-document", "save-document", "record-document-draft",
+    "import-document-source",
     "import-drive-source", "import-outlook-source", "track-work", "update-work", "correct-work-source", "support-log",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "work-presence", "work-feedback", "work-attention", "work-attention-report", "work-attention-calendar", "gc",
@@ -1184,6 +1185,14 @@ def _cmd_save_document(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_record_document_draft(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_document_history import record_draft
+
+    with kbc.connect_closing() as conn:
+        _print_json(record_draft(conn, args.task_id, args.attachment_id), ascii=True)
+    return 0
+
+
 def _cmd_document_status(args: argparse.Namespace) -> int:
     import sqlite3
     from contextlib import closing
@@ -1202,6 +1211,10 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
     with closing(sqlite3.connect(uri, uri=True)) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
+        if args.kanban_action == "document-history":
+            from hermes_cli.kanban_document_history import history
+            _print_json(history(conn, args.task_id), ascii=True)
+            return 0
         status = document_status(conn, args.task_id, args.review_event)
         if directory or compare_remote:
             derived = derived_production_cards(conn, status)
@@ -1702,6 +1715,8 @@ _HANDLERS = {
     "complete": _cmd_complete, "edit": _cmd_edit, "block": _cmd_block,
     "completion-review": _cmd_completion_review, "approve-completion": _cmd_approve_completion,
     "document-status": _cmd_document_status,
+    "document-history": _cmd_document_status,
+    "record-document-draft": _cmd_record_document_draft,
     "start-document": _cmd_start_document,
     "find-document-sources": _cmd_find_document_sources,
     "import-document-source": _cmd_import_document_source,
