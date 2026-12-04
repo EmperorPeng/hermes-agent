@@ -791,7 +791,7 @@ export default function SessionsPage() {
   const [deletingSelected, setDeletingSelected] = useState(false);
   const [stats, setStats] = useState<SessionStoreStats | null>(null);
   const [pruneOpen, setPruneOpen] = useState(false);
-  const [pruneDays, setPruneDays] = useState("90");
+  const [pruneDays, setPruneDays] = useState("365");
   const [pruning, setPruning] = useState(false);
   const [importingSessions, setImportingSessions] = useState(false);
   const { toast, showToast } = useToast();

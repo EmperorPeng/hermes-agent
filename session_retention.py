@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from hermes_startup_watchdog import report_startup_progress
+from session_rules.activity import DEFAULT_SESSION_RETENTION_DAYS
 from persistence.core.admin import AdminUnsupported, StoreAdmin
 from persistence.core.artifacts import SessionArtifacts
 from persistence.core.identity import SessionId
@@ -162,7 +163,7 @@ def _seconds_since(now: float, raw) -> Optional[float]:
 
 
 def run_auto_prune_and_vacuum(
-    store, admin: StoreAdmin | AdminUnsupported | None, *, store_home, media_root: str, retention_days: int = 90, min_interval_hours: int = 24, vacuum: bool = True,
+    store, admin: StoreAdmin | AdminUnsupported | None, *, store_home, media_root: str, retention_days: int = DEFAULT_SESSION_RETENTION_DAYS, min_interval_hours: int = 24, vacuum: bool = True,
     sessions_dir: Optional[Path] = None, min_vacuum_interval_days: int = 30,
     min_vacuum_freelist_ratio: float = AUTO_VACUUM_MIN_FREELIST_RATIO,
 ) -> dict[str, Any]:

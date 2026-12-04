@@ -44,6 +44,7 @@ from typing import Any, Dict, NamedTuple
 from agent.model_metadata import CHARS_PER_TOKEN
 from agent.redaction.exact_stream import redact_exact_values
 from hermes_constants import hermes_home_key
+from session_rules.activity import DEFAULT_SESSION_RETENTION_DAYS
 from session_rules.media import PRUNED_SUBDIR, SPILLOVER_SUBDIR, archive_refs_in_text
 from tools.registry import _MAX_TOOL_ERROR_CHARS as _TOOL_ERROR_MAX_LEN, registry
 
@@ -280,7 +281,7 @@ def _spillover_retention_hours() -> int:
     Falls back to the legacy 24h cache age when the config is unreadable."""
     try:
         from hermes_cli.config import load_config_readonly
-        days = float((load_config_readonly().get("sessions") or {}).get("retention_days", 90))
+        days = float((load_config_readonly().get("sessions") or {}).get("retention_days", DEFAULT_SESSION_RETENTION_DAYS))
         if not math.isfinite(days):  # YAML ``.inf`` / ``.nan`` parse as floats; int() would raise
             return SPILLOVER_MAX_AGE_HOURS
     except Exception:  # health: allow BLE001 -- any config read/parse failure means the legacy floor

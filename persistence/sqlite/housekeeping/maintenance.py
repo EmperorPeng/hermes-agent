@@ -14,6 +14,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Optional
 
+from session_rules.activity import DEFAULT_SESSION_RETENTION_DAYS
+
 from persistence.conversation.sessions import CANONICAL_BOT_CHAT_TITLE
 from persistence.core.errors import ExportTooLarge
 from persistence.core.identity import SessionId
@@ -238,7 +240,7 @@ class SQLiteSessionMaintenance(SessionPortability):
 
     # ── prune and sweeps ──────────────────────────────────────────────────
 
-    def prune_sessions(self, older_than_days: Optional[float] = 90, source: Optional[str] = None, *,
+    def prune_sessions(self, older_than_days: Optional[float] = DEFAULT_SESSION_RETENTION_DAYS, source: Optional[str] = None, *,
                        criteria: PruneCriteria = PruneCriteria(), exclude_active_write_guards: bool = False,
                        media_root: str) -> PruneResult:
         filters = asdict(criteria)

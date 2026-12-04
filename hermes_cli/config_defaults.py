@@ -6,6 +6,7 @@ docs of config.yaml.
 
 from hermes_cli.config_defaults_auxiliary import _aux
 from hermes_cli.config_defaults_voice import VOICE_DEFAULTS
+from session_rules.activity import DEFAULT_SESSION_RETENTION_DAYS
 
 #: Image every container terminal backend (docker/modal/daytona, the singularity plugin) uses unless the
 #: user pins one. LEGACY_SANDBOX_IMAGES are the plain defaults that preceded the desktop stack
@@ -2222,7 +2223,7 @@ DEFAULT_CONFIG = {
         # (hermes_cli/prune_advisor.py); either answer writes the key and ends the question.
         "auto_prune": False,
         # Inactive days of ended-session history to keep (= `hermes sessions prune`).
-        "retention_days": 90,
+        "retention_days": DEFAULT_SESSION_RETENTION_DAYS,
         # Auto-archive (soft-hide, never delete) sessions with no activity for auto_archive_days,
         # once per min_interval_hours. Pinned sessions are exempt.
         "auto_archive": False,

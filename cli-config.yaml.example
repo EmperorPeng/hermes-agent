@@ -1128,7 +1128,7 @@ hosted_rooms:
 # auto_prune: false keeps every ended session and silences the low-disk prompt.
 # sessions:
 #   auto_prune: false
-#   retention_days: 90
+#   retention_days: 365
 #   vacuum_after_prune: true
 #   min_vacuum_interval_days: 30
 #   min_interval_hours: 24

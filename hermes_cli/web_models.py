@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Literal, Optional, Union
 
+from session_rules.activity import DEFAULT_SESSION_RETENTION_DAYS
+
 from pydantic import BaseModel, Field, SecretStr, StrictBool, StrictInt, field_validator
 
 
@@ -302,7 +304,7 @@ class SessionOwnerBackfill(BaseModel):
     profile: Optional[str] = None
 
 class SessionPrune(BaseModel):
-    older_than_days: Optional[float] = 90
+    older_than_days: Optional[float] = DEFAULT_SESSION_RETENTION_DAYS
     source: Optional[str] = None
     profile: Optional[str] = None
     # Extended filters (all optional, ANDed — mirrors the CLI flags); *_before/after = epoch s

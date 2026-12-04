@@ -4154,6 +4154,7 @@ def _housekeeping_state_db_maintenance(launch: Optional[tuple[Path, Path]] = Non
     from gateway.session_ingress_media import native_inputs_root
     from persistence_assembly import open_persistence, open_store_admin, profile_scope
     from session_retention import run_auto_archive, run_auto_prune_and_vacuum
+    from session_rules.activity import DEFAULT_SESSION_RETENTION_DAYS
     scope = profile_scope()
     store = open_persistence(scope, eager=True)
     try:
@@ -4165,7 +4166,7 @@ def _housekeeping_state_db_maintenance(launch: Optional[tuple[Path, Path]] = Non
             run_auto_prune_and_vacuum(
                 store, open_store_admin(scope, read_only=False), store_home=scope.profile_dir,
                 media_root=str(native_inputs_root()),
-                retention_days=int(_sess_cfg.get("retention_days", 90)),
+                retention_days=int(_sess_cfg.get("retention_days", DEFAULT_SESSION_RETENTION_DAYS)),
                 min_interval_hours=int(_sess_cfg.get("min_interval_hours", 24)),
                 min_vacuum_interval_days=int(_sess_cfg.get("min_vacuum_interval_days", 30)),
                 vacuum=bool(_sess_cfg.get("vacuum_after_prune", True)),

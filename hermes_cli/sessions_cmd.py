@@ -846,11 +846,12 @@ def _cmd_prune_or_archive(args, action, *, persistence=None):
     if prune and getattr(args, "never_active", False):
         return _prune_never_active_keyed(persistence, args)
     from hermes_cli.session_filters import build_prune_filters, describe_filters, format_epoch
-    # Bare `prune` keeps the historical "older than 90 days" default. ANY filter — including --source —
+    # A bare prune uses the default conversation retention window. ANY filter — including --source —
     # suppresses the implicit cutoff (`prune --source cron` matches ALL cron sessions); the preview +
     # confirmation below is the safety net.
     if prune and not _any_filter_args(args):
-        args.older_than = "90"
+        from session_rules.activity import DEFAULT_SESSION_RETENTION_DAYS
+        args.older_than = str(DEFAULT_SESSION_RETENTION_DAYS)
     try:
         filters = build_prune_filters(args)
     except ValueError as e:

@@ -10,6 +10,7 @@ from typing import Optional
 
 
 ACTIVITY_DESCRIPTION_MAX = 120
+DEFAULT_SESSION_RETENTION_DAYS = 365
 
 
 class ActivityProvenance(str, Enum):
