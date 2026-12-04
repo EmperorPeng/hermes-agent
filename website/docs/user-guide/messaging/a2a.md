@@ -114,7 +114,7 @@ Secure by default; every widening step is explicit:
 - **Per-peer tokens** — `A2A_PEER_TOKENS="alice:tok1,bob:tok2"` gives each peer its own credential; the authenticated name drives rate limiting, trust, and audit.
 - **Prompt-injection filtering** — inbound text is filtered and framed as untrusted peer input. Remote peers cannot invoke operator slash commands.
 - **Outbound redaction** — credential-shaped strings (API keys, JWTs, tokens) are scrubbed from replies.
-- **Audit log** — every exchange appends to `~/.hermes/a2a_audit.jsonl`.
+- **Audit log** — exchanges append to the active profile's `a2a_audit.jsonl`. When the A2A plugin's scheduled maintenance runs, it removes recognized exchange records older than 180 days by their event timestamp. The first sweep is eligible immediately and subsequent sweeps are eligible daily.
 - **Anti-loop** — per-context turn caps stop two agents ping-ponging forever.
 - **Peer Agent Card signatures** (A2A v1.0 §8.4) — off until you set `A2A_TRUSTED_SIGNERS` to a JWKS of the public keys you trust. A peer card whose signature does not verify against one of them is refused by `a2a_discover`, `a2a_call` and `a2a_orchestrate`. An attacker who controls the card can also just drop its signature, so set `A2A_REQUIRE_CARD_SIGNATURE=true` to refuse unsigned or unfetchable cards too; without it an unsigned card is still accepted.
 

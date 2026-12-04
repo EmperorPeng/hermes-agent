@@ -14,6 +14,7 @@ import re
 import time
 import urllib.parse
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Optional
 from agent.proxy_bypass import is_loopback_host
 from gateway.platforms._shared import get_scoped_secret as _get_scoped_secret
@@ -288,8 +289,28 @@ def audit(direction: str, peer: str, task_id: str, summary: str) -> None:
     """Append an audit record (direction: inbound | outbound | push). Never raises."""
     try:
         from hermes_constants import get_hermes_home, mkdir_under_hermes_home
+        from hermes_cli.audit_retention import audit_file_lock
         rec = {"ts": time.time(), "direction": direction, "peer": peer, "task_id": task_id, "summary": (summary or "")[:500]}
-        with (mkdir_under_hermes_home(get_hermes_home()) / "a2a_audit.jsonl").open("a", encoding="utf-8") as fh:
+        path = mkdir_under_hermes_home(get_hermes_home()) / "a2a_audit.jsonl"
+        with audit_file_lock(path), path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception:
         logger.debug("A2A: audit write failed", exc_info=True)
+
+
+def _exchange_record(record: dict) -> bool:
+    return (
+        record.get("direction") in ("inbound", "outbound", "push")
+        and type(record.get("ts")) in (int, float)
+        and all(isinstance(record.get(key), str) for key in ("peer", "task_id", "summary"))
+    )
+
+
+def prune_exchange_audit(_run) -> None:
+    """Expire dated exchange receipts in the current profile's audit ledger."""
+    from hermes_cli.audit_retention import sweep_audit_files
+    from hermes_constants import get_hermes_home
+
+    path = get_hermes_home().resolve() / "a2a_audit.jsonl"
+    sweep_audit_files(path, _exchange_record, temp_prefix=".a2a-exchange-audit-",
+                      parse_timestamp=lambda value: datetime.fromtimestamp(value, UTC))
