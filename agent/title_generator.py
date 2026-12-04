@@ -17,6 +17,7 @@ import weakref
 from contextlib import suppress
 from typing import Any, Callable, Optional
 
+from agent.adele_model_policy import local_model_scope
 from agent.auxiliary_client import call_llm
 from agent.context_compressor import LEGACY_SUMMARY_PREFIX
 from agent.delegation_context import is_dispatcher_owned_worker_context
@@ -823,10 +824,12 @@ def auto_title_session(
         # Same for the accounting context, so the title call's token usage is recorded against this session
         # (task='title_generation', #23270).
         set_accounting_context(session_db, session_id, persistence=persistence)
-        title, source = generate_title(
-            user_message, failure_callback=failure_callback, main_runtime=main_runtime,
-            runtime_validator=runtime_validator, title_preview=title_preview,
-        ), "llm"
+        with local_model_scope():
+            title = generate_title(
+                user_message, failure_callback=failure_callback, main_runtime=main_runtime,
+                runtime_validator=runtime_validator, title_preview=title_preview,
+            )
+        source = "llm"
         if title and _is_provisional_greeting_title(title):
             source = "derived"
         if not title:  # the inline attempt declined collisions; off the critical path the lineage scan is affordable

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import ipaddress
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -25,6 +27,23 @@ _CODEX_MODEL_REQUESTS = frozenset({
 
 class ModelRouteDenied(RuntimeError):
     """A model request cannot be sent on its currently resolved route."""
+
+
+_LOCAL_MODELS_REQUIRED = ContextVar("adele_local_models_required", default=False)
+
+
+@contextmanager
+def local_model_scope():
+    """Restrict host-managed calls made by an automatic task, including nested callbacks."""
+    token = _LOCAL_MODELS_REQUIRED.set(True)
+    try:
+        yield
+    finally:
+        _LOCAL_MODELS_REQUIRED.reset(token)
+
+
+def local_models_required() -> bool:
+    return _LOCAL_MODELS_REQUIRED.get()
 
 
 def _is_loopback_endpoint(value: Any) -> bool:
@@ -54,6 +73,8 @@ class ModelHttpBoundary:
 
     def require_request(self, request: Any) -> None:
         """Check the wire request, including any redirect or SDK retry."""
+        if local_models_required() and not self.loopback:
+            raise ModelRouteDenied("Adèle requires a loopback endpoint for this automatic model request")
         url = request.url
         default_port = 443 if url.scheme == "https" else 80
         port = url.port if url.port is not None else default_port
@@ -110,7 +131,7 @@ def fallback_candidate_allowed(entry: Any) -> bool:
     base_url = entry.get("base_url")
     if provider in _LOCAL_PROVIDERS:
         return _is_loopback_endpoint(base_url)
-    if provider != "openai-codex":
+    if local_models_required() or provider != "openai-codex":
         return False
     if any(entry.get(key) for key in ("api_key", "key_env", "api_key_env")):
         return False
@@ -132,7 +153,7 @@ def require_primary_route(provider: Any, base_url: Any, api_mode: Any) -> None:
     if name in _LOCAL_PROVIDERS and mode in {"chat_completions", "codex_responses"}:
         if _is_loopback_endpoint(base_url):
             return
-    elif name == "openai-codex" and mode == "codex_responses":
+    elif not local_models_required() and name == "openai-codex" and mode == "codex_responses":
         if isinstance(base_url, str) and base_url.strip().rstrip("/") == CODEX_MODEL_BASE_URL:
             return
     raise ModelRouteDenied("Adèle blocked an unapproved primary model route; check provider and endpoint")
@@ -160,7 +181,7 @@ def require_auxiliary_client(client: Any, *, codex_client: bool) -> None:
         inner_url = str(getattr(wrapped, "base_url", "") or "").strip().rstrip("/")
         if inner_url != base_url:
             raise ModelRouteDenied("Adèle blocked an auxiliary client with inconsistent endpoints")
-    if _is_loopback_endpoint(base_url) or (codex_client and base_url == CODEX_MODEL_BASE_URL):
+    if _is_loopback_endpoint(base_url) or (not local_models_required() and codex_client and base_url == CODEX_MODEL_BASE_URL):
         require_bound_sdk_http_client(wrapped if wrapped is not None else client, base_url)
         return
     raise ModelRouteDenied("Adèle blocked an unapproved auxiliary model route")
