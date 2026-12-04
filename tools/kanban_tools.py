@@ -27,7 +27,8 @@ from tools.kanban_tools_schemas import (
     KANBAN_COMPLETE_SCHEMA, KANBAN_CREATE_SCHEMA, KANBAN_HEARTBEAT_SCHEMA, KANBAN_LINK_SCHEMA,
     KANBAN_LIST_DEFAULT_LIMIT, KANBAN_LIST_MAX_LIMIT, KANBAN_LIST_SCHEMA, KANBAN_REQUEST_CHANGES_SCHEMA,
     KANBAN_REQUEST_REVIEW_SCHEMA, KANBAN_SCHEDULE_SCHEMA, KANBAN_SHOW_SCHEMA, KANBAN_UNBLOCK_SCHEMA,
-    KANBAN_TRACK_WORK_SCHEMA, KANBAN_WORK_BRIEF_SCHEMA, KANBAN_DOCUMENT_STATUS_SCHEMA, KANBAN_START_DOCUMENT_SCHEMA)
+    KANBAN_TRACK_WORK_SCHEMA, KANBAN_WORK_BRIEF_SCHEMA, KANBAN_DOCUMENT_STATUS_SCHEMA, KANBAN_START_DOCUMENT_SCHEMA,
+    KANBAN_PUBLISH_DOCUMENT_SCHEMA)
 
 logger = logging.getLogger(__name__)
 
@@ -785,6 +786,20 @@ def _handle_start_document(args: dict, **kw) -> str:
     return _ok(task_id=production, plan_task_id=tid, approval_event_id=event)
 
 
+@_kanban_handler("kanban_publish_document")
+def _handle_publish_document(args: dict, **kw) -> str:
+    from hermes_cli.kanban_document_storage import save_document
+
+    _require_orchestrator_tool("kanban_publish_document")
+    _reject_delegated_child_mutation("kanban_publish_document")
+    task = _require_task_id(args)
+    event = args.get("approval_event_id")
+    _check(type(event) is int and event > 0, "Use the approval event from the signed production review")
+    with _document_tool_board(args), _board(None) as (_, conn):
+        receipt = save_document(conn, task, None, project_route=True, approval_event=event, tenant=_document_tenant(args))
+    return _ok(**receipt)
+
+
 @_kanban_handler("kanban_track_work")
 def _handle_track_work(args: dict, **kw) -> str:
     from hermes_cli.kanban_commitments import track
@@ -1417,7 +1432,7 @@ def _handle_link(args: dict, **kw) -> str:
 
 # kanban_list / kanban_unblock route the board and are hidden from task workers.
 _ORCHESTRATOR_TOOLS = frozenset({"kanban_list", "kanban_unblock", "kanban_track_work", "kanban_work_brief",
-                                 "kanban_start_document"})
+                                 "kanban_start_document", "kanban_publish_document"})
 _TOOLS = (
     ("kanban_show", KANBAN_SHOW_SCHEMA, _handle_show, "📋"),
     ("kanban_list", KANBAN_LIST_SCHEMA, _handle_list, "📋"),
@@ -1425,6 +1440,7 @@ _TOOLS = (
     ("kanban_work_brief", KANBAN_WORK_BRIEF_SCHEMA, _handle_work_brief, "📋"),
     ("kanban_document_status", KANBAN_DOCUMENT_STATUS_SCHEMA, _handle_document_status, "📄"),
     ("kanban_start_document", KANBAN_START_DOCUMENT_SCHEMA, _handle_start_document, "📄"),
+    ("kanban_publish_document", KANBAN_PUBLISH_DOCUMENT_SCHEMA, _handle_publish_document, "📄"),
     ("kanban_complete", KANBAN_COMPLETE_SCHEMA, _handle_complete, "✔"),
     ("kanban_block", KANBAN_BLOCK_SCHEMA, _handle_block, "⏸"),
     ("kanban_schedule", KANBAN_SCHEDULE_SCHEMA, _handle_schedule, "⏰"),

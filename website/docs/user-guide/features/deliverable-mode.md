@@ -396,6 +396,15 @@ profile to `kanban_start_document`. Retrying the same approval returns the exist
 card. A worker can inspect its own document, the signed plan for its production assignment,
 or the production review named in its independent quality assignment.
 
+To authorize the orchestrator to save the finished DOCX, include
+`"project_publication": "versioned"` (or `"original"`) in the production handoff's
+`metadata.document`. The review records the configured project's directory URI, filename
+rule and final content hash. After the operator signs that review, `kanban_publish_document`
+accepts its task ID, tenant and approval event ID. It checks the current route against the
+signed destination, checks the DOCX bytes and returns the save event ID. A retry for an
+already recorded copy returns the prior receipt. A different file at the destination is
+preserved. The operator can still select a directory directly using the CLI.
+
 To review an existing Word document, import it onto a plan and run
 `hermes kanban document-paragraphs PLAN_ID ATTACHMENT_ID`. It lists paragraph numbers in
 Word main-body XML order (including tables), styles and the source hash. Add `--excerpts`

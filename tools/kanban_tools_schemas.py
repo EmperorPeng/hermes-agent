@@ -63,6 +63,13 @@ KANBAN_START_DOCUMENT_SCHEMA = _schema(
      "tenant": _prop("string", "Plan tenant. Defaults to the current tenant.")},
     ["task_id", "approval_event_id", "assignee"])
 
+KANBAN_PUBLISH_DOCUMENT_SCHEMA = _schema(
+    "kanban_publish_document", "Publish a DOCX whose signed production review includes project_publication. "
+    "Uses only the exact signed destination and output revision; returns its save receipt.",
+    {"task_id": _prop("string", "Signed DOCX production card ID."),
+     "approval_event_id": _prop("integer", "The approval event for the signed production review."),
+     "tenant": _prop("string", "Document tenant. Defaults to the current tenant.")}, ["task_id", "approval_event_id"])
+
 KANBAN_TRACK_WORK_SCHEMA = _schema(
     "kanban_track_work",
     "Track a personal commitment when a message or record establishes who owns the action and what they agreed to do. "

@@ -223,6 +223,10 @@ def start_document(conn, plan_id: str, *, assignee: str | None, author: str,
             body += (" Read the numbered source_review findings in the signed plan's document-status. "
                      "Address them in a new output. In metadata.document.revision_review include the output_sha256 "
                      "and responses with number, decision (applied, retained or unresolved), and note for each finding.")
+        if inputs.get("filing"):
+            body += (" If the operator requested saving this output to the configured project route, set "
+                     "metadata.document.project_publication to original or versioned so the final signature "
+                     "binds the destination and naming rule.")
         form_policy = inputs.get("form_policy", {})
         if form_policy.get("kind") == "official":
             body += (
@@ -387,6 +391,12 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
                 "template": versions.get(template)}
     if filing:
         manifest["filing"] = filing
+    if "project_publication" in spec:
+        if contract != CONTRACT:
+            raise ValueError("Request publication when submitting the produced DOCX for signature")
+        from hermes_cli.kanban_document_filing import publication_intent
+        tenant = conn.execute("SELECT tenant FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
+        manifest["project_publication"] = publication_intent(spec["project_publication"], filing, tenant, manifest["output"])
     if source_review:
         manifest["source_review"] = source_review
     if binding and source_review:
@@ -495,6 +505,7 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
             "saved_copies": [{**json.loads(row[1]), "save_event_id": row[0]} for row in saved],
             **({"production_recipe": versions["production_recipe"]} if "production_recipe" in versions else {}),
             **{key: versions[key] for key in ("producer_review_required", "self_review", "authoring_receipt_required",
-                                              "authoring", "source_review", "revision_review") if key in versions},
+                                              "authoring", "source_review", "revision_review", "project_publication")
+               if key in versions},
             **({"filing": versions["filing"]} if "filing" in versions else {}),
             "independent_review": quality_status(conn, task_id, review["id"]) if plan and versions.get("independent_reviewer") else None}

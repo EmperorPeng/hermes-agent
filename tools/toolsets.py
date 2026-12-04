@@ -45,7 +45,7 @@ _HERMES_CORE_TOOLS = [
     "execute_code", "delegate_task",
     "cronjob_manage",
     "kanban_show", "kanban_list", "kanban_track_work", "kanban_work_brief",
-    "kanban_document_status", "kanban_start_document",
+    "kanban_document_status", "kanban_start_document", "kanban_publish_document",
     "kanban_complete", "kanban_block", "kanban_request_review",
     "kanban_request_changes",
     "kanban_heartbeat",
