@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useI18n } from '@/i18n'
 import type { AdeleTaskStatus } from '../../../electron/adele-fleet-status'
+import { AdeleRunCancel } from './adele-run-cancel'
 import { ListRow } from './primitives'
 
 const words = {
@@ -63,10 +64,11 @@ export function AdeleTaskStatusRow() {
   const [board, setBoard] = useState('')
   const [taskId, setTaskId] = useState('')
   const [checking, setChecking] = useState(false)
+  const [runBusy, setRunBusy] = useState(false)
   const [result, setResult] = useState<AdeleTaskStatus | null>(null)
   if (!read) { return null }
   const query = async (checkFile: boolean) => {
-    if (checking) { return }
+    if (checking || runBusy) { return }
     setChecking(true)
     setResult(null)
     try {
@@ -102,14 +104,14 @@ export function AdeleTaskStatusRow() {
   }
   return <ListRow title={copy.title} wide below={
     <form className="mt-2 grid gap-2" onSubmit={submit}>
-      <label>{copy.board}<Input required disabled={checking} value={board} placeholder="default"
+      <label>{copy.board}<Input required disabled={checking || runBusy} value={board} placeholder="default"
         onChange={e => { setBoard(e.target.value); setResult(null) }} /></label>
-      <label>{copy.task}<Input required disabled={checking} value={taskId} placeholder="t_12345678"
+      <label>{copy.task}<Input required disabled={checking || runBusy} value={taskId} placeholder="t_12345678"
         onChange={e => { setTaskId(e.target.value); setResult(null) }} /></label>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" size="sm" variant="textStrong"
-          disabled={checking || !board || !taskId}>{checking ? copy.loading : copy.read}</Button>
-        {compare && <Button type="button" size="sm" variant="text" disabled={checking || !board || !taskId}
+          disabled={checking || runBusy || !board || !taskId}>{checking ? copy.loading : copy.read}</Button>
+        {compare && <Button type="button" size="sm" variant="text" disabled={checking || runBusy || !board || !taskId}
           onClick={() => void query(true)}>{copy.compare}</Button>}
       </div>
       <span role="status">{detail}</span>
@@ -122,6 +124,9 @@ export function AdeleTaskStatusRow() {
             {run.lastHeartbeatAt !== null && <><dt>{copy.heartbeat}</dt><dd>{formatTime(run.lastHeartbeatAt)}</dd></>}
             {run.endedAt !== null && <><dt>{copy.ended}</dt><dd>{formatTime(run.endedAt)}</dd></>}
           </dl>}
+        {result?.state === 'available' && run && <AdeleRunCancel key={JSON.stringify([result.fleet, board, taskId, run.id])}
+          fleet={result.fleet} board={result.board} taskId={result.taskId} runId={run.id}
+          active={run.current && run.workState === 'in_progress' && run.endedAt === null} busy={runBusy} onBusy={setRunBusy} />}
       </details>}
       {links && <details>
         <summary>{copy.links}</summary>

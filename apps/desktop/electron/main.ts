@@ -45,6 +45,7 @@ import type { Session } from 'electron'
 
 import { type ActiveRuntimeState, classifyActiveRuntime } from './active-runtime-state'
 import { readAdeleFleetStatus, readAdeleStopReceipt, readAdeleTaskStatus } from './adele-fleet-status'
+import { operateAdeleRun } from './adele-run-cancel'
 import { HERMES_API_EXPECTED_404 } from './api-expected-404'
 import {
   type BackendFetchOptions,
@@ -13948,6 +13949,11 @@ ipcMain.handle('hermes:adele:fleet-status', event => {
 ipcMain.handle('hermes:adele:task-status', (event, board, taskId) => {
   adeleOperatorWindow(event)
   return readAdeleTaskStatus(app.getPath('userData'), board, taskId)
+})
+
+ipcMain.handle('hermes:adele:card-run-control', (event, action, selection) => {
+  adeleOperatorWindow(event)
+  return operateAdeleRun(app.getPath('userData'), () => adeleOperatorWindow(event), action, selection)
 })
 
 async function selectAdeleDecision(event: IpcMainInvokeEvent): Promise<string | null> {

@@ -4,6 +4,7 @@ import type { TranslucencyState } from '@hermes/shared/translucency'
 
 import type { ChallengeOutcome } from '../electron/challenge-window'
 import type { AdeleFleetStatus, AdeleStopReceipt, AdeleTaskStatus } from '../electron/adele-fleet-status'
+import type { RunAction, RunControlResult, RunSelection } from '../electron/adele-run-cancel'
 import type { ScreenshotApi } from '../electron/command-screenshot-types'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
 import type { MachineProfile } from '../electron/machine-profile'
@@ -532,6 +533,7 @@ declare global {
       revealLogs: () => Promise<{ ok: boolean; path: string; error?: string }>
       readAdeleFleetStatus?: () => Promise<AdeleFleetStatus>
       readAdeleTaskStatus?: (board: string, taskId: string) => Promise<AdeleTaskStatus>
+      operateAdeleRun?: (action: RunAction, selection: RunSelection) => Promise<RunControlResult>
       compareAdeleTaskApproval?: (board: string, taskId: string) => Promise<AdeleTaskStatus | { state: 'canceled' }>
       readAdeleStopReceipt?: () => Promise<AdeleStopReceipt>
       getRecentLogs: () => Promise<{ path: string; lines: string[] }>

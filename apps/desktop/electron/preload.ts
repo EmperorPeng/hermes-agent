@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 
 import type { DesktopProfileRoute } from './desktop-profile'
+import type { RunAction, RunSelection } from './adele-run-cancel'
 import type { HudModifierApi, HudModifierStatus } from './hud-modifier-types'
 import { customWindowControlsEnabled } from './window-controls'
 
@@ -509,6 +510,8 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   ...(process.platform === 'win32' ? {
     readAdeleFleetStatus: () => ipcRenderer.invoke('hermes:adele:fleet-status'),
     readAdeleTaskStatus: (board: string, taskId: string) => ipcRenderer.invoke('hermes:adele:task-status', board, taskId),
+    operateAdeleRun: (action: RunAction, selection: RunSelection) =>
+      ipcRenderer.invoke('hermes:adele:card-run-control', action, selection),
     compareAdeleTaskApproval: (board: string, taskId: string) => ipcRenderer.invoke('hermes:adele:task-approval-receipt', board, taskId),
     readAdeleStopReceipt: () => ipcRenderer.invoke('hermes:adele:stop-receipt')
   } : {}),
