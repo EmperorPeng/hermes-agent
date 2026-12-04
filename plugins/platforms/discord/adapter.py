@@ -3514,9 +3514,9 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         )
         os.makedirs(os.path.dirname(audio_path), exist_ok=True)
         try:
-            from tools.tts_tool import text_to_speech_tool
+            from tools.tts_tool import synthesize_automatic_reply
             result_json = await asyncio.to_thread(
-                text_to_speech_tool, text=phrase, output_path=audio_path
+                synthesize_automatic_reply, text=phrase, output_path=audio_path
             )
             result = json.loads(result_json)
             actual = result.get("file_path", audio_path)

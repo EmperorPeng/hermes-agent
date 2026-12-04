@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, Tuple
 
+from agent.adele_model_policy import local_models_required
 from speech.synthesis.delivery import _finalize_wav_output, _origin, _section, _wav_sidecar_path
 
 logger = logging.getLogger("tools.tts_tool")
@@ -95,6 +96,8 @@ def _resolve_piper_voice_path(voice: str, download_dir: Path) -> str:
     cached = download_dir / f"{voice}.onnx"
     if cached.exists() and (download_dir / f"{voice}.onnx.json").exists():
         return str(cached)
+    if local_models_required():
+        raise FileNotFoundError("Automatic speech deferred because the configured Piper voice is not installed.")
     logger.info("[Piper] Downloading voice '%s' to %s (first use)", voice, download_dir)
     try:
         result = _run_helper(
@@ -171,9 +174,14 @@ def _generate_piper_tts(text: str, output_path: str, tts_config: dict[str, Any])
 # --- KittenTTS (local ONNX, 25-80MB models, CPU only) ---
 def _load_kittentts_model_for_config(tts_config: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     """Load (or fetch from cache) the KittenTTS model; returns ``(model, kittentts_config)``."""
-    KittenTTS = _origin()._import_kittentts()
     kt_config = _section(tts_config, "kittentts")
     model_name = kt_config.get("model", DEFAULT_KITTENTTS_MODEL)
+    if local_models_required():
+        model = _kittentts_model_cache.get(model_name)
+        if model is None:
+            raise FileNotFoundError("Automatic speech deferred because the configured KittenTTS model is not loaded.")
+        return model, kt_config
+    KittenTTS = _origin()._import_kittentts()
 
     def _load_kittentts_model():
         logger.info("[KittenTTS] Loading model: %s", model_name)

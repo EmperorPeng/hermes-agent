@@ -485,14 +485,14 @@ class GatewayVoiceMixin:
         audio_path, actual_paths = None, []
         try:
             from speech.synthesis.text_normalize import _strip_markdown_for_tts
-            from tools.tts_tool import text_to_speech_tool
+            from tools.tts_tool import synthesize_automatic_reply
             tts_text = _strip_markdown_for_tts(text)
             if not tts_text:
                 return
             # Platforms whose native voice bubbles require Ogg/Opus (OPUS_VOICE_PLATFORMS) get an
             # explicit .ogg path; the TTS tool's container repair guarantees real Ogg/Opus bytes.
             audio_path = build_auto_tts_output_path(event.source.platform)
-            raw = await asyncio.to_thread(text_to_speech_tool, text=tts_text,
+            raw = await asyncio.to_thread(synthesize_automatic_reply, text=tts_text,
                                           output_path=audio_path)
             try:
                 result = json.loads(raw)

@@ -26,8 +26,8 @@ def _profile_scope(adapter, source) -> contextlib.AbstractAsyncContextManager:
 
 def _synthesize(text: str, output_path: str) -> list[str]:
     """Worker-thread half: run the TTS tool and keep the files it reports that exist."""
-    from tools.tts_tool import text_to_speech_tool
-    tts_data = json.loads(text_to_speech_tool(text=text, output_path=output_path))
+    from tools.tts_tool import synthesize_automatic_reply
+    tts_data = json.loads(synthesize_automatic_reply(text=text, output_path=output_path))
     if not tts_data.get("success", True):
         return []
     raw_tts_paths = tts_data.get("file_paths") or [tts_data.get("file_path")]
@@ -40,14 +40,17 @@ async def synthesize_auto_tts(adapter, text_content: str, source, output_path_fo
     paths: list[str] = []
     requested_path = None
     try:
+        from agent.adele_model_policy import local_model_scope
         from tools.tts_tool import check_tts_requirements
         async with _profile_scope(adapter, source):
-            if check_tts_requirements():
-                speech_text = adapter.prepare_tts_text(text_content)
-                if not speech_text:
-                    raise ValueError("Empty text after markdown cleanup")
-                requested_path = output_path_for(adapter.platform)
-                paths = await asyncio.to_thread(_synthesize, speech_text, requested_path)
+            with local_model_scope():
+                if not check_tts_requirements():
+                    return paths, requested_path
+            speech_text = adapter.prepare_tts_text(text_content)
+            if not speech_text:
+                raise ValueError("Empty text after markdown cleanup")
+            requested_path = output_path_for(adapter.platform)
+            paths = await asyncio.to_thread(_synthesize, speech_text, requested_path)
     except Exception as tts_err:  # an auto voice reply never fails the text reply it accompanies
         logger.warning("[%s] Auto-TTS failed: %s", adapter.name, tts_err, exc_info=True)
     return paths, requested_path

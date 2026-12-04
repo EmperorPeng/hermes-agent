@@ -2859,6 +2859,13 @@ input include audio. Set it to `voice_only` to include audio only when the
 triggering message is voice input. Explicit `/voice off`, `/voice on`, and
 `/voice tts` choices still override the global default for that chat.
 
+In Adèle, automatic gateway replies and Discord voice acknowledgements synthesize
+locally. Select Piper with an installed voice or KittenTTS with the selected
+model already loaded. If local speech is unavailable, the gateway delivers the
+text reply. This applies to automatic playback after a message, including chats
+where you enabled `/voice tts`. Direct requests to the speech tool use their
+own provider settings.
+
 ## Streaming
 
 Stream tokens to the terminal or messaging platforms as they arrive, instead of waiting for the full response.
