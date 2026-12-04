@@ -19,8 +19,8 @@ from persistence.authority.adele_stop import (
     StopControlConflict,
     StopStateUnavailable,
     gateway_observation_digest,
-    read_gateway_observations,
-    read_stop_state,
+    gateway_work_observation,
+    read_stop_snapshot,
     record_emergency_stop,
     record_rearm,
     record_recovery_review,
@@ -163,6 +163,7 @@ def register_control_verbs(server, home: Path) -> None:
         if params and set(params) != {"fleet_id"}:
             raise ValueError("Adele stop status accepts only a fleet identity")
         identity = {}
+        required_homes = frozenset()
         try:
             root = fleet_root()
             if params:
@@ -170,13 +171,13 @@ def register_control_verbs(server, home: Path) -> None:
                 if params["fleet_id"] != policy["fleet_id"]:
                     return {"state": "unavailable", "code": "target_unverified"}
                 identity = {"fleet_id": policy["fleet_id"]}
-            state = read_stop_state(root)
+                try:
+                    required_homes = _required_gateways(policy)
+                except PermissionError:
+                    pass  # Latch status remains available without a configured recovery roster.
+            state, observations = read_stop_snapshot(root)
         except (OSError, ValueError, TypeError, AttributeError, StopStateUnavailable):
             return {"state": "unavailable", "code": "stop_state_unavailable", **identity}
-        try:
-            observations = read_gateway_observations(root, state) if state and state.latched else []
-        except StopStateUnavailable:
-            observations = None
         from approval.connector_effects import read_pending_connector_removals
         from approval.dispatch_journal import read_pending_tool_dispatches
 
@@ -185,6 +186,7 @@ def register_control_verbs(server, home: Path) -> None:
                 "tool_dispatches": read_pending_tool_dispatches(root),
                 "connector_removals": read_pending_connector_removals(root),
                 "gateway_observations": observations,
+                "gateway_work": asdict(gateway_work_observation(state, observations, required_homes)),
                 "observations_digest": gateway_observation_digest(observations) if observations else None}
 
     def mutate(verb, params):

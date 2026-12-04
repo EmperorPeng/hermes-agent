@@ -12,7 +12,7 @@ import os
 import sqlite3
 import stat
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -291,8 +291,27 @@ def gateway_observation_digest(observations: list[dict]) -> str:
     return hashlib.sha256(json.dumps(stable, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def read_stop_snapshot(root: Path) -> tuple[StopState | None, list[dict] | None]:
+    """Read the latch and its reports at one SQLite revision."""
+    try:
+        path = _database(root)
+        if path is None:
+            return None, []
+        with transaction(_existing_database(path, read_only=True)) as conn:
+            conn.execute("BEGIN")
+            state = _current(conn)
+            if not state.latched:
+                return state, []
+            try:
+                return state, _gateway_observations(conn, state)
+            except (sqlite3.Error, TypeError, ValueError, StopStateUnavailable):
+                return state, None
+    except (OSError, sqlite3.Error) as exc:
+        raise StopStateUnavailable("Unable to verify Adele fleet stop state") from exc
+
+
 def read_gateway_observations(root: Path, state: StopState) -> list[dict]:
-    """Return scoped Gateway reports. Missing reports imply no evidence."""
+    """Read the reports for a specified generation, including historical ones."""
     try:
         path = _database(root)
         if path is None:
@@ -414,29 +433,54 @@ def _require_current_stop(
         raise StopControlConflict("Adele recovery requires all state restore attempts to settle")
 
 
+@dataclass(frozen=True)
+class GatewayWorkObservation:
+    state: str
+    valid_until: str | None = None
+
+
+def gateway_work_observation(state: StopState | None, rows: list[dict] | None,
+                             required_homes: frozenset[str]) -> GatewayWorkObservation:
+    """Classify only the configured Gateways' reported work for this stop generation."""
+    if state is None or not state.latched:
+        return GatewayWorkObservation("not_applicable")
+    unknown = GatewayWorkObservation("unconfirmed")
+    if not rows or not required_homes:
+        return unknown
+    try:
+        homes = [row.get("executor_home") for row in rows]
+        if len(homes) != len(required_homes) or set(homes) != required_homes:
+            return unknown
+        now = datetime.now(UTC)
+        deadlines = []
+        active = False
+        for row in rows:
+            observed = datetime.fromisoformat(row["observed_at"])
+            age = (now - observed).total_seconds()
+            counts = row.get("remaining")
+            if (not 0 <= age <= _OBSERVATION_TTL_SECONDS
+                    or not isinstance(counts, dict) or counts.keys() != set(GATEWAY_WORK_CATEGORIES)
+                    or any(type(value) is not int or value < 0 for value in counts.values())
+                    or row.get("signal_errors") is not False):
+                return unknown
+            active |= any(counts.values())
+            deadlines.append(observed + timedelta(seconds=_OBSERVATION_TTL_SECONDS))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return unknown
+    return GatewayWorkObservation("work_remaining" if active else "no_work_observed", min(deadlines).isoformat())
+
+
 def _require_reviewable_gateways(
     conn: sqlite3.Connection, state: StopState, required_homes: frozenset[str], expected_digest: str,
 ) -> None:
     try:
         rows = _gateway_observations(conn, state)
-        homes = [row.get("executor_home") for row in rows]
-        if not required_homes or len(homes) != len(required_homes) or set(homes) != required_homes:
-            raise StopControlConflict("Adele recovery requires one observation per configured Gateway")
-        if gateway_observation_digest(rows) != expected_digest:
-            raise StopControlConflict("Adele Gateway observations changed since the review")
-        now = datetime.now(UTC)
-        for row in rows:
-            age = (now - datetime.fromisoformat(row["observed_at"])).total_seconds()
-            counts = row.get("remaining")
-            if (not 0 <= age <= _OBSERVATION_TTL_SECONDS
-                    or not isinstance(counts, dict) or counts.keys() != set(GATEWAY_WORK_CATEGORIES)
-                    or any(type(value) is not int or value != 0 for value in counts.values())
-                    or row.get("signal_errors") is not False):
-                raise StopControlConflict("Adele recovery still has active or unconfirmed Gateway work")
-    except StopControlConflict:
-        raise
-    except (KeyError, TypeError, ValueError) as exc:
+    except (TypeError, ValueError) as exc:
         raise StopStateUnavailable("Adele Gateway observation data is invalid") from exc
+    if gateway_work_observation(state, rows, required_homes).state != "no_work_observed":
+        raise StopControlConflict("Adele recovery still has active or unconfirmed Gateway work")
+    if gateway_observation_digest(rows) != expected_digest:
+        raise StopControlConflict("Adele Gateway observations changed since the review")
 
 
 def _require_detached_worker_quiescence(root: Path) -> None:

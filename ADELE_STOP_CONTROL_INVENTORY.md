@@ -68,6 +68,19 @@ hermes adele-control status --fleet-id adele-local --gateway-home /home/operator
 - 종료 코드 0은 `available` 또는 `accepted`, 1은 `rejected` 또는 `unconfirmed`, 2는 입력 오류다. `unconfirmed`는 접수 여부를 확인하지 못한 상태다. 상태를 다시 조회하거나, 재전송을 결정했다면 동일한 서명 요청과 요청 ID를 유지한다.
 - 상태 응답의 `codex_usage`는 예약이 활성인지 또는 종료 미확인 보류가 있는지 보여 준다. `reconcile-codex`는 `adele-codex-usage-reconcile` 권한이 있는 운영자가 공급자 결과를 확인한 후 사용한다. 서명 대상은 동일한 `adele-stop-v1` 규칙으로 `verb`에 `adele-codex-usage-reconcile`을 넣는다. 요청 필드는 `fleet_id`, `key_id`, `request_id`, `hold_id`, `evidence_ref`, `signature`이다. 일치하는 보류만 해제할 수 있으며 전역 중지 상태는 계속 적용된다. 재가동 검토의 `codex_model_operations` 관측은 활성 Codex App Server 예약을 확인한다.
 
+### 중지 요청 후 상태 표시
+
+`stop`의 `accepted`는 해당 요청이 원장에 기록됐다는 뜻이다. 이전 요청을 재전송하면 최초 영수증이 돌아온다. 앱은 현재 상태를 표시할 때 `status`의 `result.stop`과 `result.gateway_work`를 사용한다. 두 필드는 같은 시점의 중지 세대와 실행기 보고에서 나온다.
+
+| `gateway_work.state` | 앱에 표시할 의미 |
+|---|---|
+| `not_applicable` | 조회 시점에 활성 중지가 없음 |
+| `work_remaining` | 등록된 Gateway가 추적 중인 작업이 남아 있음 |
+| `no_work_observed` | 등록된 모든 Gateway가 추적 대상 작업 수를 0으로 보고함 |
+| `unconfirmed` | 명단 또는 관측값이 누락됐거나, 오래됐거나, 유효한 보고로 확인되지 않음 |
+
+관측에 근거한 두 상태의 `valid_until`은 가장 먼저 만료되는 보고의 시각이다. 앱은 이 시각이 지나면 새 상태를 조회한다. 구버전 Gateway가 `gateway_work`를 생략하거나 조회가 끊기면 잔여 작업 확인 여부를 ‘확인 불가’로 표시한다. 외부 서비스에 이미 적용된 변경은 해당 서비스의 기록으로 대조한다.
+
 ### 도구 실행 결과 대조
 
 운영자는 `status`의 `tool_dispatches.pending`에서 `receipt_id`를 선택한다. `state`가 `outcome_unknown`이고 `returned_at`이 기록된 호출을 대조할 수 있다. 외부 작업이 최종 상태에 도달했는지 서비스 기록에서 확인한다. 지연 실행 가능성이 남아 있으면 보류를 유지한다.
