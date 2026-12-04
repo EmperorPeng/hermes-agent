@@ -120,7 +120,7 @@ def _attachment_version(conn, directory, attachment_id, *, output, form_policy=N
 
 def _approved_review(conn, task_id, contract):
     row = conn.execute(
-        "SELECT t.title, t.status, a.id AS approval_id, e.id AS review_id, r.summary, r.metadata "
+        "SELECT t.title, t.status, t.tenant, a.id AS approval_id, e.id AS review_id, r.summary, r.metadata "
         "FROM tasks t JOIN task_events a ON a.task_id=t.id AND a.kind='operator_completion_approved' "
         "JOIN task_events e ON e.task_id=t.id AND e.id=json_extract(a.payload,'$.review_event') "
         "AND e.kind='review_requested' AND e.run_id=a.run_id "
@@ -188,7 +188,8 @@ def start_document(conn, plan_id: str, *, assignee: str | None, author: str) -> 
             )
         child = kb.create_task(conn, title=f"Produce DOCX: {plan['title']}", body=body,
                                assignee=assignee, created_by=author, parents=(plan_id,), creator_task_id=plan_id,
-                               workspace_kind="scratch", skills=["microsoft-office"], completion_contract=CONTRACT)
+                               tenant=plan["tenant"], workspace_kind="scratch", skills=["microsoft-office"],
+                               completion_contract=CONTRACT)
         kb._append_event(conn, child, "document_production_started", binding)
         kb._append_event(conn, plan_id, "document_production_created", {**binding, "production_task_id": child})
         return child
@@ -232,6 +233,11 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
     sources = spec.get("source_attachment_ids")
     template = spec.get("template_attachment_id")
     directory = input_directory = _task_directory(conn, task_id)
+    filing = None
+    if "filing" in spec:
+        from hermes_cli.kanban_document_filing import signed_filing
+        tenant = conn.execute("SELECT tenant FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
+        filing = signed_filing(spec["filing"], tenant)
     binding = None
     reviewer = None
     render_engine = None
@@ -267,6 +273,9 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
             if "source_attachment_ids" in spec or "template_attachment_id" in spec:
                 raise ValueError("Production inputs come from the signed plan. Supply only the output attachment ID.")
             approved = plan_metadata["document_versions"]
+            if "filing" in spec:
+                raise ValueError("The production card inherits its filing classification from the signed plan")
+            filing = approved.get("filing")
             reviewer = approved.get("independent_reviewer")
             render_engine = approved.get("render_engine")
             form_policy = approved.get("form_policy")
@@ -296,6 +305,8 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
         versions[attachment_id] = version
     manifest = {"output": versions.get(output), "sources": [versions[i] for i in sources],
                 "template": versions.get(template)}
+    if filing:
+        manifest["filing"] = filing
     if reviewer:
         manifest["independent_reviewer"] = reviewer
     if form_policy:
@@ -360,4 +371,5 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
             "review_run_id": review["run_id"], "approval_event_id": approval[0] if approval else None,
             "plan": plan, "render": render, "files_match": all(entry["status"] == "match" for entry in files), "files": files,
             "saved_copies": [json.loads(row[0]) for row in saved],
+            **({"filing": versions["filing"]} if "filing" in versions else {}),
             "independent_review": quality_status(conn, task_id, review["id"]) if plan and versions.get("independent_reviewer") else None}
