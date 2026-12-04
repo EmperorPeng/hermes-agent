@@ -10,6 +10,7 @@ import type { ProjectCardScope, ProjectPage, RecordMode } from '../electron/adel
 import type { MeetingCard, MeetingCandidates } from '../electron/adele-card-meeting-times'
 import type { BriefInput, BriefOutput } from '../electron/adele-work-documents'
 import type { MeasurementDays, MeasurementResult } from '../electron/adele-work-measurements'
+import type { ApprovalCard, ApprovalHistory } from '../electron/adele-card-approval-history'
 import type { PassageResult, PassageSearch } from '../electron/adele-document-passages'
 import type { DocumentAction, DocumentResult, DocumentSelection } from '../electron/adele-document-publication'
 import type { ScreenshotApi } from '../electron/command-screenshot-types'
@@ -544,6 +545,7 @@ declare global {
       cardMeetingCandidates?: (selection: MeetingCard) => Promise<MeetingCandidates>
       personalWorkDocuments?: (input: BriefInput) => Promise<BriefOutput>
       workMeasurements?: (profile: string, days: MeasurementDays) => Promise<MeasurementResult>
+      cardApprovalHistory?: (selection: ApprovalCard, cursor: string) => Promise<ApprovalHistory>
       searchDocumentPassages?: (input: PassageSearch) => Promise<PassageResult>
       reviewedAdeleDocument?: (action: DocumentAction, selection: DocumentSelection, language: 'ko' | 'en') => Promise<DocumentResult>
       readAdelePresence?: (profile: string) => Promise<AdelePresence>

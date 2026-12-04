@@ -51,6 +51,7 @@ import { personalWorkDocuments } from './adele-work-documents'
 import { readCardProjectRecords } from './adele-card-project-records'
 import { readCardMeetingTimes } from './adele-card-meeting-times'
 import { readWorkMeasurements } from './adele-work-measurements'
+import { readCardApprovalHistory } from './adele-card-approval-history'
 import { searchDocumentPassages } from './adele-document-passages'
 import { desktopDocument } from './adele-document-publication'
 import { HERMES_API_EXPECTED_404 } from './api-expected-404'
@@ -13961,6 +13962,11 @@ ipcMain.handle('hermes:adele:task-scope', event => {
 ipcMain.handle('hermes:adele:work-document-brief', (event, input) => {
   adeleOperatorWindow(event)
   return personalWorkDocuments(app.getPath('userData'), () => adeleOperatorWindow(event), input)
+})
+
+ipcMain.handle('hermes:adele:card-approval-history', (event, selection, cursor) => {
+  adeleOperatorWindow(event)
+  return readCardApprovalHistory(app.getPath('userData'), selection, cursor)
 })
 
 ipcMain.handle('hermes:adele:work-measurements', (event, profile, days) => {
