@@ -1006,6 +1006,10 @@ class MessageRepository(Protocol):
         """Rewrite each pruned row in place (an archived twin keeps its old body) and merge ``model_config_patch``, in one transaction. With ``turn_lease_holder`` the turn lease on the session's conversation must still name that holder (an expired lease that still names it is renewed for ``max(0.1, turn_lease_ttl_seconds)``), else ``TurnLeaseLost`` before any other check; ``None`` or an empty holder rewrites unfenced. Only the columns where ``replacement`` differs from ``before`` are written (a column ``replacement`` drops is written empty), and a change with none rewrites nothing. A row that cannot be named exactly raises ``PruneRowUnresolved`` and one another writer changed ``PruneRowStale``, before any write; a refused rewrite renews no lease."""
         ...
 
+    def scrub_transcript_credentials(self, *, apply: bool = False, session_id: SessionId | None = None) -> tuple[int, int, int]:
+        """Count scanned messages, affected messages and unreadable fields left for manual review."""
+        ...
+
     def purge_stale_tool_call_markers(self, *, dry_run: bool = False, backup: bool = True) -> MarkerPurgeReport:
         """Clear the content of every assistant row in the scope that has tool calls and whose stripped content is a bare tool-call marker. ``dry_run`` only reports; ``backup`` takes a physical snapshot first when the backend has one and a row will change."""
         ...

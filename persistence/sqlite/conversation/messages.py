@@ -407,6 +407,12 @@ class SQLiteMessageRepository:
         return PruneRewriteResult(rewritten=rewritten,
                                   snapshots=tuple(replacement.get(DB_ROW_SNAPSHOT) for _, replacement in pairs))
 
+    def scrub_transcript_credentials(self, *, apply: bool = False, session_id: SessionId | None = None) -> tuple[int, int, int]:
+        from ._store.credential_cleanup import scrub_transcript_credentials
+        holder = self._store.holder()
+        with _refusals(holder, session_id):
+            return scrub_transcript_credentials(holder, apply=apply, session_id=session_id)
+
     def purge_stale_tool_call_markers(self, *, dry_run: bool = False, backup: bool = True) -> MarkerPurgeReport:
         holder = self._store.holder()
         with _refusals(holder):

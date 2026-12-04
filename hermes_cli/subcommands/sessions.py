@@ -176,6 +176,11 @@ def build_sessions_parser(subparsers, *, cmd_sessions: Callable) -> None:
     _flag(sessions_optimize, "--force",
         help="Run even while another Hermes process (gateway, Desktop, dashboard, cron) holds state.db — rewriting the store under a live writer can leave every agent refusing turns until all writers are stopped")
 
+    scrub = sessions_subparsers.add_parser("scrub-credentials",
+        help="Find recognized credentials in existing transcript payloads (read-only by default)")
+    scrub.add_argument("--session-id", help="Limit the scan to this exact session ID")
+    _flag(scrub, "--apply", help="Replace recognized credentials in place and update affected search entries")
+
     sessions_clean_markers = sessions_subparsers.add_parser("clean-markers",
         help="Permanently clear stale tool-call marker content left by sessions from before #78148",
         description="Before the #78148 fix, a local tool-call template could persist a "

@@ -1096,6 +1096,17 @@ def _cmd_optimize(args, *, persistence=None):
     _print_size_change(admin, db_path, before_mb)
 
 
+def _cmd_scrub_credentials(args, *, persistence=None):
+    scanned, affected, unreadable = persistence.messages.scrub_transcript_credentials(
+        apply=args.apply, session_id=args.session_id)
+    action = "Updated" if args.apply else "Would update"
+    print(f"Scanned {scanned} message rows. {action} {affected}.")
+    if unreadable:
+        print(f"Unreadable fields retained for manual review: {unreadable}.")
+        return 1
+    return 0
+
+
 def _cmd_clean_markers(args, *, persistence=None):
     print(f"{'Dry run — scanning' if args.dry_run else 'Scanning'} for stale tool-call marker rows (#78148)…")
     report = persistence.messages.purge_stale_tool_call_markers(dry_run=args.dry_run, backup=not args.no_backup)
@@ -1481,6 +1492,7 @@ _DB_HANDLERS = {
     "archive": partial(_cmd_prune_or_archive, action="archive"), "unpin": partial(_cmd_pin, pinning=False),
     "retitle-skills": _cmd_retitle_skills, "browse": _cmd_browse, "optimize": _cmd_optimize,
     "clean-markers": _cmd_clean_markers, "optimize-storage": _cmd_optimize_storage,
+    "scrub-credentials": _cmd_scrub_credentials,
     "repair-routing": _cmd_repair_routing, "repair-prompts": _cmd_repair_prompts, "stats": _cmd_stats,
     "refresh-prompts": _cmd_refresh_prompts,
 }
@@ -1498,7 +1510,7 @@ def _print_empty_store(action: str, args) -> None:
 
 # VACUUM, the FTS-layout rebuild and bulk deletes rewrite the store; underneath a live gateway/Desktop/cron
 # writer that is the second-writer class behind the retired-WAL refusal (#110054). `--force` is the override.
-_HELD_STORE_ACTIONS = frozenset({"optimize", "optimize-storage", "prune"})
+_HELD_STORE_ACTIONS = frozenset({"optimize", "optimize-storage", "prune", "scrub-credentials"})
 
 
 def cmd_sessions(args, sessions_parser=None):
@@ -1516,6 +1528,8 @@ def cmd_sessions(args, sessions_parser=None):
         and getattr(args, "format", None) in ("md", "qmd")
     )
     observational = action in _OBSERVATIONAL_DB_ACTIONS or (action == "export" and not deleting_export)
+    if action == "scrub-credentials":
+        observational = not args.apply
     if action == "prune":
         # The always-on gateway owns the store: this process only reads the preview, the owner
         # deletes. No gateway: the local prune below, behind the holder scan, as before.
@@ -1524,6 +1538,8 @@ def cmd_sessions(args, sessions_parser=None):
         observational = args.owner_endpoint is not None
     # A served-profile process has no single default home: pass the store path explicitly.
     path = get_hermes_home() / "state.db"
+    if action == "scrub-credentials" and not path.exists():
+        return _print_empty_store(action, args)
     from contextlib import ExitStack
 
     from persistence_assembly import open_persistence, open_persistence_reader, profile_scope
@@ -1548,13 +1564,14 @@ def cmd_sessions(args, sessions_parser=None):
         if handler is None:
             sessions_parser.print_help()
             return
-        if (action in _HELD_STORE_ACTIONS and not getattr(args, "dry_run", False) and not getattr(args, "force", False)
+        if (action in _HELD_STORE_ACTIONS and not observational and not getattr(args, "dry_run", False) and not getattr(args, "force", False)
                 and getattr(args, "owner_endpoint", None) is None):
             from persistence.core.admin import AdminUnsupported
             from persistence_assembly import open_store_admin
             # Same path the handle above opened, so the scan never depends on the handle.
             admin = open_store_admin(path)
-            refusal = None if isinstance(admin, AdminUnsupported) else admin.held_refusal(command=action)
+            force_hint = None if action == "scrub-credentials" else "--force"
+            refusal = None if isinstance(admin, AdminUnsupported) else admin.held_refusal(command=action, force_hint=force_hint)
             if refusal:
                 print(refusal)
                 return 1

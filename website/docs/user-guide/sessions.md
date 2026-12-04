@@ -401,6 +401,14 @@ Help me refactor the auth module please             2h ago        cli    2025030
 What's the weather in Las Vegas?                    3d ago        tele   20250303_101500_f
 ```
 
+### Remove credentials from existing messages
+
+`hermes sessions scrub-credentials` scans the selected profile and reports counts. Add `--session-id ID` to limit it to one exact session. The scan includes active, compacted and rewound messages, their tool calls and results, reasoning, display metadata and stored API content.
+
+To apply the replacements, stop other Hermes processes using the database and run the same command with `--apply`. SQLite commits the affected messages and their search-index updates in one transaction. The command retains unreadable binary fields and invalid structured-content envelopes for manual review. A nonzero exit status with an unreadable-field count means those fields still need review, even if other fields were updated.
+
+This cleanup covers the current database's logical message records and their normal search entries. Existing backups, exports, SQLite free pages and WAL files can still contain earlier values.
+
 ### Export Sessions
 
 `hermes sessions export` is one surface for every export format, selected with `--format`:
