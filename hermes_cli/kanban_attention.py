@@ -97,7 +97,7 @@ def feed(conn, tenant, hours, gap_minutes, *, now=None, items=None, remind_minut
         changes.append(last + gap_minutes * 60)
     results = []
     if items is None:
-        items = briefing(conn, tenant=tenant, horizon_hours=hours, now=now)["items"]
+        items = briefing(conn, tenant=tenant, horizon_hours=hours, now=now, include_suggestions=False)["items"]
     for item in items:
         if not item["has_source"]:
             continue
