@@ -9,6 +9,7 @@ const copy = {
   en: {
     title: 'Adele fleet status in local WSL', read: 'Check status', loading: 'Checking…',
     watch: 'Auto-refresh', unwatch: 'Stop auto-refresh', lastConfirmed: 'Last confirmed',
+    authority: 'Authority epoch', digest: 'Gateway observation digest for recovery review', valid: 'Observation valid until',
     setup: 'Configure the WSL target in', invalid_target: 'The configured WSL target is invalid.',
     gateway_unconfirmed: 'The Gateway status could not be confirmed.',
     latched: 'Stop engaged', released: 'Stop released', unprovisioned: 'No stop recorded',
@@ -23,6 +24,7 @@ const copy = {
   ko: {
     title: '로컬 WSL 아델 플릿 상태', read: '상태 조회', loading: '조회 중…',
     watch: '자동 조회 켜기', unwatch: '자동 조회 끄기', lastConfirmed: '마지막 확인',
+    authority: '통제 인스턴스', digest: '복구 검토용 Gateway 관측 해시', valid: '관측 유효 시각',
     setup: 'WSL 대상 설정 파일', invalid_target: 'WSL 대상 설정을 확인해 주세요.',
     gateway_unconfirmed: 'Gateway 상태를 확인할 수 없습니다.',
     latched: '중지 잠금 설정됨', released: '중지 잠금 해제됨', unprovisioned: '기록된 중지 없음',
@@ -179,6 +181,13 @@ export function AdeleFleetStatusRow() {
       `${labels.checked} ${new Date(receipt.checkedAt).toLocaleString(locale)}`].filter(Boolean).join(' · ')
   }
   return <ListRow title={labels.title} description={<span role="status">{description}</span>}
+    below={receipt?.state === 'available' && receipt.latched && <div className="break-all text-sm">
+      <p>{labels.authority} · <code>{receipt.authority}</code></p>
+      {receipt.observationsDigest && expiry && now < expiry && <>
+        <p>{labels.digest} · <code>{receipt.observationsDigest}</code></p>
+        <p>{labels.valid} · {new Date(expiry).toLocaleString(locale)}</p>
+      </>}
+    </div>}
     action={<div className="flex flex-wrap items-center gap-2" ref={controls}>
       <Button disabled={reading} onClick={() => void refresh()} size="sm" variant="textStrong">
         {reading ? labels.loading : labels.read}
