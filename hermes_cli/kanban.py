@@ -215,6 +215,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "import-document-source", "import-test-evidence", "link-document-copy", "search-project-passages", "prepare-project-search",
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log", "prepare-work-document",
     "ask-support-information", "mark-support-question-delivered", "receive-support-information", "resume-support-information",
+    "review-support-hypothesis",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "support-crm-review", "correct-support-crm",
     "apply-work-source", "record-project-entry", "project-history", "link-work-project-entry",
@@ -1424,6 +1425,29 @@ def _cmd_support_information(args):
     return 0
 
 
+def _cmd_support_hypotheses(args):
+    from hermes_cli.kanban_support import record_entry
+    from hermes_cli.kanban_support_brief import prepare_brief
+    tenant = _support_tenant(args)
+    _worker_run_id_for(args.task_id)
+    with kbc.connect_closing() as conn:
+        if args.kanban_action == "review-support-hypothesis":
+            data = {"kind": "hypothesis-assessment", "key": args.key, "hypothesis_key": args.hypothesis,
+                    "outcome": args.outcome, "summary": args.reason, "attempt_keys": args.attempt or [],
+                    "evidence_keys": args.evidence or []}
+            if args.unknown:
+                data["remaining_question"] = args.unknown
+            if args.replaces:
+                data["replaces"] = args.replaces
+            result = record_entry(conn, args.task_id, tenant, data)
+        else:
+            conn.execute("BEGIN")
+            brief = prepare_brief(conn, args.task_id, tenant, [])
+            result = {"task_id": args.task_id, "hypotheses": brief["hypothesis_assessments"]}
+    _print_json(result)
+    return 0
+
+
 def _cmd_support_log(args):
     from hermes_cli.kanban_support import record_entry
     _worker_run_id_for(args.task_id)
@@ -2284,6 +2308,8 @@ _HANDLERS = {
     "check-work-sources": _cmd_check_work_sources,
     "apply-work-source": _cmd_check_work_sources,
     "support-log": _cmd_support_log,
+    "support-hypotheses": _cmd_support_hypotheses,
+    "review-support-hypothesis": _cmd_support_hypotheses,
     "support-information": _cmd_support_information,
     "ask-support-information": _cmd_support_information,
     "mark-support-question-delivered": _cmd_support_information,

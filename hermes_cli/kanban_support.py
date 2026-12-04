@@ -12,7 +12,7 @@ SOURCES = ("microsoft", "internal", "test", "community", "customer-environment",
 DOCUMENTED_PRECEDENCE = {"microsoft": 1, "internal": 2, "test": 3}
 KINDS = ("inquiry", "hypothesis", "evidence", "attempt", "missing-information", "risk",
          "resume", "resolution", "reopen", "reply-draft", "customer-reply", "field-recovery-check", "evidence-conflict",
-         "case-environment", "evidence-scope", "information-delivered", "information-received")
+         "case-environment", "evidence-scope", "information-delivered", "information-received", "hypothesis-assessment")
 
 
 def customer_case(conn, task_id, tenant, *, writable=False):
@@ -47,6 +47,16 @@ def _payload(data):
         information = fields(data)
         allowed.update(information)
         payload.update(information)
+    elif kind == "hypothesis":
+        for field in ("expected_observation", "contrary_observation"):
+            if field in data:
+                allowed.add(field)
+                payload[field] = kb.redact_review_value(_text(data[field], field, 1500))
+    elif kind == "hypothesis-assessment":
+        from hermes_cli.kanban_support_hypotheses import assessment_fields
+        assessment = assessment_fields(data)
+        allowed.update(assessment.keys() - {"recorded_by"})
+        payload.update(assessment)
     elif kind == "evidence":
         allowed.update(("source_type", "reference", "claim"))
         if data.get("source_type") not in SOURCES:
@@ -117,6 +127,9 @@ def record_entry(conn, task_id, tenant, data, *, learn_article=None, learn_revie
         if case["status"] in ("done", "archived"):
             raise ValueError("This support case is closed")
         entries = history(conn, task_id)
+        if payload["kind"] == "hypothesis-assessment":
+            from hermes_cli.kanban_support_hypotheses import validate as validate_assessment
+            validate_assessment(payload, entries)
         if payload["kind"] in ("case-environment", "evidence-scope"):
             from hermes_cli.kanban_evidence_applicability import validate as validate_applicability
             validate_applicability(payload, entries, case["tenant"])
