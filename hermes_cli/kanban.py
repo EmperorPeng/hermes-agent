@@ -2277,6 +2277,16 @@ def _decompose_ok_line(o) -> str:
     return f"Specified {o.task_id} → todo (no fanout){_retitled_suffix(o)}"
 
 
+def _cmd_routing_status(args):
+    from hermes_cli.kanban_db_graph import routing_status
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Inspect graph assignments from the operator session")
+    with kbc.connect_closing() as conn:
+        conn.execute("BEGIN")
+        _print_json(routing_status(conn, args.task_id, _document_query_tenant(args)), ascii=True)
+    return 0
+
+
 def _cmd_decompose(args: argparse.Namespace) -> int:
     """Fan a triage task (or all) out into child tasks via the auxiliary LLM."""
     from hermes_cli import kanban_decompose as decomp
@@ -2384,6 +2394,7 @@ _HANDLERS = {
     "assignees": _cmd_assignees, "notify-subscribe": _cmd_notify_subscribe,
     "notify-list": _cmd_notify_list, "notify-unsubscribe": _cmd_notify_unsubscribe,
     "context": _cmd_context, "specify": _cmd_specify, "decompose": _cmd_decompose,
+    "routing-status": _cmd_routing_status,
     "gc": _cmd_gc,
 }
 

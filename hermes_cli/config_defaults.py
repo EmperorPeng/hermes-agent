@@ -1852,6 +1852,9 @@ DEFAULT_CONFIG = {
         # Profile for the root/orchestration task after Triage decomposition; "" = default profile.
         # Does not control the decomposer LLM path (see auxiliary.kanban_decomposer).
         "orchestrator_profile": "",
+        # Optional per-decomposition limits, shared by descendants on the same board.
+        "decomposition_max_cards": None,
+        "decomposition_max_parallel": None,
         # Assignee when the orchestrator can't match one to an installed profile; "" = default
         # profile. A task never ends up with assignee=None.
         "default_assignee": "",

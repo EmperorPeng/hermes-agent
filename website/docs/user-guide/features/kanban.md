@@ -1598,12 +1598,23 @@ The decomposer's routing decisions depend on profile descriptions, which is a pe
 
 Config knobs (all under `kanban:` in `~/.hermes/config.yaml`):
 
+Use `hermes kanban routing-status TASK_ID --tenant TENANT` on the root or a worker card
+to see the selected profiles, dependency graph, current runs and shared concurrency ceiling.
+Both chat and CLI accept this command. A roster match, a default assignment and a previously
+assigned operator choice have separate labels. The board records its planning inputs when
+the decomposition is committed. Independent work may still wait for a host or profile slot.
+If the proposed split would exceed the worker-card budget, Hermes keeps the original task
+and its full description as a single assignment. Automatic Gateway planning uses a local
+model. The worker-card budget measures generated cards, independently of provider usage accounting.
+
 | Key | Default | Purpose |
 |---|---|---|
 | `auto_decompose` | `true` | Dispatcher auto-runs the built-in decomposer for Triage tasks every tick. It does not gate profile-driven `kanban_create` calls or creator wake turns. |
 | `auto_decompose_per_tick` | `3` | Cap on decompositions per dispatcher tick. Excess defers to the next tick. |
 | `orchestrator_profile` | `""` | Profile assigned to the root/orchestration task after decomposition. Empty = the root task keeps its own assignee, else the active default profile. |
 | `default_assignee` | `""` | Where a child task lands when the LLM picks an unknown profile. Empty = fall back to the root task's assignee, else the active default. |
+| `decomposition_max_cards` | `null` | Limit the total number of worker cards a decomposition can create, including nested decompositions and cards created by its workers. A retry of an existing card uses its original allocation. |
+| `decomposition_max_parallel` | `null` | Limit concurrent claimed workers in the graph, including reviews. The planner can choose a narrower width. Existing host, profile and provider limits still apply. |
 | `auto_subscribe_on_create` | `true` | When `kanban_create` runs inside a persistent gateway/TUI session, terminal events resume that originating agent with a synthetic status turn. Set to `false` for passive completion or to require explicit `kanban_notify-subscribe` calls. Independent of `auto_decompose`. |
 | `notify_in_gateway` | `true` | Poll and deliver Kanban subscriptions from this gateway. Set to `false` on profiles that own no notification subscriptions to stop the idle five-second notifier poll. Independent of `dispatch_in_gateway`; non-dispatch gateways may still own profile-specific delivery adapters. |
 | `done_sub_retention_days` | `30` | Notify subscriptions survive `done` (reopen-safe) and are removed on `archived`. The notifier GC purges subscriptions whose task has been `done` or `blocked` with no new events for this many days, bounding sub-table growth on boards that never archive. `0` disables the sweep. |

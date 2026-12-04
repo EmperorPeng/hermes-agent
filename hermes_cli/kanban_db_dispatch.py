@@ -93,6 +93,7 @@ class DispatchResult:
     on multi-lane setups, NOT operator-actionable; tracked apart so health
     telemetry can tell "stuck" from "correctly idle"."""
     skipped_per_profile_capped: list[tuple[str, str, int]] = field(default_factory=list)
+    skipped_graph_capped: list[tuple[str, list[str]]] = field(default_factory=list)
     """``(task_id, assignee, current_running_count)`` deferred because the
     assignee is at ``kanban.max_in_progress_per_profile``. Picked up on a later
     tick; separate bucket so dashboards show "profile busy" vs "stuck"."""
@@ -1895,6 +1896,7 @@ def _dispatch_lane_task(
     per_profile_cap: Optional[int],
     per_profile_running: dict[str, int],
     remaining_slots: Optional[int] = None,
+    simulated_group_claims: Optional[dict[str, int]] = None,
 ) -> bool:
     """Guard, claim, resolve the workspace and spawn one ready/review row.
     Returns True when a spawn slot was consumed (real or ``dry_run``); every
@@ -1929,6 +1931,10 @@ def _dispatch_lane_task(
         if current >= per_profile_cap:
             result.skipped_per_profile_capped.append((task_id, assignee, current))
             return False
+    from hermes_cli.kanban_db_graph import saturated_groups
+    if held := saturated_groups(conn, task_id, simulated_group_claims):
+        result.skipped_graph_capped.append((task_id, held))
+        return False
     guard_reason = check_respawn_guard(conn, task_id, lane=lane)
     if guard_reason is not None:
         result.respawn_guarded.append((task_id, guard_reason))
@@ -1951,6 +1957,9 @@ def _dispatch_lane_task(
             per_profile_running[name] = per_profile_running.get(name, 0) + 1
 
     if dry_run:
+        if simulated_group_claims is not None:
+            for (root,) in conn.execute("SELECT root_id FROM task_decomposition_members WHERE task_id=?", (task_id,)):
+                simulated_group_claims[root] = simulated_group_claims.get(root, 0) + 1
         result.spawned.append((task_id, assignee, ""))
         _count_spawn(assignee)
         return True
@@ -2144,6 +2153,7 @@ def _any_spawnable_review(
     """
     if not review_rows:
         return False
+    from hermes_cli.kanban_db_graph import saturated_groups
     profile_exists = _profile_exists_fn()
     running = per_profile_running or {}
     for row in review_rows:
@@ -2154,7 +2164,7 @@ def _any_spawnable_review(
             continue
         if per_profile_cap is not None and running.get(assignee, 0) >= per_profile_cap:
             continue
-        if check_respawn_guard(conn, row["id"], lane="review") is None:
+        if not saturated_groups(conn, row["id"]) and check_respawn_guard(conn, row["id"], lane="review") is None:
             return True
     return False
 
@@ -2258,6 +2268,7 @@ def _dispatch_once_locked(
         dry_run=dry_run, ttl_seconds=ttl_seconds, board=board,
         failure_limit=failure_limit, spawn_fn=spawn_fn,
         per_profile_cap=per_profile_cap, per_profile_running=per_profile_running,
+        simulated_group_claims={} if dry_run else None,
     )
     default_assignee = _resolve_default_assignee(default_assignee)
     spawned = 0

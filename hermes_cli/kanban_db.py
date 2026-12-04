@@ -984,6 +984,13 @@ CREATE TABLE IF NOT EXISTS task_support_crm_corrections (
     PRIMARY KEY(task_id,correction_key)
 );
 CREATE INDEX IF NOT EXISTS idx_commitments_owner ON task_commitments(owner, due_at);
+CREATE TABLE IF NOT EXISTS task_decomposition_limits (
+    root_id TEXT PRIMARY KEY, max_parallel INTEGER, max_cards INTEGER, allocated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS task_decomposition_members (
+    task_id TEXT NOT NULL, root_id TEXT NOT NULL, PRIMARY KEY(task_id,root_id)
+);
+CREATE INDEX IF NOT EXISTS idx_decomposition_root ON task_decomposition_members(root_id,task_id);
 CREATE TABLE IF NOT EXISTS work_plan_preferences (
     owner TEXT NOT NULL, tenant TEXT NOT NULL, preferences TEXT NOT NULL,
     PRIMARY KEY(owner, tenant)
@@ -2346,6 +2353,9 @@ def _claim_and_open_run(
     except FleetExecutionBlocked:
         return None
     if _park_unresolved_retry(conn, task_id, source_status, expect_assignee):
+        return None
+    from hermes_cli.kanban_db_graph import saturated_groups
+    if saturated_groups(conn, task_id):
         return None
     cur = conn.execute(
         f"""
@@ -4085,6 +4095,7 @@ def invalidate_descendants_for_parent_reopen(
 def specify_triage_task(
     conn: sqlite3.Connection, task_id: str, *, title: Optional[str] = None,
     body: Optional[str] = None, assignee: Optional[str] = None, author: Optional[str] = None,
+    routing_decision: Optional[dict] = None,
 ) -> bool:
     """Update title/body/assignee (when given) and move ``triage -> todo`` in one
     txn; False when not in triage. Lands in ``todo`` (not ``ready``) so parent
@@ -4099,6 +4110,13 @@ def specify_triage_task(
             (task_id,),
         ).fetchone()
         if existing is None:
+            return False
+        if routing_decision is not None and existing["assignee"]:
+            assignee = None
+            routing_decision = {**routing_decision, "assignment": {
+                "profile": existing["assignee"], "basis": "existing_assignment"}}
+        elif routing_decision is not None and assignee is None:
+            # An operator removed the assignment while the planner was deciding.
             return False
         sets: list[str] = ["status = 'todo'"]
         params: list[Any] = []
@@ -4131,7 +4149,8 @@ def specify_triage_task(
             )
         _append_event(
             conn, task_id, "specified",
-            {"changed_fields": changed_fields} if changed_fields else None,
+            {**({"changed_fields": changed_fields} if changed_fields else {}),
+             **({"routing_decision": routing_decision} if routing_decision else {})} or None,
         )
     # Own IMMEDIATE txn (outside the one above): a parent-free specified task
     # flips to 'ready' now instead of idling until the next tick.
@@ -4193,6 +4212,11 @@ def archive_task(conn: sqlite3.Connection, task_id: str, *, signal_fn=None) -> b
 def _delete_task_relations(conn: sqlite3.Connection, task_id: str) -> None:
     """Delete every row referencing ``task_id`` (schema has no ON DELETE CASCADE)."""
     conn.execute("DELETE FROM task_links WHERE parent_id = ? OR child_id = ?", (task_id, task_id))
+    conn.execute("DELETE FROM task_decomposition_members WHERE task_id=?", (task_id,))
+    # A purged root can still have live descendants. Keep enforcing their limits.
+    conn.execute("DELETE FROM task_decomposition_limits WHERE (root_id=? OR NOT EXISTS "
+                 "(SELECT 1 FROM tasks WHERE id=root_id)) AND NOT EXISTS "
+                 "(SELECT 1 FROM task_decomposition_members m WHERE m.root_id=task_decomposition_limits.root_id)", (task_id,))
     for table in ("task_comments", "task_events", "task_runs", "kanban_notify_subs",
                   "task_commitments", "task_commitment_sources", "work_attention_responses", "work_attention_events", "work_attention_daily",
                   "task_support_entries",
