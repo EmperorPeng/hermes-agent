@@ -1072,15 +1072,6 @@ def dump_api_request_debug(
     """Dump the request body from api_kwargs (minus transport keys) for debugging provider 4xx failures."""
     try:
         body = {k: v for k, v in copy.deepcopy(api_kwargs).items() if v is not None and k != "timeout"}
-        api_key = None
-        # anthropic_messages keeps its SDK client on ``_anthropic_client`` (``client`` is None):
-        # read the key from there so the dump does not say "Bearer None" (#24293).
-        anthropic = agent.api_mode == "anthropic_messages"
-        try:
-            live = getattr(agent, "_anthropic_client", None) if anthropic else agent.client
-            api_key = getattr(live, "api_key", None) or getattr(live, "auth_token", None)
-        except Exception as e:
-            _ra().logger.debug("Could not extract API key for debug dump: %s", e)
         endpoint = {"codex_responses": "/responses", "anthropic_messages": "/messages"}.get(
             agent.api_mode, "/chat/completions"
         )
@@ -1089,7 +1080,7 @@ def dump_api_request_debug(
             "request": {
                 "method": "POST", "url": f"{agent.base_url.rstrip('/')}{endpoint}",
                 "headers": {
-                    "Authorization": f"Bearer {agent._mask_api_key_for_logs(api_key)}",
+                    "Authorization": "[redacted]",
                     "Content-Type": "application/json",
                 },
                 "body": body,
@@ -1100,16 +1091,18 @@ def dump_api_request_debug(
         # Sanitize the session ID (may come from an untrusted X-Hermes-Session-Id header) so a
         # "../"-shaped ID cannot write outside logs_dir.
         from agent.session_persistence import _safe_session_filename_component
-        safe_sid = _safe_session_filename_component(agent.session_id)
+        from agent.redaction.transcript import transcript_value
+        safe_sid = (_safe_session_filename_component(agent.session_id)
+                    if transcript_value(agent.session_id) == agent.session_id else "redacted_session")
         dump_file = agent.logs_dir / f"request_dump_{safe_sid}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.json"
         # Redact secrets first (this fires on every API error with the full request body), leaf-wise:
         # a whole-JSON pass can eat a string's closing quote and the dump would be dropped.
         from agent.redact_structured import redact_structured
-        _redacted_payload = redact_structured(dump_payload)
-        atomic_json_write(dump_file, _redacted_payload, default=str)
+        _redacted_payload = transcript_value(redact_structured(dump_payload), keep_phone_numbers=False)
+        atomic_json_write(dump_file, _redacted_payload, mode=0o600)
         agent._vprint(f"{agent.log_prefix}🧾 Request debug dump written to: {dump_file}")
         if env_var_enabled("HERMES_DUMP_REQUEST_STDOUT"):
-            print(json.dumps(_redacted_payload, ensure_ascii=False, indent=2, default=str))
+            print(json.dumps(_redacted_payload, ensure_ascii=False, indent=2))
         return dump_file
     except Exception as dump_error:
         if agent.verbose_logging:

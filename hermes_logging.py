@@ -3,7 +3,7 @@
 Log files: agent.log (INFO+, everything), errors.log (WARNING+), gateway.log (INFO+,
 gateway components; ``mode="gateway"``), gui.log (INFO+, dashboard/TUI-gateway;
 ``mode="gui"``). All are rotating files driven through one async queue and formatted
-with ``RedactingFormatter`` so secrets never reach disk.
+with ``StorageLogFormatter`` before being written to disk.
 """
 
 import atexit
@@ -172,8 +172,11 @@ class _RedactingStdio:
         self._stream = stream
 
     def write(self, text):
-        from agent.redact import redact_sensitive_text
-        return self._stream.write(redact_sensitive_text(text) if isinstance(text, str) else text)
+        from agent.redact import redact_for_egress
+        if isinstance(text, str):
+            self._stream.write(redact_for_egress(text, urls=True))
+            return len(text)
+        return self._stream.write(text)
 
     def __getattr__(self, name):
         return getattr(self._stream, name)
@@ -417,7 +420,7 @@ def setup_logging(
     max_bytes = (max_size_mb or cfg_max_size or 5) * 1024 * 1024
     backups = backup_count or cfg_backup or 3
 
-    from agent.redact import RedactingFormatter  # lazy: circular at module load
+    from agent.redact import StorageLogFormatter  # lazy: circular at module load
 
     root = logging.getLogger()
 
@@ -434,7 +437,7 @@ def setup_logging(
             continue
         _add_rotating_handler(
             log_dir / filename, level=lvl, max_bytes=size, backup_count=count,
-            formatter=RedactingFormatter(_LOG_FORMAT),
+            formatter=StorageLogFormatter(_LOG_FORMAT),
             log_filter=_ComponentFilter(COMPONENT_PREFIXES[component]) if component else None,
         )
 
@@ -775,7 +778,7 @@ class _ProfileRoutingFileHandler(logging.Handler):
                 handler.handle(record)
                 return
             # Formatted here, on the listener thread, where the record's profile scope is gone: bind its home so
-            # RedactingFormatter applies THAT profile's redact_secrets policy and vault values, not the launch's.
+            # File log redaction must see the vault values of the profile that emitted the record.
             from hermes_constants import reset_hermes_home_override, set_hermes_home_override
             token = set_hermes_home_override(str(home))
             try:

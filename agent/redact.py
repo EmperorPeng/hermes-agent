@@ -1949,12 +1949,15 @@ _LOG_LINE_STAMP = re.compile(r"(?<=\d{4}-\d{2}-\d{2})[T ](?=\d{2}:\d{2}:\d{2})")
 class RedactingFormatter(logging.Formatter):
     """Redact secrets and prevent message text from forging log records."""
 
+    def _scrub_message(self, text: str) -> str:
+        return redact_sensitive_text(text)
+
     def format(self, record: logging.LogRecord) -> str:
         # Other handlers must receive the original message and exception cache.
         safe_record = copy.copy(record)
-        safe_record.msg = _LOG_UNSAFE_CHARS.sub(" ", redact_sensitive_text(record.getMessage()))
+        safe_record.msg = _LOG_UNSAFE_CHARS.sub(" ", self._scrub_message(record.getMessage()))
         safe_record.args = None
-        formatted = redact_log_urls(redact_sensitive_text(super().format(safe_record)))
+        formatted = redact_log_urls(self._scrub_message(super().format(safe_record)))
         # aiohttp's access line carries the raw request target, and webhook platforms that cannot
         # send headers authenticate in the query string (BlueBubbles ``?password=``). An adapter's
         # own ``access_log=None`` does not reach the shared listener that serves multiplexed
@@ -1970,3 +1973,10 @@ class RedactingFormatter(logging.Formatter):
     def formatMessage(self, record: logging.LogRecord) -> str:
         from hermes_logging import display_record  # lazy: hermes_logging imports this module lazily
         return super().formatMessage(display_record(record))
+
+
+class StorageLogFormatter(RedactingFormatter):
+    """Filter message text, exception text and formatter fields before writing a persistent log."""
+
+    def _scrub_message(self, text: str) -> str:
+        return redact_for_egress(text, urls=True)
