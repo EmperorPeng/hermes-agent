@@ -8,7 +8,9 @@ from pathlib import Path
 
 from hermes_cli.home_data_layout import ADELE_RUNTIME_DIR
 
-_WORKER_LOCKS = {"cron": "detached-cron.lock", "kanban": "kanban-client.lock"}
+_WORKER_LOCKS = {
+    "cron": "detached-cron.lock", "kanban": "kanban-client.lock", "codex": "codex-usage.lock",
+}
 
 
 def _open_lock(root: Path, worker: str, *, create: bool) -> int:

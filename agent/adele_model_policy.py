@@ -7,6 +7,7 @@ credentials, quota, and tool/plugin calls need independent enforcement.
 from __future__ import annotations
 
 import ipaddress
+import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -183,6 +184,7 @@ def included_codex_usage_available(response: Any) -> bool:
     if by_id is not None and (not isinstance(by_id, dict) or not by_id):
         return False
     snapshots = [primary, *(by_id.values() if by_id else ())]
+    checked_at = time.time()
     for snapshot in snapshots:
         if not isinstance(snapshot, dict) or snapshot.get("rateLimitReachedType") is not None:
             return False
@@ -197,6 +199,9 @@ def included_codex_usage_available(response: Any) -> bool:
                 return False
             used = window.get("usedPercent")
             if type(used) is not int or not 0 <= used < 100:
+                return False
+            resets_at = window.get("resetsAt")
+            if resets_at is not None and (type(resets_at) is not int or resets_at <= checked_at):
                 return False
         extra_credits = snapshot.get("credits")
         if extra_credits is not None and (

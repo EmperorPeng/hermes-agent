@@ -172,6 +172,7 @@ async def watch_gateway_stop(runner) -> None:
                 detached = await asyncio.to_thread(read_detached_worker_presence, root)
                 remaining["detached_cron_workers"] = int(detached["cron"])
                 remaining["kanban_clients"] = int(detached["kanban"])
+                remaining["codex_model_operations"] = int(detached["codex"])
                 signal_attempted |= attempted
                 report = remaining, signal_attempted, failed
                 if (report != last_report or loop.time() >= next_heartbeat) and await asyncio.to_thread(

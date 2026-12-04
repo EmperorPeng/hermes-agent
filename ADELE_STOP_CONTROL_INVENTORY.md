@@ -63,8 +63,9 @@ Windows의 `hermes adele-control`은 설치된 WSL 배포판, 비루트 계정, 
 hermes adele-control status --fleet-id adele-local --gateway-home /home/operator/.hermes --wsl-distro Ubuntu --wsl-user operator --wsl-python /home/operator/hermes-venv/bin/python
 ```
 
-- `status`는 입력 없이 호출한다. `stop`, `review`, `rearm`에는 UTF-8로 인코딩된 서명 JSON 객체 한 개를 표준 입력으로 전달하고 입력을 닫는다. 서명 키는 호출자 측에 보관한다. 표준 입력 한도는 16 KiB다.
+- `status`는 입력 없이 호출한다. `stop`, `review`, `rearm`, `reconcile-codex`에는 UTF-8로 인코딩된 서명 JSON 객체 한 개를 표준 입력으로 전달하고 입력을 닫는다. 서명 키는 호출자 측에 보관한다. 표준 입력 한도는 16 KiB다.
 - 응답은 표준 출력의 JSON 한 줄이다. `protocol`은 `adele-control-v1`이고 `action`, `fleet_id`, `request_id`, `outcome`을 반환한다. 상태 조회의 `request_id`는 `null`이다. 확인된 Gateway 응답은 `result`에 들어간다. 응답의 `fleet_id`와 서명 요청의 `request_id`가 일치해야 접수로 처리한다.
 - 종료 코드 0은 `available` 또는 `accepted`, 1은 `rejected` 또는 `unconfirmed`, 2는 입력 오류다. `unconfirmed`는 접수 여부를 확인하지 못한 상태다. 상태를 다시 조회하거나, 재전송을 결정했다면 동일한 서명 요청과 요청 ID를 유지한다.
+- 상태 응답의 `codex_usage`는 예약이 활성인지 또는 종료 미확인 보류가 있는지 보여 준다. `reconcile-codex`는 `adele-codex-usage-reconcile` 권한이 있는 운영자가 공급자 결과를 확인한 후 사용한다. 서명 대상은 동일한 `adele-stop-v1` 규칙으로 `verb`에 `adele-codex-usage-reconcile`을 넣는다. 요청 필드는 `fleet_id`, `key_id`, `request_id`, `hold_id`, `evidence_ref`, `signature`이다. 일치하는 보류만 해제할 수 있으며 전역 중지 상태는 계속 적용된다. 재가동 검토의 `codex_model_operations` 관측은 활성 Codex App Server 예약을 확인한다.
 
 실제 설치에서는 운영자 서명 키와 Gateway 데이터에 에이전트 실행기가 접근하지 못하도록 OS 권한을 분리해야 한다. 이 호출은 운영자 제어를 전달한다. Windows 앱의 UI와 Windows에서 직접 실행하는 작업의 취소·종료 확인 및 전체 외부 효과 대조는 별도 작업이다.

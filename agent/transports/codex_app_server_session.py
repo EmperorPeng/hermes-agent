@@ -58,6 +58,8 @@ class TurnResult:
     compacted: bool = False
     # Codex likely wedged (turn timeout, dead subprocess, token refresh failure): caller respawns next turn.
     should_retire: bool = False
+    model_dispatch_attempted: bool = False
+    terminal_confirmed: bool = False
 
 
 # Some codex versions stream ``<turn_aborted>`` as raw agentMessage text when an
@@ -267,7 +269,9 @@ class CodexAppServerSession:
         self._resolved_model_provider: Optional[str] = None
         self._interrupt_event = threading.Event()
         self._active_turn_id: Optional[str] = None
+        self._active_fleet_version: Optional[str] = None
         self._active_turn_lock = threading.Lock()
+        self._usage_operation_lock = threading.Lock()
         # In-progress fileChange items by id (item/started -> item/completed):
         # approval params don't carry the changeset, so this feeds the prompt summary.
         self._pending_file_changes: dict[str, str] = {}
@@ -336,6 +340,7 @@ class CodexAppServerSession:
         self._closed = True
         with self._active_turn_lock:
             self._active_turn_id = None
+            self._active_fleet_version = None
         if self._client is not None:
             with contextlib.suppress(Exception):  # pragma: no cover - best-effort cleanup
                 self._client.close()
@@ -348,6 +353,8 @@ class CodexAppServerSession:
 
     def request_steer(self, text: str) -> bool:
         """Append user guidance to the active Codex turn via ``turn/steer``."""
+        from agent.estop import FleetExecutionBlocked, require_fleet_execution_version
+
         cleaned = str(text or "").strip()
         if not cleaned:
             return False
@@ -355,14 +362,16 @@ class CodexAppServerSession:
             if self._interrupt_event.is_set():
                 return False
             turn_id, thread_id, client = self._active_turn_id, self._thread_id, self._client
+            fleet_version = self._active_fleet_version
         if not turn_id or not thread_id or client is None:
             return False
         try:
+            require_fleet_execution_version(fleet_version)
             response = client.request(
                 "turn/steer",
                 {"threadId": thread_id, "input": [{"type": "text", "text": cleaned}], "expectedTurnId": turn_id}, timeout=10,
             )
-        except (CodexAppServerError, TimeoutError):
+        except (CodexAppServerError, FleetExecutionBlocked, TimeoutError):
             logger.debug("turn/steer rejected for active Codex turn", exc_info=True)
             return False
         accepted_turn_id = response.get("turnId") if isinstance(response, dict) else None
@@ -451,6 +460,81 @@ class CodexAppServerSession:
             return False
         return True
 
+    def _run_with_usage_slot(self, result: TurnResult, drive: Callable) -> TurnResult:
+        from agent.estop import FleetExecutionBlocked, open_fleet_execution_version
+        from hermes_constants import get_default_hermes_root
+        from persistence.authority.adele_codex_usage import CodexUsageUnavailable, codex_usage_slot
+
+        if not self._usage_operation_lock.acquire(blocking=False):
+            result.error = "This Codex session already has an active model operation"
+            return result
+        try:
+            if self._interrupt_event.is_set():
+                result.interrupted = True
+                return result
+            fleet_version = open_fleet_execution_version()
+            with codex_usage_slot(get_default_hermes_root().resolve()) as slot:
+                slot.require_available()
+                try:
+                    drive(slot, fleet_version)
+                finally:
+                    if result.terminal_confirmed:
+                        slot.finish()
+                    elif result.model_dispatch_attempted:
+                        result.should_retire = True
+                        if not result.error:
+                            result.error = "Adèle requires confirmation of the last Codex operation before more usage"
+        except FleetExecutionBlocked as exc:
+            result.interrupted = True
+            result.error = str(exc)
+        except (OSError, CodexUsageUnavailable) as exc:
+            result.error = (str(exc) if isinstance(exc, CodexUsageUnavailable)
+                            else "Adèle could not verify the local Codex usage reservation")
+        finally:
+            self._interrupt_event.clear()
+            self._usage_operation_lock.release()
+        return result
+
+    def _admit_reserved_operation(self, result: TurnResult) -> bool:
+        if not self._start_for(result):
+            return False
+        if self._interrupt_event.is_set():
+            result.interrupted = True
+            return False
+        return self._subscription_account_for(result) and self._included_usage_for(result)
+
+    def _request_under_usage_slot(self, result, slot, fleet_version, method, params):
+        from agent.estop import FleetExecutionBlocked, require_fleet_execution_version
+
+        if self._interrupt_event.is_set():
+            result.interrupted = True
+            return None
+        require_fleet_execution_version(fleet_version)
+        slot.begin(method, result.thread_id)
+        try:
+            require_fleet_execution_version(fleet_version)
+        except FleetExecutionBlocked:
+            slot.finish()
+            raise
+        if self._interrupt_event.is_set():
+            slot.finish()
+            result.interrupted = True
+            return None
+        result.model_dispatch_attempted = True
+        return self._request_for(result, method, params, method)
+
+    @staticmethod
+    def _observe_usage_terminal(result: TurnResult, note: dict) -> bool:
+        if note.get("method") != "turn/completed" or not result.thread_id or not result.turn_id:
+            return False
+        thread, turn_id = _notification_scope_ids(note)
+        params = note.get("params") or {}
+        turn = params.get("turn") if isinstance(params, dict) else None
+        if (thread == result.thread_id and turn_id == result.turn_id and isinstance(turn, dict)
+                and turn.get("id") == result.turn_id and turn.get("status") in {"completed", "interrupted", "failed"}):
+            result.terminal_confirmed = True
+        return result.terminal_confirmed
+
     def _subprocess_died(self, result: TurnResult, client: Optional[CodexAppServerClient]) -> bool:
         """Bail out early (rather than waiting on the deadline) when codex exited or close() ran.
 
@@ -516,33 +600,29 @@ class CodexAppServerSession:
         (#112928). Only subprocess death or ``turn_timeout`` retires the session.
         """
         result = TurnResult()
-        if self._start_for(result):
-            # Do not clear first: a hard stop arriving during ensure_started() must
-            # be honored before launching a Codex turn.
-            if self._interrupt_event.is_set():
-                result.interrupted = True
-            elif self._subscription_account_for(result) and self._included_usage_for(result):
-                if self._interrupt_event.is_set():
-                    result.interrupted = True
-                else:
-                    input_items, result.submitted_user_text = _build_turn_input(user_input)
-                    params: dict[str, Any] = {"threadId": self._thread_id, "input": input_items}
-                    if model:
-                        params["model"] = model
-                    if reasoning_effort is not None:
-                        params["effort"] = reasoning_effort
-                    if service_tier != self._service_tier_sent:
-                        params["serviceTier"] = service_tier
-                    ts = self._request_for(result, "turn/start", params, "turn/start")
-                    if ts is not None:
-                        self._service_tier_sent = service_tier
-                        self._run_started_turn(result, ts, turn_timeout, notification_poll_timeout, post_tool_quiet_timeout)
-        self._interrupt_event.clear()
-        return result
+
+        def drive(slot, fleet_version):
+            input_items, result.submitted_user_text = _build_turn_input(user_input)
+            if not self._admit_reserved_operation(result):
+                return
+            params: dict[str, Any] = {"threadId": self._thread_id, "input": input_items}
+            if model:
+                params["model"] = model
+            if reasoning_effort is not None:
+                params["effort"] = reasoning_effort
+            if service_tier != self._service_tier_sent:
+                params["serviceTier"] = service_tier
+            ts = self._request_under_usage_slot(result, slot, fleet_version, "turn/start", params)
+            if ts is not None:
+                self._service_tier_sent = service_tier
+                self._run_started_turn(result, ts, turn_timeout, notification_poll_timeout, post_tool_quiet_timeout,
+                                       fleet_version=fleet_version)
+
+        return self._run_with_usage_slot(result, drive)
 
     def _run_started_turn(
         self, result: TurnResult, ts: dict, turn_timeout: float, notification_poll_timeout: float,
-        post_tool_quiet_timeout: float,
+        post_tool_quiet_timeout: float, *, fleet_version: Optional[str],
     ) -> None:
         """Drive an accepted ``turn/start`` to completion: quiet warning, approvals, projection."""
         projector = CodexEventProjector()
@@ -550,6 +630,7 @@ class CodexAppServerSession:
         result.turn_id = (ts.get("turn") or {}).get("id")
         with self._active_turn_lock:
             self._active_turn_id = result.turn_id
+            self._active_fleet_version = fleet_version
         # Post-tool quiet timer: armed on each tool completion, cleared by any other activity.
         # Observability only — it never interrupts or retires (see run_turn docstring).
         last_tool_completion_at: Optional[float] = None
@@ -602,16 +683,20 @@ class CodexAppServerSession:
                 self._set_classified_error(result, f"turn ended status={turn_status}", err_msg, err_msg)
             return True
 
-        self._drive_turn(
-            result, turn_timeout=turn_timeout, notification_poll_timeout=notification_poll_timeout,
-            timeout_label="turn", before_poll=warn_if_quiet, on_server_request=on_server_request,
-            on_note=on_note, accept_final_text_at_deadline=True,
-        )
-        with self._active_turn_lock:
-            self._active_turn_id = None
+        try:
+            self._drive_turn(
+                result, turn_timeout=turn_timeout, notification_poll_timeout=notification_poll_timeout,
+                timeout_label="turn", before_poll=warn_if_quiet, on_server_request=on_server_request,
+                on_note=on_note, accept_final_text_at_deadline=True, fleet_version=fleet_version,
+            )
+        finally:
+            with self._active_turn_lock:
+                self._active_turn_id = None
+                self._active_fleet_version = None
 
     def _drive_turn(
         self, result: TurnResult, *, turn_timeout: float, notification_poll_timeout: float,
+        fleet_version: Optional[str],
         timeout_label: str, on_server_request: Callable[[dict], bool],
         on_note: Callable[[dict, str], bool], before_poll: Optional[Callable[[], bool]] = None,
         pre_scope_filter: Optional[Callable[[dict, str], bool]] = None,
@@ -625,13 +710,25 @@ class CodexAppServerSession:
         return True to complete the turn. Deadline without completion interrupts and
         retires the session.
         """
+        from agent.estop import FleetExecutionBlocked, require_fleet_execution_version
+
         deadline = time.monotonic() + turn_timeout
         turn_complete = False
         client = self._client
         while time.monotonic() < deadline and not turn_complete:
+            try:
+                require_fleet_execution_version(fleet_version)
+            except FleetExecutionBlocked as exc:
+                self._interrupt_event.set()
+                result.error = result.error or str(exc)
             if self._interrupt_event.is_set():
                 self._issue_interrupt(result.turn_id)
                 result.interrupted = True
+                if client is not None:
+                    for _ in range(8):
+                        pending = client.take_notification(timeout=0)
+                        if pending is None or self._observe_usage_terminal(result, pending):
+                            break
                 break
             if self._subprocess_died(result, client) or client is None:  # `is None` narrows only; already retired
                 break
@@ -654,6 +751,7 @@ class CodexAppServerSession:
             if not _notification_belongs_to_turn(note, thread_id=self._thread_id, turn_id=result.turn_id):
                 logger.debug("ignoring foreign codex notification: method=%s", method)
                 continue
+            self._observe_usage_terminal(result, note)
             turn_complete = on_note(note, method)
 
         if accept_final_text_at_deadline and not turn_complete and not result.interrupted and result.final_text and result.error is None:
@@ -679,23 +777,17 @@ class CodexAppServerSession:
         as normal turn/item notifications, so wait for the matching ``turn/completed``.
         """
         result = TurnResult()
-        if not self._start_for(result):
-            return result
-        if self._interrupt_event.is_set():
-            result.interrupted = True
-            self._interrupt_event.clear()
-            return result
-        if not (self._subscription_account_for(result) and self._included_usage_for(result)):
-            self._interrupt_event.clear()
-            return result
-        if self._interrupt_event.is_set():
-            result.interrupted = True
-            self._interrupt_event.clear()
-            return result
+        return self._run_with_usage_slot(result, lambda slot, fleet_version: self._compact_reserved(
+            result, slot, fleet_version, turn_timeout=turn_timeout, notification_poll_timeout=notification_poll_timeout))
+
+    def _compact_reserved(self, result, slot, fleet_version, *, turn_timeout, notification_poll_timeout):
+        if not self._admit_reserved_operation(result):
+            return
         projector = CodexEventProjector()
 
-        if self._request_for(result, "thread/compact/start", {"threadId": self._thread_id}, "thread/compact/start") is None:
-            return result
+        if self._request_under_usage_slot(
+                result, slot, fleet_version, "thread/compact/start", {"threadId": self._thread_id}) is None:
+            return
 
         def pre_scope_filter(note: dict, method: str) -> bool:
             if result.turn_id is not None:
@@ -739,10 +831,8 @@ class CodexAppServerSession:
         self._drive_turn(
             result, turn_timeout=turn_timeout, notification_poll_timeout=notification_poll_timeout,
             timeout_label="compact turn", on_server_request=on_server_request, on_note=on_note,
-            pre_scope_filter=pre_scope_filter,
+            pre_scope_filter=pre_scope_filter, fleet_version=fleet_version,
         )
-        self._interrupt_event.clear()
-        return result
 
     def _issue_interrupt(self, turn_id: Optional[str]) -> None:
         client = self._client

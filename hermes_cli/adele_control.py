@@ -16,6 +16,7 @@ _VERBS = {
     "stop": "adele-emergency-stop",
     "review": "adele-recovery-review",
     "rearm": "adele-rearm",
+    "reconcile-codex": "adele-codex-usage-reconcile",
 }
 _MAX_REQUEST = 16 * 1024
 _MAX_REPLY = 512 * 1024
@@ -103,7 +104,8 @@ def _local_request(args, params) -> dict:
             return _response(args, params, "accepted", result=result)
         if result.get("status") == "rejected" and code == "control_conflict":
             return _response(args, params, "rejected", code=code, result=result)
-    return _response(args, params, "unconfirmed", code="stop_state_unavailable")
+    unavailable = "codex_usage_unavailable" if code == "codex_usage_unavailable" else "stop_state_unavailable"
+    return _response(args, params, "unconfirmed", code=unavailable)
 
 
 def _wsl_executable() -> Path:

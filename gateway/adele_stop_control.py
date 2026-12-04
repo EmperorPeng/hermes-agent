@@ -11,6 +11,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 from hermes_constants import get_default_hermes_root
+from persistence.authority.adele_codex_usage import (
+    CodexUsageBusy, CodexUsageConflict, CodexUsageUnavailable, codex_usage_slot, read_codex_usage_hold,
+)
 from persistence.authority.adele_stop import (
     StopControlConflict,
     StopStateUnavailable,
@@ -26,6 +29,7 @@ STATUS_VERB = "adele-stop-status"
 STOP_VERB = "adele-emergency-stop"
 REARM_VERB = "adele-rearm"
 REVIEW_VERB = "adele-recovery-review"
+CODEX_RECONCILE_VERB = "adele-codex-usage-reconcile"
 _TRUST_DIRECTORY = Path("/etc/adele")
 _TRUST_FILENAME = "fleet-operators.json"
 _MAX_TRUST_BYTES = 64 * 1024
@@ -33,6 +37,7 @@ _FIELDS = {
     STOP_VERB: {"request_id", "reason"},
     REARM_VERB: {"request_id", "authority_epoch", "generation", "review_id"},
     REVIEW_VERB: {"request_id", "authority_epoch", "generation", "evidence_ref", "observations_digest"},
+    CODEX_RECONCILE_VERB: {"request_id", "hold_id", "evidence_ref"},
 }
 
 
@@ -163,6 +168,7 @@ def register_control_verbs(server, home: Path) -> None:
         except StopStateUnavailable:
             observations = None
         return {"state": "available", **identity, "stop": asdict(state) if state else None,
+                "codex_usage": read_codex_usage_hold(root),
                 "gateway_observations": observations,
                 "observations_digest": gateway_observation_digest(observations) if observations else None}
 
@@ -176,6 +182,15 @@ def register_control_verbs(server, home: Path) -> None:
         except ValueError:
             return {"status": "rejected", "code": "invalid_signed_request"}
         identity = {"fleet_id": policy["fleet_id"], "request_id": request["request_id"]}
+        if verb == CODEX_RECONCILE_VERB:
+            try:
+                with codex_usage_slot(root, create=False) as slot:
+                    replayed = slot.reconcile(subject=subject, **request)
+            except (FileNotFoundError, CodexUsageBusy, CodexUsageConflict):
+                return {"status": "rejected", "code": "control_conflict", **identity}
+            except CodexUsageUnavailable:
+                return {"status": "unconfirmed", "code": "codex_usage_unavailable", **identity}
+            return {"status": "accepted", "replayed": replayed, "hold_id": request["hold_id"], **identity}
         review_id = None
         try:
             if verb == STOP_VERB:
@@ -204,4 +219,5 @@ def register_control_verbs(server, home: Path) -> None:
         STOP_VERB: lambda params, _peer: mutate(STOP_VERB, params),
         REVIEW_VERB: lambda params, _peer: mutate(REVIEW_VERB, params),
         REARM_VERB: lambda params, _peer: mutate(REARM_VERB, params),
+        CODEX_RECONCILE_VERB: lambda params, _peer: mutate(CODEX_RECONCILE_VERB, params),
     })
