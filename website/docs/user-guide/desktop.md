@@ -426,6 +426,8 @@ Simple shadows your display preferences instead of overwriting them. Every keybi
 
 #### Minimize to tray
 
+With the Windows MSIX package, open the installed app once and choose **Open Windows Startup apps** in **Settings → Appearance → Window layout**. Enable the installed app in Windows to start it in the notification area at sign-in. Your organization may manage this setting. Select the tray icon or launch the app from Start to open the chat window. If the tray is unavailable at sign-in, the chat window opens automatically.
+
 Enable **Settings → Appearance → Window layout → Minimize to tray** to hide minimized windows from the taskbar or Dock while their sessions keep running. The setting is off by default and applies only to this device.
 
 With the setting enabled and a tray available, closing the main window with **X** or **Alt+F4** hides it without stopping Hermes or destroying its session. Closing secondary windows still closes those windows. Use **Show Hermes** in the system tray (the menu bar on macOS) to restore hidden windows. **Quit Hermes** from the tray menu and **Cmd+Q** still quit, including the normal active-work confirmation. If the tray is unavailable, closing the main window behaves normally.

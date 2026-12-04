@@ -287,6 +287,8 @@ module.exports = {
     // Copilot hardware key floor anyway.
     minVersion: '10.0.22621.0',
     maxVersionTested: '10.0.26100.0',
+    // The custom task passes a tray-only launch argument at sign-in.
+    addAutoLaunchExtension: false,
     // Static path: the file itself is written by scripts/before-build.mjs at
     // build time (see the comment on the hook) — never at config require
     // time, so typecheck/test imports don't touch the filesystem.

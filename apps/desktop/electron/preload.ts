@@ -441,6 +441,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   },
   minimizeToTray: {
     get: () => ipcRenderer.invoke('hermes:minimize-to-tray:get'),
+    openLoginSettings: () => ipcRenderer.invoke('hermes:windows-startup-settings'),
     set: on => ipcRenderer.invoke('hermes:minimize-to-tray:set', on),
     onChanged: callback => {
       const listener = (_event, status) => callback(status)
