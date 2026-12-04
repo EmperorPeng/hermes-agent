@@ -58,9 +58,15 @@ const words = {
 
 export function AdeleTaskStatusRow() {
   const { locale } = useI18n()
+  if (!window.hermesDesktop?.readAdeleTaskStatus) { return null }
+  return <ListRow title={words[locale.startsWith('ko') ? 'ko' : 'en'].title} wide below={<AdeleTaskStatusPanel operatorControls />} />
+}
+
+export function AdeleTaskStatusPanel({ operatorControls = false }: { operatorControls?: boolean }) {
+  const { locale } = useI18n()
   const copy = words[locale.startsWith('ko') ? 'ko' : 'en']
   const read = window.hermesDesktop?.readAdeleTaskStatus
-  const compare = window.hermesDesktop?.compareAdeleTaskApproval
+  const compare = operatorControls ? window.hermesDesktop?.compareAdeleTaskApproval : undefined
   const [board, setBoard] = useState('')
   const [taskId, setTaskId] = useState('')
   const [checking, setChecking] = useState(false)
@@ -80,7 +86,7 @@ export function AdeleTaskStatusRow() {
       setChecking(false)
     }
   }
-  const submit = (event: FormEvent) => { event.preventDefault(); void query(false) }
+  const submit = (event: FormEvent) => { event.preventDefault(); event.stopPropagation(); void query(false) }
   let detail = ''
   const progress = result?.state === 'available' ? result.progress : null
   const links = result?.state === 'available' ? result.dependencies : null
@@ -102,8 +108,7 @@ export function AdeleTaskStatusRow() {
     fields.push(`${copy.checked} ${new Date(result.checkedAt).toLocaleString(locale)}`)
     detail = fields.join(' · ')
   }
-  return <ListRow title={copy.title} wide below={
-    <form className="mt-2 grid gap-2" onSubmit={submit}>
+  return <form className="mt-2 grid gap-2" onSubmit={submit}>
       <label>{copy.board}<Input required disabled={checking || runBusy} value={board} placeholder="default"
         onChange={e => { setBoard(e.target.value); setResult(null) }} /></label>
       <label>{copy.task}<Input required disabled={checking || runBusy} value={taskId} placeholder="t_12345678"
@@ -126,7 +131,8 @@ export function AdeleTaskStatusRow() {
           </dl>}
         {result?.state === 'available' && progress.state === 'available' && run && <AdeleRunHistory
           key={JSON.stringify([result.fleet, board, taskId, run.id])} fleet={result.fleet} board={result.board}
-          taskId={result.taskId} latest={run} count={progress.count} stateLabel={state => copy[state]} busy={runBusy} onBusy={setRunBusy} />}
+          taskId={result.taskId} latest={run} count={progress.count} stateLabel={state => copy[state]} busy={runBusy}
+          onBusy={setRunBusy} operatorControls={operatorControls} />}
       </details>}
       {links && <details>
         <summary>{copy.links}</summary>
@@ -140,6 +146,5 @@ export function AdeleTaskStatusRow() {
             </div>
           })}
       </details>}
-    </form>
-  } />
+  </form>
 }

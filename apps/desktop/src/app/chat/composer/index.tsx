@@ -1104,6 +1104,7 @@ export function ChatBar({
       onPickFiles={onPickFiles}
       onPickFolders={onPickFolders}
       onPickImages={onPickImages}
+      onReturnToDraft={focusInput}
       state={state}
     />
   )

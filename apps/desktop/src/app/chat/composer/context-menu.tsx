@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 
 import { composerPanelCard } from '@/components/chat/composer-dock'
 import { Button } from '@/components/ui/button'
@@ -15,14 +15,17 @@ import {
 import { Kbd } from '@/components/ui/kbd'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
-import { Clipboard, FileText, FolderOpen, type IconComponent, ImageIcon, Link, MessageSquareText } from '@/lib/icons'
+import { Activity, Clipboard, FileText, FolderOpen, type IconComponent, ImageIcon, Link, MessageSquareText } from '@/lib/icons'
 import { cn } from '@/lib/utils'
+import { isMainWindow } from '@/store/windows'
 
 import { useComposerAttachmentProviders } from './contrib'
 import { GHOST_ICON_BTN } from './controls'
 import type { ChatBarState } from './types'
 
 const SNIPPET_KEYS = ['codeReview', 'implementationPlan', 'explainThis']
+const AdeleTaskStatusPanel = lazy(() => import('@/app/settings/adele-task-status-row')
+  .then(module => ({ default: module.AdeleTaskStatusPanel })))
 
 export function ContextMenu({
   state,
@@ -31,15 +34,20 @@ export function ContextMenu({
   onPasteClipboardImage,
   onPickFiles,
   onPickFolders,
-  onPickImages
+  onPickImages,
+  onReturnToDraft
 }: ContextMenuProps) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const c = t.composer
   // Prompt snippets used to be a Radix submenu. That submenu didn't open
   // reliably when the parent menu was positioned at the bottom of the
   // window (composer "+" anchor), so we promoted it to a real Dialog —
   // easier to grow with search / descriptions, and no positioning math.
   const [snippetsOpen, setSnippetsOpen] = useState(false)
+  const [tasksOpen, setTasksOpen] = useState(false)
+  const showTasks = Boolean(window.hermesDesktop?.readAdeleTaskStatus) && isMainWindow()
+  const korean = locale.startsWith('ko')
+  const tasksTitle = korean ? '아델 작업 상태' : 'Adele task status'
   // `composer.attachments` contributions — plugin/core-registered rows that
   // extend this menu through the same registry as every other surface.
   const attachmentProviders = useComposerAttachmentProviders()
@@ -93,6 +101,7 @@ export function ContextMenu({
           <ContextMenuItem icon={MessageSquareText} onSelect={() => setSnippetsOpen(true)}>
             {c.promptSnippets}
           </ContextMenuItem>
+          {showTasks && <ContextMenuItem icon={Activity} onSelect={() => setTasksOpen(true)}>{tasksTitle}</ContextMenuItem>}
 
           {attachmentProviders.length > 0 && <DropdownMenuSeparator />}
           {attachmentProviders.map(provider => (
@@ -117,6 +126,20 @@ export function ContextMenu({
       </DropdownMenu>
 
       <PromptSnippetsDialog onInsertText={onInsertText} onOpenChange={setSnippetsOpen} open={snippetsOpen} />
+      {showTasks && tasksOpen && <Dialog open onOpenChange={setTasksOpen}>
+        <DialogContent blurBackdrop={false} className="sm:max-w-2xl" onCloseAutoFocus={event => {
+          if (onReturnToDraft) { event.preventDefault(); onReturnToDraft() }
+        }}>
+          <DialogHeader>
+            <DialogTitle>{tasksTitle}</DialogTitle>
+            <DialogDescription>{korean ? 'Windows에 설정한 아델 플릿의 보드와 작업 ID를 입력하세요.' :
+              'Enter the board and task ID for the Adele fleet configured on this PC.'}</DialogDescription>
+          </DialogHeader>
+          <Suspense fallback={<p role="status">{korean ? '불러오는 중…' : 'Loading…'}</p>}>
+            <AdeleTaskStatusPanel />
+          </Suspense>
+        </DialogContent>
+      </Dialog>}
     </>
   )
 }
@@ -191,6 +214,7 @@ interface ContextMenuProps {
   onPickFiles?: () => void
   onPickFolders?: () => void
   onPickImages?: () => void
+  onReturnToDraft?: () => void
   state: ChatBarState
 }
 

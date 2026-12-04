@@ -16,10 +16,11 @@ const words = {
 
 interface Props {
   fleet: string; board: string; taskId: string; latest: AdeleRun; count: number
+  operatorControls: boolean
   busy: boolean; onBusy: (value: boolean) => void; stateLabel: (state: AdeleRun['workState']) => string
 }
 
-export function AdeleRunHistory({ fleet, board, taskId, latest, count, busy, onBusy, stateLabel }: Props) {
+export function AdeleRunHistory({ fleet, board, taskId, latest, count, busy, onBusy, stateLabel, operatorControls }: Props) {
   const { locale } = useI18n()
   const copy = words[locale.startsWith('ko') ? 'ko' : 'en']
   const read = window.hermesDesktop?.readAdeleRunHistory
@@ -74,7 +75,7 @@ export function AdeleRunHistory({ fleet, board, taskId, latest, count, busy, onB
       {selected.endedAt !== null && <><dt>{copy.ended}</dt><dd>{stamp(selected.endedAt)}</dd></>}
       {selected.lastHeartbeatAt !== null && <><dt>{copy.heartbeat}</dt><dd>{stamp(selected.lastHeartbeatAt)}</dd></>}
     </dl>}
-    {target && <AdeleRunCancel key={target.id} fleet={fleet} board={board} taskId={taskId} runId={target.id}
+    {operatorControls && target && <AdeleRunCancel key={target.id} fleet={fleet} board={board} taskId={taskId} runId={target.id}
       active={!page && latest.current && latest.workState === 'in_progress' && latest.endedAt === null}
       busy={busy} onBusy={onBusy} />}
   </div>
