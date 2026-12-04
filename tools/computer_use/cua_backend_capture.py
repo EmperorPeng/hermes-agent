@@ -147,37 +147,36 @@ class _CaptureMixin:
                                    + (f": {message}" if isinstance(message, str) and message else ""))
         return out
 
-    def _cli_refetch(self, name: str, args: dict[str, Any], timeout: float, what: str,
-                     warning: str, *warning_args: Any) -> Optional[dict[str, Any]]:
-        """MCP came back empty/imageless without raising: log *warning*, then a one-shot call over the CLI
-        transport (different daemon socket). None on failure."""
+    def _refetch(self, name: str, args: dict[str, Any], timeout: float, what: str,
+                 warning: str, *warning_args: Any) -> Optional[dict[str, Any]]:
+        """Retry an empty observation on the desktop selected at session startup."""
         logger.warning(warning, *warning_args)
         try:
-            cli_out = self._session._call_tool_via_cli(name, args, timeout)
-        except Exception as cli_exc:
-            logger.error("cua-driver CLI re-fetch for %s failed: %s", what, cli_exc)
+            result = self._session.refetch_observation(name, args, timeout)
+        except Exception as exc:
+            logger.error("cua-driver observation retry for %s failed (%s)", what, type(exc).__name__)
+            self._clear_active_target()
             return None
-        if cli_out.get("isError") is not True:
-            return cli_out
+        if result.get("isError") is not True:
+            return result
         if name == "list_windows":
-            logger.error("cua-driver CLI re-fetch for list_windows returned an error")
+            logger.error("cua-driver observation retry for list_windows returned an error")
         self._clear_active_target()
         return None
 
     def _fetch_or_refetch(self, name: str, args: dict[str, Any], timeout: float, what: str,
                           empty: Callable[[dict[str, Any]], bool], warning: str, *warning_args: Any) -> dict[str, Any]:
-        """``_call_capture_tool`` whose result, when *empty*, is replaced by a non-empty CLI re-fetch (the
-        MCP result stands when the CLI fails too)."""
+        """Replace an empty observation only if the retry yields usable data."""
         out = self._call_capture_tool(name, args)
-        cli_out = self._cli_refetch(name, args, timeout, what, warning, *warning_args) if empty(out) else None
-        return cli_out if cli_out is not None and not empty(cli_out) else out
+        retry = self._refetch(name, args, timeout, what, warning, *warning_args) if empty(out) else None
+        return retry if retry is not None and not empty(retry) else out
 
     def list_windows(self) -> list[dict[str, Any]]:
-        """Visible windows frontmost-first, re-fetching over the CLI transport when MCP returns nothing."""
+        """Return visible windows frontmost-first, retrying an empty observation."""
         return _sorted_windows(self._fetch_or_refetch(
             "list_windows", {"on_screen_only": True, "session": self._session_id}, 20.0, "list_windows",
             lambda out: not _sorted_windows(out),
-            "cua-driver list_windows returned no windows over MCP; re-fetching via CLI transport"))
+            "cua-driver list_windows returned no windows over MCP; retrying observation"))
 
     def _match_windows_for_app(self, windows: list[dict[str, Any]], app: str) -> list[dict[str, Any]]:
         """Resolve ``app=``: exact window names, then exact list_apps aliases (Linux ``list_windows`` can
@@ -283,11 +282,11 @@ class _CaptureMixin:
             gws_out = self._call_capture_tool("get_window_state", args)
             (png_b64, image_mime_type), (_, window_title) = _image_from_tool_result(gws_out), _tree_and_title(gws_out)
         if not png_b64:
-            cli_out = self._cli_refetch(
+            retry = self._refetch(
                 "get_window_state", args, 30.0, "vision screenshot",
-                "cua-driver vision capture returned no image over MCP (window_id=%s); re-fetching via CLI transport",
+                "cua-driver vision capture returned no image over MCP (window_id=%s); retrying observation",
                 self._active_window_id) or {}
-            png_b64, image_mime_type = _image_from_tool_result(cli_out)
+            png_b64, image_mime_type = _image_from_tool_result(retry)
         return png_b64, image_mime_type, [], window_title
 
     def _capture_window_state(self, mode: str) -> tuple[Optional[str], Optional[str], list[UIElement], str]:
@@ -299,8 +298,8 @@ class _CaptureMixin:
             args["include_screenshot"] = False
         gws_out = self._fetch_or_refetch(
             "get_window_state", args, 30.0, "get_window_state", _gws_is_empty,
-            "cua-driver get_window_state returned an empty result over MCP (pid=%s window_id=%s); re-fetching via CLI "
-            "transport", self._active_pid, self._active_window_id)
+            "cua-driver get_window_state returned an empty result over MCP (pid=%s window_id=%s); retrying observation",
+            self._active_pid, self._active_window_id)
         tree, window_title = _tree_and_title(gws_out)
         # Prefer the canonical structuredContent.elements (real frames); the markdown regex fallback yields
         # (0,0,0,0) bounds.

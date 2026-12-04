@@ -347,6 +347,11 @@ image capture requires inline output. Window captures in accessibility mode
 request only the tree on drivers that advertise this option. For accessibility
 elements on the desktop shell, use `app="desktop"`.
 
+When the desktop runs inside the terminal sandbox, observations and retries
+use the sandbox's MCP connection. Reconnecting uses the same launch target.
+If the sandbox cannot provide a frame, capture fails there. This placement
+currently supports the standard driver permission mode only.
+
 ### Whole screen vs. desktop surface
 
 "Screenshot my screen" captures **everything currently displayed** — a

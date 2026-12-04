@@ -201,6 +201,17 @@ class _CuaDriverSession:
         self._declared_session_id: Optional[str] = None
         self._transport_generation, self._transport_reset_callback = 0, None
 
+    def bind_screen_placement(self) -> bool:
+        """Resolve placement in the caller's profile before starting the bridge thread."""
+        if not hasattr(self, "_sandbox_invocation"):
+            from tools.computer_use import cua_backend as _cb
+
+            invocation = _cb.sandbox_mcp_invocation()
+            if invocation is not None and self._embedded_daemon is not None:
+                raise RuntimeError("The terminal sandbox supports only the standard cua-driver permission mode.")
+            self._sandbox_invocation = invocation
+        return self._sandbox_invocation is not None
+
     async def _lifecycle_coro(self) -> None:
         """Owns the stdio MCP contexts: open, signal ready, block on shutdown, clean up — all in one task."""
         import time as _time
@@ -216,14 +227,19 @@ class _CuaDriverSession:
         # reports HOW FAR it got instead of an opaque "never reached ready".
         self._startup_phase = "binary-check"
         try:
-            driver_cmd = _driver.resolve_cua_driver_cmd()
-            if not driver_cmd and _cb.sandbox_mcp_invocation() is None:
-                raise RuntimeError(_driver.cua_driver_install_hint())
             self._startup_phase = "manifest-discovery"
             daemon = self._embedded_daemon
-            (command, args), child_env = (
-                (daemon.proxy_invocation(), daemon.child_env()) if daemon is not None
-                else _cb.sandbox_mcp_invocation() or (_driver._resolve_mcp_invocation(driver_cmd), _cb.cua_driver_child_env()))
+            if self._sandbox_invocation is not None:
+                (command, args), child_env = self._sandbox_invocation
+            elif daemon is not None:
+                command, args = daemon.proxy_invocation()
+                child_env = daemon.child_env()
+            else:
+                driver_cmd = _driver.resolve_cua_driver_cmd()
+                if not driver_cmd:
+                    raise RuntimeError(_driver.cua_driver_install_hint())
+                command, args = _driver._resolve_mcp_invocation(driver_cmd)
+                child_env = _cb.cua_driver_child_env()
             _t_manifest = _time.monotonic()
             # Telemetry policy first (default: disabled), then strip Hermes secrets.
             params = StdioServerParameters(command=command, args=args, env=_sanitize_subprocess_env(child_env))
@@ -276,6 +292,7 @@ class _CuaDriverSession:
     def start(self) -> None:
         with self._lock:
             if not self._started:
+                self.bind_screen_placement()
                 self._bridge.start()
                 self._start_lifecycle_locked()
                 self._started = True
@@ -441,6 +458,18 @@ class _CuaDriverSession:
         if getattr(self, "_declared_session_id", None):
             self._redeclare_session(timeout, "cua-driver public session label %s could not be restored: %s")
 
+    def refetch_observation(self, name: str, args: dict[str, Any], timeout: float) -> dict[str, Any]:
+        """Retry a read against the bound desktop. The local CLI only serves host desktops."""
+        if name not in self._TRANSPORT_REPLAY_SAFE_TOOLS:
+            raise ValueError(f"Cannot retry {name} as an observation")
+        if self._sandbox_invocation is None:
+            return self._call_tool_via_cli(name, args, timeout)
+        try:
+            return self._bridge.run(self._call_tool_async(name, args), timeout=timeout)
+        except concurrent.futures.TimeoutError:
+            self._timeout_suspect = True
+            raise RuntimeError(f"Sandbox observation {name} timed out") from None
+
     def _call_tool_via_cli(self, name: str, args: dict[str, Any], timeout: float) -> dict[str, Any]:
         """Fallback transport: ``cua-driver call <tool> <json>`` subprocess. The MCP stdio bridge can persistently
         fail heavy calls (``get_window_state``) with EAGAIN while the plain CLI, on its own daemon socket, keeps
@@ -489,9 +518,9 @@ class _CuaDriverSession:
                 if name not in self._TRANSPORT_REPLAY_SAFE_TOOLS:
                     self._notify_transport_reset()
                     return _outcome_unknown(name, e, "transport_outcome_unknown")
-                logger.warning("cua-driver MCP transport failed on %s (%s); "
-                               "falling back to CLI transport", name, e)
-                return self._call_tool_via_cli(name, args, timeout)
+                logger.warning("cua-driver MCP transport failed on %s (%s); retrying observation",
+                               name, type(e).__name__)
+                return self.refetch_observation(name, args, timeout)
             if not self._is_closed_session_error(e):
                 raise
             self._recreate_session(name, timeout, "cua-driver MCP session closed during %s; reconnecting once")
