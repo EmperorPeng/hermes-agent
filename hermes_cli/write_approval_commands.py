@@ -178,6 +178,9 @@ def _review(subsystem, rest, memory_store, reviewer, review_limit):
                 return "The memory target is unavailable."
             path, base = memory_store.review_target(target)
             paths, preview = [path], ""
+            if target == "user" and rec.get("origin") == "background_review":
+                preview = ("\n\nThis conversation review proposes a change to your standing profile. "
+                           f"If it applies only to the original task, use /memory reject {rec['id']}.")
         else:
             from tools.skill_manager_tool import staged_skill_scope
             with staged_skill_scope(payload) as (base, paths):
