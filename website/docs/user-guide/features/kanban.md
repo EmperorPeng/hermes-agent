@@ -298,6 +298,36 @@ signature covers these fields and digests of the underlying observations, replie
 payloads and receipts. If the case changes while the operator reviews it, obtain a fresh
 proposal. Use `support-status` on the same board and tenant for the investigation history.
 
+### Local suggestions for personal work
+
+Run `hermes kanban work-attention` to see which tracked commitments need attention and why.
+It uses the active board, current profile and optional `--tenant`. Each suggestion identifies
+its card and deadline or approval request. It includes a Korean explanation, the estimated
+effort, and the reason delivery is deferred where applicable. Only open commitments with a
+linked source qualify.
+
+```sh
+hermes kanban work-presence meeting --tenant sales --until 2026-12-04T15:00:00+09:00
+hermes kanban work-attention --tenant sales --watch
+hermes kanban work-feedback TASK_ID SUGGESTION_KEY poor-timing --tenant sales --until 2026-12-04T16:00:00+09:00
+```
+
+The watch prints one JSON line per suggestion to the local terminal. It checks the board
+change counter and time boundaries for deadlines, available time, presence and snoozes.
+Meetings and absences defer alerts. Focus mode admits only the highest-importance tasks
+that are overdue or lack enough time. Use `work-presence available` to clear the override.
+Presence comes from your explicit setting. This mode uses no model or screen capture.
+Stop the watch with Ctrl+C. A Hermes pause or fleet stop also ends the watch.
+
+The default upcoming window is 24 hours, with a 15-minute gap between alerts. Adjust these
+with `--hours` and `--gap-minutes`. The board-change check defaults to 30 seconds
+(`--interval`). These are operating defaults. Existing deadlines and approval decisions
+remain on the card. Use `dismiss`, `useful` or `used` to silence the same suggestion, or
+`snooze` / `poor-timing` with an expiry to see it again. A changed deadline or a fresh
+approval request gets a new key. Without feedback, a change in deadline risk can prompt a
+new alert. The watch records a presentation after stdout flushes. A crash before its
+database commit can repeat that line with the same key.
+
 ## Core concepts
 
 - **Board** — a standalone queue of tasks with its own SQLite DB, workspaces
