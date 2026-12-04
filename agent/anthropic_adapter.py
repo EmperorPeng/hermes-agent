@@ -491,6 +491,18 @@ def _new_sdk_client(sdk, kwargs: dict[str, Any], headers: dict[str, str], route:
     merged.update(_custom_provider_extra_headers(route or kwargs.get("base_url")))
     if merged:
         kwargs["default_headers"] = merged
+    from agent.adele_model_policy import ModelRouteDenied, model_http_boundary
+
+    boundary = model_http_boundary(kwargs.get("base_url"))
+    if boundary is not None and boundary.loopback:
+        if "http_client" in kwargs:
+            raise ModelRouteDenied("Adèle blocked a custom HTTP client on a local Messages route")
+        from agent.process_bootstrap import build_keepalive_http_client
+        from agent.ssl_verify import resolve_httpx_verify
+
+        base_url = kwargs["base_url"]
+        kwargs["http_client"] = build_keepalive_http_client(
+            base_url, verify=resolve_httpx_verify(base_url=base_url))
     return sdk.Anthropic(**kwargs)
 
 

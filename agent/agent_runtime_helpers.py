@@ -1469,6 +1469,7 @@ def _ensure_route_client_headers(client_kwargs: dict, provider: str) -> None:
 
 
 def create_openai_client(agent, client_kwargs: dict, *, reason: str, shared: bool) -> Any:
+    from agent.adele_model_policy import ModelRouteDenied, model_http_boundary
     from agent.auxiliary_client import (
         _to_openai_base_url,
         _validate_base_url,
@@ -1509,18 +1510,22 @@ def create_openai_client(agent, client_kwargs: dict, *, reason: str, shared: boo
         return build_moa_facade(agent, getattr(agent, "model", None) or "default")
     ssl_ca_cert = client_kwargs.pop("ssl_ca_cert", None)
     ssl_verify_cfg = client_kwargs.pop("ssl_verify", None)
+    boundary = model_http_boundary(client_kwargs.get("base_url"))
     httpx_verify = resolve_httpx_verify(
         ca_bundle=ssl_ca_cert, ssl_verify=ssl_verify_cfg,
         base_url=str(client_kwargs.get("base_url", "")),
     )
-    _validate_proxy_env_urls()
+    if boundary is None:
+        _validate_proxy_env_urls()
+    elif "http_client" in client_kwargs:
+        raise ModelRouteDenied("Adèle blocked a custom HTTP client on an approved model route")
     _validate_base_url(client_kwargs.get("base_url"))
     # Provider-supplied client (registration seam): a provider whose wire protocol is not
     # OpenAI-over-HTTP supplies its own client from ProviderProfile.create_client(). Consulted
     # before the built-in ladder so a profile registered from ~/.hermes/plugins/ or a pip entry
     # point can ship a transport without editing this function (what makes an out-of-tree ACP
     # provider possible). None (the default) falls through, so existing providers are unaffected.
-    provider_client = _provider_supplied_client(agent, client_kwargs)
+    provider_client = _provider_supplied_client(agent, client_kwargs) if boundary is None else None
     if provider_client is not None:
         _ra().logger.info(
             "%s client created from provider profile (%s, shared=%s) %s",
@@ -1555,6 +1560,8 @@ def create_openai_client(agent, client_kwargs: dict, *, reason: str, shared: boo
         keepalive_http = agent._build_keepalive_http_client(client_kwargs.get("base_url", ""), verify=httpx_verify)
         if keepalive_http is not None:
             client_kwargs["http_client"] = keepalive_http
+        elif boundary is not None:
+            raise ModelRouteDenied("Adèle could not establish the primary model HTTP boundary")
     # Retries belong to the outer conversation loop (honors Retry-After); SDK retries would
     # double-retry inside it. auxiliary_client keeps SDK retries as it isn't wrapped.
     # Delegate all rate-limit / 5xx retry to hermes's outer conversation loop, which honors Retry-After and

@@ -128,7 +128,7 @@ def aux_probe_mode():
         _aux_probe_state.active = prev
 
 
-from agent.adele_model_policy import require_auxiliary_client
+from agent.adele_model_policy import ModelRouteDenied, model_http_boundary, require_auxiliary_client
 from agent.credential_pool import load_pool
 from agent.credential_pool_model_cooldowns import pool_failure_reason
 from agent.credential_pool_plugin import external_process_client_credentials, main_pool_row
@@ -175,14 +175,15 @@ _WARNED_KEEPALIVE_IMPORT_SKEW = False
 
 
 def _openai_http_client_kwargs(base_url: Optional[str], *, async_mode: bool = False) -> dict[str, Any]:
-    """Inject keepalive httpx client with env-only proxy (not macOS system proxy)."""
+    """Inject keepalive HTTP with the Adèle boundary on approved model routes."""
     try:
         from agent.process_bootstrap import build_keepalive_http_client
         client = build_keepalive_http_client(
             str(base_url or ""), async_mode=async_mode, verify=_resolve_aux_verify(base_url))
     except (ImportError, AttributeError):
-        # Version-skewed install (Desktop runtime lagging a git tree) lacks this helper:
-        # degrade to the SDK default httpx client rather than kill the job; warn once.
+        if model_http_boundary(base_url) is not None:
+            raise ModelRouteDenied("Adèle could not establish the auxiliary model HTTP boundary") from None
+        # A version-skewed install can fall back to the SDK default outside the approved model routes.
         global _WARNED_KEEPALIVE_IMPORT_SKEW
         if not _WARNED_KEEPALIVE_IMPORT_SKEW:
             _WARNED_KEEPALIVE_IMPORT_SKEW = True
@@ -192,6 +193,8 @@ def _openai_http_client_kwargs(base_url: Optional[str], *, async_mode: bool = Fa
                 "back to the SDK default HTTP client. Run `hermes update` (or "
                 "reinstall the Desktop app) to resync the runtime.")
         client = None
+    if client is None and model_http_boundary(base_url) is not None:
+        raise ModelRouteDenied("Adèle could not establish the auxiliary model HTTP boundary")
     return {"http_client": client} if client is not None else {}
 
 
@@ -199,6 +202,8 @@ def _create_openai_client(*, api_key: str, base_url: str, **kwargs: Any) -> Any:
     if _aux_probe_active():
         # Availability probe: resolved credentials/base_url are the answer.
         return _AuxProbeClientStub(api_key=api_key, base_url=base_url)
+    if "http_client" in kwargs and model_http_boundary(base_url) is not None:
+        raise ModelRouteDenied("Adèle blocked a custom auxiliary HTTP client on an approved model route")
     kwargs = {**_openai_http_client_kwargs(base_url), **kwargs}
     _apply_required_codex_headers(kwargs, access_token=api_key, base_url=base_url)
     # Hermes owns aux retry/fallback policy; the SDK default (max_retries=2) would triple

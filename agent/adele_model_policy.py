@@ -7,11 +7,18 @@ credentials, quota, and tool/plugin calls need independent enforcement.
 from __future__ import annotations
 
 import ipaddress
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
 _LOCAL_PROVIDERS = frozenset({
     "custom", "local", "ollama", "vllm", "llamacpp", "llama.cpp", "llama-cpp", "lmstudio",
+})
+CODEX_MODEL_BASE_URL = "https://chatgpt.com/backend-api/codex"
+_CODEX_MODEL_REQUESTS = frozenset({
+    ("POST", b"/backend-api/codex/responses"),
+    ("POST", b"/backend-api/codex/responses/compact"),
+    ("GET", b"/backend-api/codex/models"),
 })
 
 
@@ -25,7 +32,8 @@ def _is_loopback_endpoint(value: Any) -> bool:
     try:
         url = urlsplit(value.strip())
         host = (url.hostname or "").lower()
-        if url.scheme.lower() not in {"http", "https"} or url.username or url.password:
+        if (url.scheme.lower() not in {"http", "https"}
+                or url.username is not None or url.password is not None or "%" in host):
             return False
         if url.port is not None and not 1 <= url.port <= 65535:
             return False
@@ -34,6 +42,59 @@ def _is_loopback_endpoint(value: Any) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+@dataclass(frozen=True)
+class ModelHttpBoundary:
+    scheme: str
+    host: str
+    port: int
+    loopback: bool
+
+    def require_request(self, request: Any) -> None:
+        """Check the wire request, including any redirect or SDK retry."""
+        url = request.url
+        default_port = 443 if url.scheme == "https" else 80
+        port = url.port if url.port is not None else default_port
+        if (url.scheme, url.host, port) != (self.scheme, self.host, self.port):
+            raise ModelRouteDenied("Adèle blocked a model request outside its approved HTTP origin")
+        authority = f"[{self.host}]" if ":" in self.host else self.host
+        host_headers = request.headers.get_list("host")
+        allowed_hosts = {f"{authority}:{port}"}
+        if port == default_port:
+            allowed_hosts.add(authority)
+        if (url.username or url.password or "proxy-authorization" in request.headers
+                or len(host_headers) != 1 or host_headers[0].lower() not in allowed_hosts
+                or request.extensions.get("sni_hostname") not in (None, self.host)):
+            raise ModelRouteDenied("Adèle blocked conflicting host, proxy, or TLS identity on a model request")
+        if not self.loopback and (request.method, url.raw_path) not in _CODEX_MODEL_REQUESTS:
+            raise ModelRouteDenied("Adèle blocked an HTTP operation outside the approved Codex model paths")
+
+    async def require_async_request(self, request: Any) -> None:
+        self.require_request(request)
+
+
+def model_http_boundary(base_url: Any) -> ModelHttpBoundary | None:
+    """Describe SDK destinations that can use direct, route-bound HTTP."""
+    if not isinstance(base_url, str):
+        return None
+    if base_url.strip().rstrip("/") == CODEX_MODEL_BASE_URL:
+        return ModelHttpBoundary("https", "chatgpt.com", 443, False)
+    if _is_loopback_endpoint(base_url):
+        url = urlsplit(base_url.strip())
+        return ModelHttpBoundary(url.scheme, url.hostname or "", url.port or (443 if url.scheme == "https" else 80), True)
+    return None
+
+
+def require_bound_sdk_http_client(client: Any, base_url: Any) -> None:
+    """Require the boundary on SDK clients that expose an HTTPX transport."""
+    from httpx import AsyncClient, Client
+
+    http = getattr(client, "_client", None)
+    if isinstance(http, (Client, AsyncClient)):
+        boundary = model_http_boundary(base_url)
+        if boundary is None or getattr(http, "_adele_model_boundary", None) != boundary:
+            raise ModelRouteDenied("Adèle blocked a model SDK client without its approved HTTP boundary")
 
 
 def fallback_candidate_allowed(entry: Any) -> bool:
@@ -56,7 +117,7 @@ def fallback_candidate_allowed(entry: Any) -> bool:
         return True
     if not isinstance(base_url, str):
         return False
-    return base_url.strip().rstrip("/") == "https://chatgpt.com/backend-api/codex"
+    return base_url.strip().rstrip("/") == CODEX_MODEL_BASE_URL
 
 
 def require_primary_route(provider: Any, base_url: Any, api_mode: Any) -> None:
@@ -71,7 +132,7 @@ def require_primary_route(provider: Any, base_url: Any, api_mode: Any) -> None:
         if _is_loopback_endpoint(base_url):
             return
     elif name == "openai-codex" and mode == "codex_responses":
-        if isinstance(base_url, str) and base_url.strip().rstrip("/") == "https://chatgpt.com/backend-api/codex":
+        if isinstance(base_url, str) and base_url.strip().rstrip("/") == CODEX_MODEL_BASE_URL:
             return
     raise ModelRouteDenied("Adèle blocked an unapproved primary model route; check provider and endpoint")
 
@@ -83,13 +144,14 @@ def require_primary_client(provider: Any, base_url: Any, api_mode: Any, client: 
     actual = str(getattr(client, "base_url", "") or "").strip().rstrip("/")
     if not actual or actual != expected:
         raise ModelRouteDenied("Adèle blocked a primary client with an inconsistent endpoint")
+    require_bound_sdk_http_client(client, actual)
 
 
 def require_auxiliary_client(client: Any, *, codex_client: bool) -> None:
     """Check the resolved auxiliary client, including a wrapped client's URL.
 
-    A loopback service can itself forward requests; socket, proxy, credentials,
-    quota, and calls that bypass the auxiliary dispatcher still need controls.
+    A loopback service can itself forward requests. Credentials, quota, and
+    independent tool and plugin calls still need controls.
     """
     base_url = str(getattr(client, "base_url", "") or "").strip().rstrip("/")
     wrapped = getattr(client, "_real_client", None)
@@ -97,9 +159,8 @@ def require_auxiliary_client(client: Any, *, codex_client: bool) -> None:
         inner_url = str(getattr(wrapped, "base_url", "") or "").strip().rstrip("/")
         if inner_url != base_url:
             raise ModelRouteDenied("Adèle blocked an auxiliary client with inconsistent endpoints")
-    if _is_loopback_endpoint(base_url):
-        return
-    if codex_client and base_url == "https://chatgpt.com/backend-api/codex":
+    if _is_loopback_endpoint(base_url) or (codex_client and base_url == CODEX_MODEL_BASE_URL):
+        require_bound_sdk_http_client(wrapped if wrapped is not None else client, base_url)
         return
     raise ModelRouteDenied("Adèle blocked an unapproved auxiliary model route")
 

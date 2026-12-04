@@ -16,7 +16,7 @@ import time
 from typing import Any, Dict, Optional
 
 from agent.api_error_summary import is_provider_stream_parse_error
-from agent.error_classifier import RETRYABLE_CLIENT_REASONS, FailoverReason, classify_api_error
+from agent.error_classifier import RETRYABLE_CLIENT_REASONS, FailoverReason, classify_api_error, model_route_denial
 from agent.route_verdicts import route_visit
 from agent.turn_overflow import recover_from_overflow
 from agent.turn_failure_copy import _NONRETRYABLE_LABELS
@@ -80,6 +80,15 @@ def handle_api_error(
         thinking_spinner = None
     if agent.thinking_callback:
         agent.thinking_callback("")
+
+    denial = model_route_denial(api_error)
+    if denial is not None and not agent._interrupt_requested:
+        detail = str(denial)
+        return _verdict("return", {
+            "final_response": detail, "messages": messages, "api_calls": api_call_count,
+            "completed": False, "failed": True, "error": detail,
+            "failure_reason": FailoverReason.model_route_denied.value, "failure_retryable": False,
+        })
 
     _recovered, active_system_prompt = recover_before_classification(
         agent, api_error, messages=messages, api_messages=api_messages, api_kwargs=api_kwargs,

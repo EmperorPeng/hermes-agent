@@ -54,6 +54,7 @@ class FailoverReason(enum.Enum):
     model_not_found = "model_not_found"  # 404 or invalid model — fallback to different model
     provider_policy_blocked = "provider_policy_blocked"  # Aggregator account data/privacy policy excluded the only endpoint
     data_policy_denied = "data_policy_denied"  # Context holds a connector result needing a no-training model; none serves it
+    model_route_denied = "model_route_denied"  # Local destination policy denied dispatch
     content_policy_blocked = "content_policy_blocked"  # Provider safety filter rejected this prompt — deterministic per-request, don't retry unchanged
     guardrail_blocked = "guardrail_blocked"  # Provider-side prompt-injection guardrail (OpenRouter Guardrails) rejected the request payload — account setting, not the key
     model_entitlement = "model_entitlement"  # This account cannot use the requested model — rotate credential (model-scoped), else fall back
@@ -77,7 +78,7 @@ class FailoverReason(enum.Enum):
 TRANSIENT_REASONS = frozenset({FailoverReason.timeout, FailoverReason.overloaded, FailoverReason.server_error})
 # A refusal of the request's content or data policy: no resend, field strip or quota reading changes it.
 POLICY_REFUSAL_REASONS = frozenset({FailoverReason.data_policy_denied, FailoverReason.content_policy_blocked,
-                                    FailoverReason.guardrail_blocked})
+                                    FailoverReason.guardrail_blocked, FailoverReason.model_route_denied})
 
 
 @dataclass
@@ -1209,6 +1210,13 @@ _STAGES: Sequence[Callable[[_Ctx], Optional[Verdict]]] = (
 )
 
 
+def model_route_denial(error: Exception) -> Optional[Exception]:
+    """Recover an Adèle refusal wrapped as an SDK connection error."""
+    from agent.adele_model_policy import ModelRouteDenied
+
+    return _from_cause_chain(error, lambda cause: cause if isinstance(cause, ModelRouteDenied) else None, None)
+
+
 def classify_api_error(
     error: Exception, *, provider: str = "", model: str = "",
     approx_tokens: int = 0, context_length: int = 200000, num_messages: int = 0,
@@ -1221,6 +1229,10 @@ def classify_api_error(
     dark-tier 403 on it because that refusal carries no distinguishing message.
     ``api_key`` identifies an anonymous request; a host or fairshare reason alone does not.
     The credential is never included in the returned context."""
+    denial = model_route_denial(error)
+    if denial is not None:
+        return ClassifiedError(FailoverReason.model_route_denied, provider=provider, model=model,
+                               retryable=False, message=str(denial))
     from hermes_cli.anon_auth import is_anonymous_request
     status_code = _extract_status_code(error)
     # Some SDK RateLimitError / AuthenticationError classes set no .status_code; the class names it.

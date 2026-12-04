@@ -9,7 +9,6 @@ runs sync httpx connects through the process-wide Happy Eyeballs racer
 
 from __future__ import annotations
 
-import functools
 import socket
 import sys
 import threading
@@ -268,10 +267,10 @@ def close_shared_transports() -> int:
 
 
 def build_keepalive_http_client(base_url: str = "", *, async_mode: bool = False, verify: Any = True) -> Optional[Any]:
-    """httpx client for OpenAI SDK calls with env-only proxy policy (None on failure).
+    """Build a keepalive SDK client, with direct route-bound HTTP for Adèle destinations.
 
-    Explicit no-proxy mounts disable httpx's ``trust_env`` path so macOS system
-    proxies (which omit the ExceptionsList) are never applied. ``keepalive_expiry``
+    Other destinations retain the env-only proxy policy. Explicit mounts keep Mac
+    system proxies, which omit the ExceptionsList, out of direct connections. ``keepalive_expiry``
     reaps idle connections before reverse proxies' 30-60 s timeouts (a custom
     socket_options transport broke streaming and stripped TCP_NODELAY). ``verify``
     goes on the client AND the mounts, since a mounted transport owns its SSL context.
@@ -285,9 +284,15 @@ def build_keepalive_http_client(base_url: str = "", *, async_mode: bool = False,
     See #12952, #54049.
     See #10933.
     """
+    from agent.adele_model_policy import ModelRouteDenied, model_http_boundary
+    from agent.adele_model_network import pin_loopback_transport
+
+    boundary = model_http_boundary(base_url)
+    if boundary is not None and not boundary.loopback and verify is False:
+        raise ModelRouteDenied("Adèle requires TLS certificate verification for Codex model requests")
     try:
         import httpx
-        proxy = _get_proxy_for_base_url(base_url)
+        proxy = None if boundary is not None else _get_proxy_for_base_url(base_url)
         limits = httpx.Limits(max_keepalive_connections=20, max_connections=100, keepalive_expiry=20.0)
         timeout = httpx.Timeout(connect=15.0, read=None, write=15.0, pool=10.0)  # read=None for SSE streaming
         transport_cls = httpx.AsyncHTTPTransport if async_mode else httpx.HTTPTransport
@@ -296,7 +301,15 @@ def build_keepalive_http_client(base_url: str = "", *, async_mode: bool = False,
         from agent.codex_headers import codex_request_compression_hooks, codex_zstd_replay_client_cls
         hooks = codex_request_compression_hooks(base_url, async_mode=async_mode)
         if hooks:
-            client_cls = functools.partial(codex_zstd_replay_client_cls(async_mode), event_hooks=hooks)
+            client_cls = codex_zstd_replay_client_cls(async_mode)
+        http_options: dict[str, Any] = {}
+        if boundary is not None:
+            hooks = dict(hooks or {})
+            guard = boundary.require_async_request if async_mode else boundary.require_request
+            hooks["request"] = [guard, *hooks.get("request", [])]
+            http_options.update(trust_env=False, follow_redirects=False)
+        if hooks:
+            http_options["event_hooks"] = hooks
         if proxy is None:
             happy_eyeballs = not async_mode and _uses_codex_cloud_transport(base_url)
             # One pool serves every agent in the process, so its ceiling must cover a whole
@@ -307,26 +320,36 @@ def build_keepalive_http_client(base_url: str = "", *, async_mode: bool = False,
             )
 
             def _build_direct():
-                transport = transport_cls(verify=verify, limits=direct_limits)
+                transport = transport_cls(verify=verify, limits=direct_limits, trust_env=boundary is None)
                 # Async transports race natively (anyio happy_eyeballs_delay=0.25).
-                if happy_eyeballs:
+                if boundary is not None and boundary.loopback:
+                    pin_loopback_transport(transport, async_mode=async_mode)
+                elif happy_eyeballs:
                     _enable_happy_eyeballs(transport)
                 return transport
 
             if async_mode:
                 mounts = {"http://": _build_direct(), "https://": _build_direct()}
             else:
-                key = _shared_transport_key(base_url, verify, proxy)
+                key = (*_shared_transport_key(base_url, verify, proxy),
+                       None if boundary is None else boundary.loopback)
                 view_cls = _shared_transport_cls()
                 mounts = {
                     f"{scheme}://": view_cls(_get_shared_transport((scheme, *key), _build_direct))
                     for scheme in ("http", "https")
                 }
-                # Default transport = the https view; otherwise httpx builds a third, never-used
-                # direct transport (pool + SSL context) per client.
-                return client_cls(limits=limits, timeout=timeout, transport=mounts["https://"], mounts=mounts)
-        return client_cls(limits=limits, timeout=timeout, proxy=proxy, mounts=mounts or None, verify=verify)
+            # Default transport = the https view so no separate pool can bypass the boundary.
+            client = client_cls(limits=limits, timeout=timeout, transport=mounts["https://"],
+                                mounts=mounts, **http_options)
+            if boundary is not None:
+                client._adele_model_boundary = boundary
+            return client
+        return client_cls(limits=limits, timeout=timeout, proxy=proxy, verify=verify, **http_options)
+    except ModelRouteDenied:
+        raise
     except Exception:
+        if boundary is not None:
+            raise ModelRouteDenied("Adèle could not initialize the approved model HTTP transport") from None
         return None
 
 
