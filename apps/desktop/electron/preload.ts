@@ -506,7 +506,10 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     }
   },
   revealLogs: () => ipcRenderer.invoke('hermes:logs:reveal'),
-  ...(process.platform === 'win32' ? { readAdeleFleetStatus: () => ipcRenderer.invoke('hermes:adele:fleet-status') } : {}),
+  ...(process.platform === 'win32' ? {
+    readAdeleFleetStatus: () => ipcRenderer.invoke('hermes:adele:fleet-status'),
+    readAdeleStopReceipt: () => ipcRenderer.invoke('hermes:adele:stop-receipt')
+  } : {}),
   getRecentLogs: () => ipcRenderer.invoke('hermes:logs:recent'),
   // Fire-and-forget: persists a renderer error-boundary catch (with component
   // stack) to desktop.log so crashes survive the window (#79428).

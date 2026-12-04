@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -11,6 +11,13 @@ export type AdeleFleetStatus =
   | { state: 'unconfirmed'; code: 'invalid_target' | 'gateway_unconfirmed' }
   | { state: 'available'; fleet: string; distro: string; checkedAt: number; generation: number | null;
       latched: boolean; remaining: Remaining; validUntil: number | null }
+
+export type AdeleStopReceipt =
+  | { state: 'canceled' }
+  | { state: 'unconfigured'; configPath: string }
+  | { state: 'unconfirmed'; code: 'invalid_target' | 'gateway_unconfirmed' | 'invalid_stop_file' |
+      'stop_not_observed' | 'stop_receipt_mismatch' | 'review_key_unavailable' }
+  | { state: 'available'; fleet: string; stopRequestId: string; generation: number; recordedAt: number }
 
 interface Target {
   fleet_id: string
@@ -42,41 +49,68 @@ function targetFrom(value: Partial<Target>): Target {
     gateway_home: value.gateway_home }
 }
 
-async function readTarget(file: string): Promise<Target> {
+async function readLocalJsonText(file: string, limit: number): Promise<string> {
   const handle = await open(file, 'r')
   try {
     const metadata = await handle.stat()
-    if (!metadata.isFile() || metadata.size > 8192) { throw new Error('Invalid target file') }
-    return targetFrom(JSON.parse((await handle.readFile('utf8')).replace(/^\uFEFF/, '')))
+    if (!metadata.isFile() || metadata.size > limit) { throw new Error('Invalid file size') }
+    const data = Buffer.alloc(limit + 1)
+    let size = 0
+    while (size <= limit) {
+      const { bytesRead } = await handle.read(data, size, data.length - size, null)
+      if (!bytesRead) { break }
+      size += bytesRead
+    }
+    if (size > limit) { throw new Error('Invalid file size') }
+    return new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(0, size))
   } finally {
     await handle.close()
   }
 }
 
-export async function readAdeleFleetStatus(userData: string): Promise<AdeleFleetStatus> {
+async function selectedTarget(userData: string): Promise<Target | Extract<AdeleFleetStatus, { state: 'unconfigured' | 'unconfirmed' }>> {
   const file = path.join(userData, 'adele-fleet.json')
-  let target: Target
   try {
-    target = await readTarget(file)
+    return targetFrom(JSON.parse(await readLocalJsonText(file, 8192)))
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT'
       ? { state: 'unconfigured', configPath: file } : { state: 'unconfirmed', code: 'invalid_target' }
   }
+}
+
+async function readControl(target: Target, action: 'status' | 'stop-receipt', args: string[]) {
   const requestId = randomUUID()
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'WSLENV'))
   const wsl = path.join(process.env.SystemRoot || 'C:\\Windows', process.arch === 'ia32' ? 'Sysnative' : 'System32', 'wsl.exe')
+  const argv = ['--distribution', target.distro, '--user', target.user, '--cd', '/', '--exec',
+    target.python, '-I', '-m', 'hermes_cli.adele_control', action, `--fleet-id=${target.fleet_id}`,
+    `--gateway-home=${target.gateway_home}`, `--request-id=${requestId}`, ...args]
+  let output: string
+  let expectedOutcome = 'available'
   try {
-    const { stdout } = await run(wsl, ['--distribution', target.distro, '--user', target.user, '--cd', '/', '--exec',
-      target.python, '-I', '-m', 'hermes_cli.adele_control', 'status', `--fleet-id=${target.fleet_id}`,
-      `--gateway-home=${target.gateway_home}`, `--request-id=${requestId}`],
-    { encoding: 'utf8', timeout: 20_000, maxBuffer: 528384, windowsHide: true, env })
-    const envelope = JSON.parse(stdout)
-    const result = envelope?.result
-    if (envelope?.protocol !== 'adele-control-v1' || envelope.action !== 'status' || envelope.outcome !== 'available' ||
-        envelope.fleet_id !== target.fleet_id || envelope.request_id !== requestId || result?.state !== 'available' ||
-        result.fleet_id !== target.fleet_id || result.request_id !== requestId) {
-      throw new Error('Unconfirmed response')
-    }
+    output = (await run(wsl, argv, { encoding: 'utf8', timeout: 20_000, maxBuffer: 528384, windowsHide: true, env })).stdout
+  } catch (error) {
+    const failure = error as { code?: unknown; stdout?: unknown }
+    if (failure.code !== 1 || typeof failure.stdout !== 'string') { throw new Error('Gateway unavailable') }
+    expectedOutcome = 'unconfirmed'
+    output = failure.stdout
+  }
+  const envelope = JSON.parse(output)
+  if (envelope?.protocol !== 'adele-control-v1' || envelope.action !== action || envelope.outcome !== expectedOutcome ||
+      envelope.fleet_id !== target.fleet_id || envelope.request_id !== requestId) { throw new Error('Unconfirmed response') }
+  if (expectedOutcome === 'available' && (envelope.result?.state !== 'available' ||
+      envelope.result.fleet_id !== target.fleet_id || envelope.result.request_id !== requestId)) {
+    throw new Error('Unconfirmed result')
+  }
+  return envelope
+}
+
+export async function readAdeleFleetStatus(userData: string): Promise<AdeleFleetStatus> {
+  const target = await selectedTarget(userData)
+  if ('state' in target) { return target }
+  try {
+    const { outcome, result } = await readControl(target, 'status', [])
+    if (outcome !== 'available') { throw new Error('Gateway unavailable') }
     const stop = result.stop
     if (stop !== null && (typeof stop?.latched !== 'boolean' || !Number.isSafeInteger(stop.generation) ||
         stop.generation < 1 || typeof stop.authority_epoch !== 'string' || !stop.authority_epoch.trim() ||
@@ -92,6 +126,46 @@ export async function readAdeleFleetStatus(userData: string): Promise<AdeleFleet
       generation: stop?.generation ?? null, latched: stop?.latched ?? false,
       remaining: stop?.latched ? (fresh ? work.state : 'unconfirmed') : 'not_applicable',
       validUntil: fresh ? expiry : null }
+  } catch {
+    return { state: 'unconfirmed', code: 'gateway_unconfirmed' }
+  }
+}
+
+export async function readAdeleStopReceipt(userData: string, file: string): Promise<AdeleStopReceipt> {
+  const target = await selectedTarget(userData)
+  if ('state' in target) { return target }
+  let stopRequestId: string, keyId: string, digest: string
+  try {
+    const raw = await readLocalJsonText(file, 16 * 1024)
+    const original = JSON.parse(raw)
+    // A signed stop is a flat object with exactly five string keys and five
+    // string values. Reject duplicate keys that JSON.parse would discard.
+    if (!original || Object.keys(original).sort().join(',') !== 'fleet_id,key_id,reason,request_id,signature' ||
+        raw.match(/"(?:[^"\\]|\\.)*"/g)?.length !== 10 || original.fleet_id !== target.fleet_id ||
+        !targetName(original.request_id) || !targetName(original.key_id) || typeof original.reason !== 'string' ||
+        [...original.reason].length > 1024 || typeof original.signature !== 'string' ||
+        !/^[A-Za-z0-9+/]{86}==$/.test(original.signature)) { throw new Error('Invalid stop file') }
+    stopRequestId = original.request_id
+    keyId = original.key_id
+    digest = createHash('sha256').update(original.reason, 'utf8').digest('hex')
+  } catch {
+    return { state: 'unconfirmed', code: 'invalid_stop_file' }
+  }
+  try {
+    const { outcome, code, result } = await readControl(target, 'stop-receipt',
+      [`--key-id=${keyId}`, `--stop-request-id=${stopRequestId}`, `--reason-sha256=${digest}`])
+    if (outcome === 'unconfirmed') {
+      if (code === 'stop_not_observed' || code === 'stop_receipt_mismatch' || code === 'review_key_unavailable') {
+        return { state: 'unconfirmed', code }
+      }
+      throw new Error('Gateway unavailable')
+    }
+    const recorded = result.recorded_stop
+    const recordedAt = Date.parse(recorded?.engaged_at)
+    if (result.stop_request_id !== stopRequestId || result.key_id !== keyId || result.reason_sha256 !== digest ||
+        recorded?.latched !== true || !Number.isSafeInteger(recorded.generation) || recorded.generation < 1 ||
+        !Number.isFinite(recordedAt)) { throw new Error('Unconfirmed receipt') }
+    return { state: 'available', fleet: target.fleet_id, stopRequestId, generation: recorded.generation, recordedAt }
   } catch {
     return { state: 'unconfirmed', code: 'gateway_unconfirmed' }
   }
