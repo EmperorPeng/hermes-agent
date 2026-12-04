@@ -52,12 +52,19 @@ def _publish(path: Path, data: bytes) -> None:
             staged.unlink(missing_ok=True)
 
 
-def save_document(conn, task_id: str, directory: str) -> dict:
-    folder = Path(directory).expanduser().resolve(strict=True)
-    if not folder.is_dir():
-        raise ValueError("Choose an existing project directory")
+def save_document(conn, task_id: str, directory: str | None, *, project_route: bool = False) -> dict:
+    if bool(directory) == project_route:
+        raise ValueError("Choose either an existing directory or --project-route")
     with kb.write_txn(conn):
-        _, binding, metadata = _approved_review(conn, task_id, CONTRACT)
+        row, binding, metadata = _approved_review(conn, task_id, CONTRACT)
+        filing = metadata["document_versions"].get("filing")
+        if project_route:
+            from hermes_cli.kanban_document_filing import project_directory
+            folder = project_directory(filing, row["tenant"])
+        else:
+            folder = Path(directory).expanduser().resolve(strict=True)
+            if not folder.is_dir():
+                raise ValueError("Choose an existing project directory")
         expected = metadata["document_versions"]["output"]
         current, size, data = _attachment_version(conn, _task_directory(conn, task_id),
                                                   expected["attachment_id"], output=True)
@@ -74,6 +81,8 @@ def save_document(conn, task_id: str, directory: str) -> dict:
         if existing:
             return json.loads(existing[0])
         receipt = {**binding, "output": expected, "uri": uri}
+        if filing:
+            receipt["filing"] = filing
         kb._append_event(conn, task_id, "document_saved", receipt)
         return receipt
 

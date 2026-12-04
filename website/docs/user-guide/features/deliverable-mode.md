@@ -308,6 +308,27 @@ submitted SHA-256 values. It returns JSON with the review run, any recorded appr
 and each file's current status. The command exits with a nonzero status if a file changed or
 could not be reopened. Pass `--review-event ID` to inspect an earlier handoff.
 
+To file approved documents by customer, project and document type, include
+`"filing": {"customer": "Contoso", "project": "Renewal", "document_type": "proposal"}`
+in the plan's `metadata.document`. Production inherits this classification and the plan's tenant.
+For a standalone production card, provide the classification in its own review.
+In the operator profile's `config.yaml`, map the classification to an existing directory:
+
+```yaml
+kanban:
+  document_routes:
+    - tenant: sales
+      customer: Contoso
+      project: Renewal
+      document_type: proposal
+      directory: 'C:\Projects\Contoso\Renewal\Proposals'
+```
+
+Use `tenant: null` for a card without a tenant. Run
+`hermes kanban save-document TASK_ID --project-route` after approval. Exactly one route
+must match all four values. A locally synced OneDrive or SharePoint project folder can be used
+if it is accessible to the Hermes host. The receipt confirms the local file and lists its URI.
+
 After signed completion, run `hermes kanban save-document TASK_ID DIRECTORY` to place the reviewed
 DOCX in an existing project folder under its attachment filename. Hermes reopens the board copy,
 compares it with the approved version, and checks the saved bytes before returning a JSON receipt

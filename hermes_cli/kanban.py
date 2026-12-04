@@ -1178,7 +1178,7 @@ def _cmd_save_document(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_document_storage import save_document
 
     with kbc.connect_closing() as conn:
-        receipt = save_document(conn, args.task_id, args.directory)
+        receipt = save_document(conn, args.task_id, args.directory, project_route=args.project_route)
     _print_json(receipt, ascii=True)
     return 0
 
