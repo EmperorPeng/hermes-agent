@@ -42,17 +42,26 @@ def history(conn, task_id):
         "SELECT e.id, e.kind, e.created_at, e.payload, e.run_id, r.metadata FROM task_events e "
         "LEFT JOIN task_runs r ON e.kind='review_requested' AND r.task_id=e.task_id AND r.id=e.run_id "
         "WHERE e.task_id=? AND e.kind IN ('document_draft_recorded','review_requested',"
-        "'operator_completion_approved','document_saved') ORDER BY e.id", (task_id,),
+        "'document_quality_decided','operator_completion_approved','document_saved') ORDER BY e.id", (task_id,),
     )
     for event, kind, created, payload, run, metadata in rows:
         if kind == "document_draft_recorded":
             versions.append({"stage": "draft", "event_id": event, "created_at": created,
                              "output": json.loads(payload)})
         elif kind == "review_requested":
-            output = (json.loads(metadata or "{}").get("document_versions") or {}).get("output")
+            manifest = json.loads(metadata or "{}").get("document_versions") or {}
+            output = manifest.get("output")
             if output:
                 reviews[event] = (run, output)
-                versions.append({"stage": "review", "event_id": event, "created_at": created, "output": output})
+                versions.append({"stage": "review", "event_id": event, "created_at": created, "output": output,
+                                 **({"self_review": manifest["self_review"]} if "self_review" in manifest else {})})
+        elif kind == "document_quality_decided":
+            receipt = json.loads(payload)
+            review_id = receipt["review_event_id"]
+            if review_id in reviews and reviews[review_id][0] == run:
+                versions.append({"stage": "independent_review", "event_id": event, "created_at": created,
+                                 "review_event_id": review_id, "verdict": receipt["verdict"],
+                                 "findings": receipt["findings"], "quality_task_id": receipt["quality_task_id"]})
         elif kind == "operator_completion_approved":
             review_id = json.loads(payload or "{}").get("review_event")
             review = reviews.get(review_id)

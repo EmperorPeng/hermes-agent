@@ -384,6 +384,14 @@ the recipe records that tool and its host requirement. The production card inher
 signed selection. Inspect `document-status` for the planned tools and reasons and the
 separate render receipt for the submitted result.
 
+For a new standard plan the producer reopens the output and reports
+`metadata.document.self_review` with the submitted DOCX's `output_sha256` and three lists.
+`checks` records concrete observations, `changes` describes revisions since the last
+handoff, and `remaining_issues` identifies what the operator should consider before signing.
+Use an empty list if there are no changes or issues to report. The report is bound to the
+output version. On important customer work, the independent reviewer's verdict and findings
+also appear in `document-history` beside the submission they assessed.
+
 After signed completion, run `hermes kanban save-document TASK_ID DIRECTORY` to place the reviewed
 DOCX in an existing project folder under its attachment filename. Hermes reopens the board copy,
 compares it with the approved version, and checks the saved bytes before returning a JSON receipt
