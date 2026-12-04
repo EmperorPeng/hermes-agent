@@ -976,6 +976,13 @@ CREATE TABLE IF NOT EXISTS task_support_crm_updates (
     payload TEXT NOT NULL, state TEXT NOT NULL, remote_record TEXT, receipt TEXT,
     PRIMARY KEY(task_id, version)
 );
+CREATE TABLE IF NOT EXISTS task_support_crm_corrections (
+    task_id TEXT NOT NULL,
+    correction_key TEXT NOT NULL,
+    request_digest TEXT NOT NULL,
+    receipt TEXT NOT NULL,
+    PRIMARY KEY(task_id,correction_key)
+);
 CREATE INDEX IF NOT EXISTS idx_commitments_owner ON task_commitments(owner, due_at);
 CREATE TABLE IF NOT EXISTS work_attention_presence (
     owner TEXT NOT NULL, tenant TEXT NOT NULL, mode TEXT NOT NULL, until_at INTEGER,
