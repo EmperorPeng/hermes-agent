@@ -110,6 +110,21 @@ hermes kanban request-review PLAN_ID --summary "Write a two-page report for oper
   --metadata '{"document":{"source_attachment_ids":[1],"template_attachment_id":2}}'
 ```
 
+For files in a local project folder (including a locally synchronized OneDrive or SharePoint
+folder), you can locate and capture a reference before submitting the plan:
+
+```sh
+hermes kanban find-document-sources "/projects/operations" "quarterly brief"
+hermes kanban import-document-source PLAN_ID "/projects/operations" "Quarterly/brief.pdf"
+```
+
+Search matches all query words in the relative path and reports file size and modification time.
+It skips hidden entries and linked directories. Import reads the selected file, applies attachment
+privacy checks, and returns its attachment ID, original file URI, byte size, and SHA-256. Use
+that ID for a source or template in the plan metadata. Importing a newer version creates another
+attachment. Repeating an import of an intact copy reuses its ID. The signed handoff includes
+the source receipt. Production uses the captured board copy if the original project file later changes.
+
 The operator inspects the plan with `hermes kanban completion-review PLAN_ID --fleet-id FLEET --key-id KEY`
 and submits the signed decision with `hermes kanban approve-completion PLAN_ID` on standard input.
 Then run `hermes kanban start-document PLAN_ID --assignee PROFILE` with a worker profile from your board.

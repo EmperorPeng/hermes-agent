@@ -68,6 +68,25 @@ def _task_directory(conn, task_id):
     return kb.attachments_root().resolve() / task_id
 
 
+def read_version_bytes(path: Path) -> bytes:
+    """Capture one bounded regular file and check that its identity and contents stayed stable during the read."""
+    from hermes_cli import kanban_db as kb
+    if path.resolve(strict=True) != path:
+        raise ValueError("Expected a file at its original location")
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        initial = os.fstat(stream.fileno())
+        size = initial.st_size
+        if not stat.S_ISREG(initial.st_mode) or not 0 <= size <= kb.KANBAN_ATTACHMENT_MAX_BYTES:
+            raise ValueError("Expected a regular file within the attachment size limit")
+        data = stream.read(size + 1)
+        final = os.fstat(stream.fileno())
+        if (len(data) != size or initial.st_mtime_ns != final.st_mtime_ns or
+                not os.path.samestat(final, path.stat()) or path.resolve(strict=True) != path):
+            raise ValueError("The file changed while it was read")
+    return data
+
+
 def _attachment_version(conn, directory, attachment_id, *, output):
     from hermes_cli import kanban_db as kb
 
@@ -75,25 +94,23 @@ def _attachment_version(conn, directory, attachment_id, *, output):
     if not row or row.task_id != directory.name:
         raise ValueError(f"Attachment {attachment_id} is not on this card")
     path = Path(row.stored_path)
-    if path.parent != directory or path.name != row.filename or path.resolve(strict=True) != path:
+    if path.parent != directory or path.name != row.filename:
         raise ValueError(f"Attachment {attachment_id} is outside its task directory")
     if output and path.suffix.lower() != ".docx":
         raise ValueError("The output attachment must be a DOCX file")
-    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    with os.fdopen(os.open(path, flags), "rb") as stream:
-        initial = os.fstat(stream.fileno())
-        size = initial.st_size
-        if not stat.S_ISREG(initial.st_mode) or not 0 <= size <= kb.KANBAN_ATTACHMENT_MAX_BYTES:
-            raise ValueError(f"Attachment {attachment_id} is not a supported regular file")
-        data = stream.read(size + 1)
-        final = os.fstat(stream.fileno())
-        if (len(data) != size or initial.st_mtime_ns != final.st_mtime_ns or
-                not os.path.samestat(final, path.stat()) or path.resolve(strict=True) != path):
-            raise ValueError(f"Attachment {attachment_id} changed while it was read")
+    data = read_version_bytes(path)
     if output:
         _read_docx(data)
-    return {"attachment_id": attachment_id, "filename": row.filename, "size": size,
-            "sha256": hashlib.sha256(data).hexdigest()}, row.size, data
+    version = {"attachment_id": attachment_id, "filename": row.filename, "size": len(data),
+               "sha256": hashlib.sha256(data).hexdigest()}
+    if not output:
+        origin = conn.execute(
+            "SELECT payload FROM task_events WHERE task_id=? AND kind='document_source_imported' "
+            "AND json_extract(payload,'$.attachment_id')=?", (row.task_id, attachment_id),
+        ).fetchone()
+        if origin:
+            version["origin"] = json.loads(origin[0])
+    return version, row.size, data
 
 
 def _approved_review(conn, task_id, contract):
@@ -145,6 +162,7 @@ def start_document(conn, plan_id: str, *, assignee: str | None, author: str) -> 
             f"Produce a Word document following the approved plan on card {plan_id}, "
             f"review {binding['review_event_id']}.\n\n{plan['summary']}\n\n"
             f"Use kanban_attachments on {plan_id} for source IDs {source_ids} and template ID {template_id}. "
+            f"Use hermes kanban document-status {plan_id} for captured source locations and versions. "
             "Use the microsoft-office skill to prepare the DOCX. Attach the saved DOCX to this production "
             "card with kanban_attach. Submit kanban_request_review with your findings and metadata.document."
             "output_attachment_id set to the new attachment ID."
@@ -210,6 +228,8 @@ def document_versions(conn: sqlite3.Connection, task_id: str, metadata: dict, co
                                                       attachment_id, output=is_output)
         if version["size"] != stored_size:
             raise ValueError(f"Size differs from the stored attachment record for {attachment_id}")
+        if "origin" in version and version["sha256"] != version["origin"]["sha256"]:
+            raise ValueError(f"Attachment {attachment_id} differs from the source version captured at import")
         versions[attachment_id] = version
     manifest = {"output": versions.get(output), "sources": [versions[i] for i in sources],
                 "template": versions.get(template)}

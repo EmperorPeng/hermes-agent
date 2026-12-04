@@ -210,7 +210,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "claim", "comment", "attach", "attach-rm", "complete", "edit", "block",
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
-    "request-review", "request-changes", "reopen-review", "start-document", "save-document",
+    "request-review", "request-changes", "reopen-review", "start-document", "save-document", "import-document-source",
     "gc",
 })
 
@@ -903,6 +903,23 @@ def _cmd_completion_review(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_find_document_sources(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_document_sources import find_sources
+
+    _print_json(find_sources(args.directory, args.query, args.limit), ascii=True)
+    return 0
+
+
+def _cmd_import_document_source(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_document_sources import import_source
+
+    _worker_run_id_for(args.task_id)
+    with kbc.connect_closing() as conn:
+        receipt = import_source(conn, args.task_id, args.directory, args.path, _profile_author())
+    _print_json(receipt, ascii=True)
+    return 0
+
+
 def _cmd_start_document(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_document_review import start_document
 
@@ -1411,6 +1428,8 @@ _HANDLERS = {
     "completion-review": _cmd_completion_review, "approve-completion": _cmd_approve_completion,
     "document-status": _cmd_document_status,
     "start-document": _cmd_start_document,
+    "find-document-sources": _cmd_find_document_sources,
+    "import-document-source": _cmd_import_document_source,
     "save-document": _cmd_save_document,
     "schedule": _cmd_schedule, "unblock": _cmd_unblock,
     "request-review": _cmd_request_review, "request-changes": _cmd_request_changes,
