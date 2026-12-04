@@ -18,6 +18,10 @@ const messages = {
     waiting: '기기에 저장됨', sending: '접수 확인 중', unknown: '접수 여부 미확인', retry: '같은 요청 ID로 다시 확인 및 제출',
     reconnect: '원래 대화와 로그인 상태를 확인한 뒤 다시 시도하세요.', now: '지금 전달', close: '닫기',
     unsupported: '연결된 Gateway가 전달 기한을 지원해야 접수를 진행할 수 있습니다.',
+    check: '접수 기록만 조회', noReceipt: '조회한 시점에 이 대화에서 해당 요청의 접수 기록을 찾지 못했습니다.',
+    noLookup: '이 Gateway는 제출 ID로 접수 기록을 조회하는 기능을 지원하지 않습니다.',
+    queued: '접수됨 · 실행 대기 중', started: '접수됨 · 실행 중', terminal: '접수됨 · 실행 종료',
+    completed: '업무 완료', interrupted: '실행 중단', failed: '실행 실패', rejected: '요청 거부', cancelled: '작업 취소',
     forget: '이 기기의 재시도 기록 지우기', expired: '전달 기한 만료', accepted: 'Gateway 접수 확인',
     lost: 'Gateway가 접수했지만 실행 결과는 확인할 수 없습니다.', error: '이 탭의 저장된 요청을 읽거나 저장할 수 없습니다.'
   },
@@ -28,6 +32,10 @@ const messages = {
     waiting: 'Saved on this device', sending: 'Checking admission', unknown: 'Admission unconfirmed', retry: 'Check and submit again with the same ID',
     reconnect: 'Reopen the original chat under the same sign-in and try again.', now: 'Deliver now', close: 'Dismiss',
     unsupported: 'The connected gateway needs delivery deadline support to admit this request.',
+    check: 'Check receipt only', noReceipt: 'No matching receipt was found in this chat at the time of the lookup.',
+    noLookup: 'This gateway does not support receipt lookups by submission ID.',
+    queued: 'Admitted · waiting to run', started: 'Admitted · running', terminal: 'Admitted · execution ended',
+    completed: 'Work completed', interrupted: 'Execution interrupted', failed: 'Execution failed', rejected: 'Request rejected', cancelled: 'Work cancelled',
     forget: 'Forget the local retry record', expired: 'Delivery window expired', accepted: 'Gateway confirmed admission',
     lost: 'The gateway admitted the request but its execution result is unknown.', error: 'This tab could not read or save the request.'
   }
@@ -36,6 +44,18 @@ const messages = {
 type Slot = Awaited<ReturnType<typeof openOfflineSlot>>
 type Row = NonNullable<ReturnType<Slot['read']>>
 const inFlight = new Set<string>()
+type Notice = 'accepted' | 'lost' | 'error' | 'reconnect' | 'expired' | 'unsupported' | 'noReceipt' | 'noLookup' |
+  'queued' | 'started' | 'terminal' | 'completed' | 'interrupted' | 'failed' | 'rejected' | 'cancelled'
+
+function receiptNotice(status?: string, outcome?: string | null): Notice | null {
+  if (status === 'queued' || status === 'started') { return status }
+  if (status === 'unknown') { return 'lost' }
+  if (status !== 'terminal') { return null }
+  switch (outcome) {
+    case 'completed': case 'interrupted': case 'failed': case 'rejected': case 'cancelled': return outcome
+    default: return 'terminal'
+  }
+}
 
 export function MobileOfflineRequest({ sessionId, storedId, disconnected, gateway }: {
   sessionId: string | null; storedId: string; disconnected: boolean; gateway: ChatBarProps['gateway']
@@ -64,7 +84,7 @@ function OfflineRequestForm({ sessionId, storedId, disconnected, gateway, scope 
   const preview = row && !row.expired && row.expires > Date.now() && decrypted?.id === row.id ? decrypted.text : ''
   const [draft, setDraft] = useState('')
   const [minutes, setMinutes] = useState(15)
-  const [notice, setNotice] = useState<'accepted' | 'lost' | 'error' | 'reconnect' | 'expired' | 'unsupported' | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
   const [busy, setBusy] = useState(false)
   const [clock, setClock] = useState(Date.now)
   const current = useRef({ grant, scopeKey, sessionId, disconnected, gateway })
@@ -103,8 +123,9 @@ function OfflineRequestForm({ sessionId, storedId, disconnected, gateway, scope 
     return () => { live = false; window.clearTimeout(expiry) }
   }, [slot, row])
 
-  const deliver = async (retry: boolean) => {
-    if (!slot || !row || row.expires <= Date.now() || !preview || !sessionId || !gateway || disconnected || inFlight.has(row.id)) { return }
+  const contactGateway = async (mode: 'deliver' | 'retry' | 'receipt') => {
+    if (!slot || !row || !sessionId || !gateway || disconnected || inFlight.has(row.id)) { return }
+    if (mode === 'receipt' ? !row.attempted : row.expires <= Date.now() || !preview) { return }
     inFlight.add(row.id)
     setBusy(true)
     const stillHere = () => mounted.current && current.current.grant === grant && current.current.scopeKey === scopeKey
@@ -122,7 +143,22 @@ function OfflineRequestForm({ sessionId, storedId, disconnected, gateway, scope 
         if (stillHere()) { setNotice('reconnect') }
         return
       }
-      if (!slot.claim(row.id, retry)) { return }
+      if (mode === 'receipt') {
+        if (slot.read()?.id !== row.id) { return }
+        const receipt = await requestForOwnedSession<{
+          submission_id?: string; admission_id?: string; ref?: { session_id?: string }; status?: string; outcome?: string | null
+        }>(sessionId, ambientRequestFor(gateway), 'prompt.receipt', { session_id: sessionId, submission_id: row.id })
+        const status = receiptNotice(receipt?.status, receipt?.outcome)
+        if (!stillHere() || slot.read()?.id !== row.id) { return }
+        if (receipt?.submission_id !== row.id || receipt?.ref?.session_id !== sessionId || !receipt.admission_id || !status) {
+          setNotice('reconnect')
+          return
+        }
+        slot.forget(row.id)
+        setNotice(status)
+        return
+      }
+      if (!slot.claim(row.id, mode === 'retry')) { return }
       setNotice(null)
       submitted = true
       // The canonical FIFO admits the original immutable text under its submission ID. A retry
@@ -139,7 +175,11 @@ function OfflineRequestForm({ sessionId, storedId, disconnected, gateway, scope 
       }
     } catch (error) {
       const data = (error as { data?: { reason?: string; fields?: unknown } } | null)?.data
-      if (submitted && data?.reason === 'admission_expired') {
+      if (mode === 'receipt' && stillHere()) {
+        if (data?.reason === 'not_found') { setNotice('noReceipt') }
+        else if (data?.reason === 'invalid_params' || data?.reason === 'unknown_method') { setNotice('noLookup') }
+        else { setNotice('reconnect') }
+      } else if (submitted && data?.reason === 'admission_expired') {
         // The owner checks for an existing receipt before refusing a new input. This verdict
         // is authoritative even when its clock is ahead of the phone's.
         slot.forget(row.id)
@@ -151,10 +191,10 @@ function OfflineRequestForm({ sessionId, storedId, disconnected, gateway, scope 
     }
     finally { inFlight.delete(row.id); if (stillHere()) { setBusy(false) } }
   }
-  const deliverRef = useRef(deliver)
-  deliverRef.current = deliver
+  const contactGatewayRef = useRef(contactGateway)
+  contactGatewayRef.current = contactGateway
   useEffect(() => {
-    if (!disconnected && row && !row.attempted && preview) { void deliverRef.current(false) }
+    if (!disconnected && row && !row.attempted && preview) { void contactGatewayRef.current('deliver') }
   }, [disconnected, row, preview, sessionId, gateway])
 
   if ((!disconnected && !row && !notice && !draft) || (!slot && !notice)) { return null }
@@ -168,8 +208,10 @@ function OfflineRequestForm({ sessionId, storedId, disconnected, gateway, scope 
         <p role="status">{busy ? c.sending : row.attempted ? c.unknown : expired ? c.expired : c.waiting} · {new Date(row.expires).toLocaleString(locale)}</p>
         {row.attempted && expired && <p>{c.expired}</p>}
         <p className="max-h-20 overflow-auto whitespace-pre-wrap">{preview}</p>
+        {row.attempted && !disconnected &&
+          <Button type="button" disabled={busy} onClick={() => void contactGateway('receipt')}>{c.check}</Button>}
         {!expired && !disconnected &&
-          <Button type="button" disabled={busy || !preview} onClick={() => void deliver(true)}>{row.attempted ? c.retry : c.now}</Button>}
+          <Button type="button" disabled={busy || !preview} onClick={() => void contactGateway('retry')}>{row.attempted ? c.retry : c.now}</Button>}
         <Button type="button" variant="text" disabled={busy} onClick={() => {
           if (!inFlight.has(row.id)) { slot?.forget(row.id); setNotice(null) }
         }}>{row.attempted ? c.forget : c.cancel}</Button>

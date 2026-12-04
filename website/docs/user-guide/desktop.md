@@ -197,7 +197,10 @@ An exact retry of an admitted request returns its original receipt, including af
 You can cancel before submission. If the connection drops during submission, retry the original
 request ID before the delivery window closes. At expiry the tab removes the stored message text
 and keeps the request ID, deadline and whether delivery was attempted. A suspended tab cleans up
-on wake. You can forget this record. Work already admitted by the gateway can continue after expiry.
+on wake. If delivery was attempted, **Check receipt only** asks the owning gateway for the status
+using the submission ID, even after expiry. It sends no message text and cannot start a new turn.
+If no receipt is found, you can check again. You can also forget the local record.
+Work already admitted by the gateway can continue after expiry.
 Approval cards are answered separately.
 
 Chats written before the gateway owned sessions show their history but cannot be continued from the

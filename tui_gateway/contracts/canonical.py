@@ -44,7 +44,8 @@ class AdmissionStatus(Result):
 
 class PromptReceiptParams(Params):
     session_id: str
-    admission_id: str
+    admission_id: str | None = None
+    submission_id: str | None = None
     include_result: bool | None = None
 
 
@@ -52,12 +53,13 @@ class PromptReceiptResult(AdmissionStatus):
     """``result`` / ``usage``: the structured turn result committed at settlement, only with
     ``include_result`` on a terminal admission that saved one."""
 
+    submission_id: str | None = None
     result: JsonValue | None = None
     usage: dict[str, JsonValue] | None = None
 
 
 canonical_method("prompt.receipt", params=PromptReceiptParams, result=PromptReceiptResult,
-                 doc="Current receipt of one admission the caller submitted (or controls).")
+                 doc="Look up one receipt by admission_id, or by an exact submission_id belonging to this caller and session. A submission_id lookup returns status without a turn result.")
 
 
 class PromptCancelParams(Params):

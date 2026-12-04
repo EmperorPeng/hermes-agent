@@ -4881,7 +4881,8 @@ export interface CanonicalShellExecParams {
 }
 export interface PromptReceiptParams {
   session_id: string
-  admission_id: string
+  admission_id?: string | null
+  submission_id?: string | null
   include_result?: boolean | null
 }
 /** ``result`` / ``usage``: the structured turn result committed at settlement, only with ``include_result`` on a terminal admission that saved one. */
@@ -4893,6 +4894,7 @@ export interface PromptReceiptResult {
   outcome: string | null
   authority_epoch: number
   execution_generation: number | null
+  submission_id?: string | null
   result?: unknown | null
   usage?: Record<string, unknown> | null
 }

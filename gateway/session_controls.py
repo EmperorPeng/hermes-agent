@@ -967,7 +967,18 @@ class AuthorityConnection:
         return result
 
     async def receipt(self, ref, params):
-        receipt = await self.authority.receipt(self.actor, ref, params.get('admission_id'))
+        submission_id = params.get('submission_id')
+        admission_id = params.get('admission_id')
+        if submission_id is not None:
+            if admission_id is not None or not isinstance(submission_id, str) or not submission_id or params.get('include_result'):
+                raise AuthorityRefusal('invalid_params', field='submission_id')
+            if ref.session_id not in self.subscriptions:
+                raise AuthorityRefusal('permission_denied')
+            receipt = await self.authority.receipt(self.actor, ref, None, submission_id=submission_id)
+            return {**asdict(receipt), 'submission_id': submission_id}
+        if not isinstance(admission_id, str) or not admission_id:
+            raise AuthorityRefusal('invalid_params', field='admission_id')
+        receipt = await self.authority.receipt(self.actor, ref, admission_id)
         out = asdict(receipt)
         if params.get('include_result') is True and receipt.status == 'terminal':
             # The exact structured result the turn committed with settlement (`finish_result`):
