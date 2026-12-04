@@ -16,6 +16,7 @@ With --strict, exits 1 if any {{token}} remains unfilled after processing.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 from pathlib import Path
 import re
@@ -30,17 +31,18 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 from docx.text.run import Run
 
-from docx_common import iter_all_paragraphs, replace_in_paragraph
+from docx_common import authoring_input, iter_all_paragraphs, replace_in_paragraph, save_authored_document
 
 TOKEN_RE = re.compile(r"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}")
 
 
-def _open_template(path):
+def _open_template(path, inputs=None):
+    source = path if inputs is None else io.BytesIO(authoring_input(path, "template", inputs))
     if Path(path).suffix.lower() != ".dotx":
-        return Document(path)
+        return Document(source)
     # python-docx opens document main parts. Instantiate a local copy of the
     # template as a document, retaining relationships, styles and related parts.
-    with ZipFile(path) as template, TemporaryFile() as document:
+    with ZipFile(source) as template, TemporaryFile() as document:
         entries = template.infolist()
         if len({part.filename for part in entries}) != len(entries):
             raise ValueError("The template has duplicate package entries")
@@ -122,17 +124,18 @@ def main() -> int:
     ap.add_argument("template", help="input DOCX or DOTX with {{tokens}}")
     ap.add_argument("values", help="JSON file of token -> value")
     ap.add_argument("output", help="output .docx path")
+    ap.add_argument("--authoring-receipt", action="store_true", help="Emit a JSON receipt with input and output hashes")
     ap.add_argument("--content-controls", help="JSON mapping of Word plain-text control tags to values")
     ap.add_argument("--strict", action="store_true",
                     help="fail if any token remains unfilled")
     args = ap.parse_args()
 
-    with open(args.values, encoding="utf-8") as f:
-        values = json.load(f)
+    inputs = [] if args.authoring_receipt else None
+    values = json.loads(authoring_input(args.values, "values", inputs).decode("utf-8"))
 
     if Path(args.template).suffix.lower() == ".dotx" and Path(args.output).suffix.lower() != ".docx":
         ap.error("Choose a .docx output for the instantiated DOTX template")
-    doc = _open_template(args.template)
+    doc = _open_template(args.template, inputs)
     filled = {}
     for para in iter_all_paragraphs(doc):
         # Normalize whitespace variants like {{ name }} first.
@@ -149,9 +152,9 @@ def main() -> int:
                         for m in TOKEN_RE.findall(para.text)})
     controls = None
     if args.content_controls:
-        with open(args.content_controls, encoding="utf-8") as stream:
-            controls = fill_content_controls(doc, json.load(stream))
-    doc.save(args.output)
+        values = json.loads(authoring_input(args.content_controls, "controls", inputs).decode("utf-8"))
+        controls = fill_content_controls(doc, values)
+    receipt = save_authored_document(doc, args.output, __file__, inputs)
     result = {"ok": True, "output": args.output, "filled": filled,
               "unfilled_tokens": remaining}
     if controls is not None:
@@ -160,7 +163,7 @@ def main() -> int:
         result["ok"] = False
         print(json.dumps(result, ensure_ascii=False))
         return 1
-    print(json.dumps(result, ensure_ascii=False))
+    print(json.dumps(receipt or result, ensure_ascii=False))
     return 0
 
 
