@@ -163,7 +163,7 @@ export async function currentAdeleTaskScope(userData: string): Promise<string | 
 
 type ReadAction = 'status' | 'stop-receipt' | 'task-status' | 'task-runs' | 'presence-status' | 'work-measurements'
 type ControlAction = ReadAction | 'presence-set' | 'task-cancel-prepare' | 'task-stop-prepare' |
-  'task-cancel' | 'task-stop-check' | 'document-inspect' | 'document-publish' | 'work-document-brief' | 'work-document-prepare'
+  'task-cancel' | 'task-stop-check' | 'document-inspect' | 'document-publish' | 'work-document-brief' | 'work-document-prepare' | 'document-passages'
 
 export async function invokeAdeleControl(target: Target, action: ControlAction, args: string[], requestId: string, signed?: string) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'WSLENV'))
@@ -172,7 +172,7 @@ export async function invokeAdeleControl(target: Target, action: ControlAction, 
     target.python, '-I', '-m', 'hermes_cli.adele_control', action, `--fleet-id=${target.fleet_id}`,
     `--gateway-home=${target.gateway_home}`, ...(signed === undefined ? [`--request-id=${requestId}`] : []), ...args]
   const { code, output } = await new Promise<{ code: number; output: string }>((resolve, reject) => {
-    const timeout = ['document-inspect', 'document-publish', 'work-document-brief', 'work-document-prepare', 'work-measurements'].includes(action) ? 45_000 : 20_000
+    const timeout = ['document-inspect', 'document-publish', 'work-document-brief', 'work-document-prepare', 'work-measurements', 'document-passages'].includes(action) ? 45_000 : 20_000
     const child = execFile(wsl, argv, { encoding: 'utf8', timeout, maxBuffer: 528384, windowsHide: true, env },
       (error, stdout) => {
         if (error && (error.killed || error.code !== 1)) { reject(new Error('Gateway unavailable')); return }

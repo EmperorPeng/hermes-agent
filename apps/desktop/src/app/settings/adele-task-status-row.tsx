@@ -13,6 +13,7 @@ import { AdeleReviewedDocument } from './adele-reviewed-document'
 import { AdelePresencePanel } from './adele-presence-panel'
 import { AdeleWorkDocumentBrief } from './adele-work-document-brief'
 import { AdeleWorkMeasurements } from './adele-work-measurements'
+import { AdeleDocumentPassages } from './adele-document-passages'
 import { ListRow } from './primitives'
 
 const words = {
@@ -97,6 +98,7 @@ export function AdeleChatTaskPanel({ sessionId, ownerConnection, ownerProfile }:
     {connection === LOCAL_CONNECTION_ID && profile && <AdelePresencePanel profile={profile} />}
     {connection === LOCAL_CONNECTION_ID && profile && window.hermesDesktop?.personalWorkDocuments && <AdeleWorkDocumentBrief profile={profile} />}
     {connection === LOCAL_CONNECTION_ID && profile && window.hermesDesktop?.workMeasurements && <AdeleWorkMeasurements profile={profile} />}
+    {connection === LOCAL_CONNECTION_ID && profile && window.hermesDesktop?.searchDocumentPassages && <AdeleDocumentPassages profile={profile} />}
   </div>
 }
 

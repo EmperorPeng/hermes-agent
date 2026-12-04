@@ -4,6 +4,7 @@ import type { DesktopProfileRoute } from './desktop-profile'
 import type { RunAction, RunSelection } from './adele-run-cancel'
 import type { BriefInput } from './adele-work-documents'
 import type { MeasurementDays } from './adele-work-measurements'
+import type { PassageSearch } from './adele-document-passages'
 import type { DocumentAction, DocumentSelection } from './adele-document-publication'
 import type { HudModifierApi, HudModifierStatus } from './hud-modifier-types'
 import { customWindowControlsEnabled } from './window-controls'
@@ -515,6 +516,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     currentAdeleTaskScope: () => ipcRenderer.invoke('hermes:adele:task-scope'),
     personalWorkDocuments: (input: BriefInput) => ipcRenderer.invoke('hermes:adele:work-document-brief', input),
     workMeasurements: (profile: string, days: MeasurementDays) => ipcRenderer.invoke('hermes:adele:work-measurements', profile, days),
+    searchDocumentPassages: (input: PassageSearch) => ipcRenderer.invoke('hermes:adele:document-passages', input),
     reviewedAdeleDocument: (action: DocumentAction, selection: DocumentSelection, language: 'ko' | 'en') =>
       ipcRenderer.invoke('hermes:adele:reviewed-document', action, selection, language),
     readAdelePresence: (profile: string) => ipcRenderer.invoke('hermes:adele:personal-presence', profile),

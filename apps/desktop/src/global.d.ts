@@ -8,6 +8,7 @@ import type { PresenceChange, PresenceDecision } from '../electron/adele-presenc
 import type { RunAction, RunControlResult, RunSelection } from '../electron/adele-run-cancel'
 import type { BriefInput, BriefOutput } from '../electron/adele-work-documents'
 import type { MeasurementDays, MeasurementResult } from '../electron/adele-work-measurements'
+import type { PassageResult, PassageSearch } from '../electron/adele-document-passages'
 import type { DocumentAction, DocumentResult, DocumentSelection } from '../electron/adele-document-publication'
 import type { ScreenshotApi } from '../electron/command-screenshot-types'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
@@ -539,6 +540,7 @@ declare global {
       currentAdeleTaskScope?: () => Promise<string | null>
       personalWorkDocuments?: (input: BriefInput) => Promise<BriefOutput>
       workMeasurements?: (profile: string, days: MeasurementDays) => Promise<MeasurementResult>
+      searchDocumentPassages?: (input: PassageSearch) => Promise<PassageResult>
       reviewedAdeleDocument?: (action: DocumentAction, selection: DocumentSelection, language: 'ko' | 'en') => Promise<DocumentResult>
       readAdelePresence?: (profile: string) => Promise<AdelePresence>
       submitAdelePresence?: (scope: string, decision: PresenceDecision, language: 'ko' | 'en') => Promise<PresenceChange>
