@@ -57,6 +57,8 @@ def check_reserved_request(request):
     """Called by the SDK origin guard on the actual request, after merging SDK header overrides."""
     attempt = _ACTIVE.get()
     if attempt is None:
+        if request.method == "POST":
+            raise ModelRouteDenied("Adèle requires a usage reservation before sending a Codex Responses request")
         return
     if attempt.dispatched or request.method != "POST" or request.url.raw_path != b"/backend-api/codex/responses":
         raise ModelRouteDenied("Adèle requires a new reservation for each physical Codex Responses request")
@@ -83,7 +85,7 @@ def check_reserved_request(request):
     if attempt.cancelled and attempt.cancelled():
         raise InterruptedError("Codex request interrupted before dispatch")
     require_fleet_execution_version(attempt.fleet_version)
-    attempt.slot.begin("responses/create", attempt.session)
+    attempt.slot.begin(attempt.operation, attempt.session)
     attempt.request = request
     attempt.dispatched = True
 
@@ -97,10 +99,11 @@ def release_rejected_request(response):
 
 
 class _ReservedStream:
-    def __init__(self, resources, slot, session, cancelled):
+    def __init__(self, resources, slot, session, operation, cancelled):
         self.resources = resources
         self.slot = slot
         self.session = session
+        self.operation = operation
         self.cancelled = cancelled
         self.fleet_version = open_fleet_execution_version()
         self.dispatched = False
@@ -150,11 +153,18 @@ def open_responses_stream(client, kwargs, session_id, *, cancelled=None):
         raise ModelRouteDenied("Adèle cannot bind this Codex client to a usage reservation")
     require_bound_sdk_http_client(client, CODEX_MODEL_BASE_URL)
     session = session_id if isinstance(session_id, str) and _ID.fullmatch(session_id) else uuid4().hex
+    extra = kwargs.get("extra_body")
+    context = kwargs.get("context_management")
+    if isinstance(extra, dict):
+        context = extra.get("context_management", context)
+    has_compaction = isinstance(context, list) and any(
+        isinstance(item, dict) and item.get("type") == "compaction" for item in context)
+    operation = "responses/create (inline compaction enabled)" if has_compaction else "responses/create"
     with ExitStack() as resources:
         try:
             slot = resources.enter_context(codex_usage_slot(get_default_hermes_root().resolve()))
             slot.require_available()
-            attempt = _ReservedStream(resources, slot, session, cancelled)
+            attempt = _ReservedStream(resources, slot, session, operation, cancelled)
             token = _ACTIVE.set(attempt)
             try:
                 attempt.stream = client.responses.create(**kwargs)
