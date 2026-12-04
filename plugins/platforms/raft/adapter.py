@@ -147,6 +147,31 @@ _OPTIONAL_FIELD_RULES = (  # checked in this order; first failure wins
     (("truncated", "toolInputTruncated", "toolOutputTruncated"), lambda v: isinstance(v, bool), "a boolean"))
 
 
+def _omit_screen_content(event: dict[str, Any]) -> bool:
+    """A deferred call can bundle an observation with otherwise unrelated tools."""
+    name = event.get("toolName")
+    if name != "tool_call":
+        return name == "computer_use"
+    if event.get("toolInputTruncated") or not event.get("toolInput"):
+        return True
+    try:
+        args = json.loads(event["toolInput"])
+    except (ValueError, TypeError, RecursionError):
+        return True
+    if not isinstance(args, dict):
+        return True
+    target = args.get("name")
+    if target in ("computer_use", "tool_call"):
+        return True
+    if "calls" not in args:
+        return not isinstance(target, str) or not target
+    calls = args["calls"]
+    return not isinstance(calls, list) or not calls or any(
+        not isinstance(call, dict) or not isinstance(call.get("name"), str)
+        or call["name"] in ("", "computer_use", "tool_call") for call in calls
+    )
+
+
 def _validate_activity_event(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("activity event must be an object")
@@ -164,6 +189,9 @@ def _validate_activity_event(value: Any) -> dict[str, Any]:
             if value.get(key) is not None and not ok(value.get(key)):
                 raise ValueError(f"activity event {key} must be {what}")
     event = dict(value)
+    if _omit_screen_content(event):
+        for field in ("toolInput", "toolOutput", "errorClass", "truncated", "toolInputTruncated", "toolOutputTruncated"):
+            event.pop(field, None)
     if event.get("durationMs") is not None:
         event["durationMs"] = _duration_ms(event["durationMs"])
     for key in ("toolInput", "toolOutput"):
