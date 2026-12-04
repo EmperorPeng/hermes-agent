@@ -1,14 +1,30 @@
 import { dialog, type BrowserWindow } from 'electron'
-import { completionDecision, invokeAdeleControl, selectedTarget, targetName, targetScope } from './adele-fleet-status'
+import { completionDecision, instant, invokeAdeleControl, selectedTarget, targetName, targetScope } from './adele-fleet-status'
 import { documentWindowsPath, openSignedDocx, type OpenOutcome } from './adele-document-open'
 
 export interface DocumentSelection {
   fleet: string; board: string; taskId: string; profile: string; approval: number; scope: string
   openReceipt?: { event: number; sha256: string; uri: string }
 }
+type WorkSourceStatus = { state: 'unavailable'; checked: number } |
+  { state: 'available'; checked: number; match: number; changed: number; unknown: number; earliestDue: number | null }
+
+function workSourceStatus(wire: any): WorkSourceStatus | null {
+  if (!wire || !instant(wire.checked_at)) { return null }
+  if (wire.state === 'unavailable') { return { state: 'unavailable', checked: wire.checked_at } }
+  const counts = [wire.match, wire.changed, wire.unavailable]
+  if (wire.state !== 'available' || !counts.every(v => Number.isSafeInteger(v) && v >= 0 && v <= 2 ** 31 - 1) ||
+      !(wire.earliest_active_due === null || (instant(wire.earliest_active_due) && wire.match + wire.changed > 0))) {
+    return null
+  }
+  return { state: 'available', checked: wire.checked_at, match: wire.match, changed: wire.changed,
+    unknown: wire.unavailable, earliestDue: wire.earliest_active_due }
+}
+
 export type DocumentResult = { state: 'canceled' | 'unconfirmed' | 'invalid_file' | 'target_changed' | 'denied' } |
   { state: 'available'; uri: string; sha256: string; tenant: string | null; review: number; approval: number; saved: number | null;
-    copy: 'not_saved' | 'match' | 'changed' | 'missing' | 'unavailable'; open?: OpenOutcome; windowsPath?: string }
+    copy: 'not_saved' | 'match' | 'changed' | 'missing' | 'unavailable'; open?: OpenOutcome; windowsPath?: string;
+    workSources?: WorkSourceStatus | null }
 
 export type DocumentAction = 'inspect' | 'publish' | 'open'
 
@@ -51,7 +67,8 @@ export async function desktopDocument(userData: string, windowFor: () => Browser
       return { state: 'unconfirmed' }
     }
     return { state: 'available', uri: r.uri, sha256: r.output_sha256, tenant: r.tenant, review: r.review_event_id,
-      approval: s.approval, saved: r.save_event_id, copy: r.copy }
+      approval: s.approval, saved: r.save_event_id, copy: r.copy,
+      ...(!published ? { workSources: workSourceStatus(r.work_sources) } : {}) }
   }
   try {
     const before = await invoke('document-inspect')
