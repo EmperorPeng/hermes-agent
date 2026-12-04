@@ -142,6 +142,14 @@ _EXCLUDED_SUFFIXES = (".pyc", ".pyo", *_SQLITE_SIDECAR_SUFFIXES)
 
 # File names to skip (runtime state that's meaningless on another machine)
 _EXCLUDED_NAMES = {".backup.lock", "gateway.pid", "cron.pid"}
+_MEMORY_LOCK_NAMES = {"memory.md.lock", "user.md.lock"}
+
+
+def _is_memory_lock(parts):
+    if len(parts) >= 3 and os.path.normcase(parts[0]) == "profiles":
+        parts = parts[2:]
+    return (len(parts) == 2 and os.path.normcase(parts[0]) == "memories"
+            and parts[1].lower() in _MEMORY_LOCK_NAMES)
 
 # The desktop updater's pre-flight drops ``state.db.pre-update-emergency-<ts>.bak`` at the root
 # — a backup artifact like ``backups/``. Prefix-matched because the name carries a timestamp;
@@ -315,7 +323,8 @@ def _should_exclude(rel_path: Path) -> bool:
     if any(p in _EXCLUDED_DIRS and (p != "hermes-agent" or p == parts[0]) for p in parts):
         return True
     name = rel_path.name
-    return name in _EXCLUDED_NAMES or name.startswith(_EXCLUDED_PREFIXES) or name.endswith(_EXCLUDED_SUFFIXES)
+    return (name in _EXCLUDED_NAMES or _is_memory_lock(parts)
+            or name.startswith(_EXCLUDED_PREFIXES) or name.endswith(_EXCLUDED_SUFFIXES))
 
 
 def _iter_backup_files(hermes_root: Path, out_path: Path, skipped_dirs: Optional[set] = None):
@@ -731,7 +740,7 @@ def _import_skipped(rel: str) -> bool:
         parts = tuple(normalize_archive_parts(rel))
     except ValueError:
         return False  # A rejected traversal is still reported by the import itself.
-    return (parts[-1] in _IMPORT_SKIP_NAMES or parts[0] in HOST_MANAGED_ROOT_DIRS or
+    return (parts[-1] in _IMPORT_SKIP_NAMES or _is_memory_lock(parts) or parts[0] in HOST_MANAGED_ROOT_DIRS or
             profile_root_entry(parts) in PM_RUNTIME_ROOT_DIRS or
             rel.endswith(_SQLITE_SIDECAR_SUFFIXES))
 
@@ -1012,8 +1021,22 @@ def _import_members(
         return restore(zf, members, prefix, hermes_root, file_count)
 
 
+def _publish_profile_member(zf, member, target, mode, root, ledger=None):
+    from tools.memory_retention import memory_location, restore_copy
+
+    if target.suffix.lower() == ".lock" and memory_location(target.with_suffix(""), root):
+        raise OSError("Refusing to replace a file-memory writer lock from an archive")
+    location = memory_location(target, root)
+    if location is None:
+        _extract_member_atomically(zf, member, target, mode)
+        return
+    portable = ledger.file_memory if ledger is not None else None
+    with restore_copy(location, portable=(portable or {}).get(location[2], ())) as copy_content:
+        _extract_member_atomically(zf, member, target, mode, copy_content=copy_content)
+
+
 def _import_external_member(
-    zf: zipfile.ZipFile, member: str, home_dir: Path, new_file_mode: int, errors: list[str]
+    zf: zipfile.ZipFile, member: str, home_dir: Path, new_file_mode: int, errors: list[str], *, profile_root=None
 ) -> bool:
     """Publish one ``_external/`` member under the user's home; False (with ``errors`` appended)
     when it is a traversal or cannot be written."""
@@ -1025,11 +1048,13 @@ def _import_external_member(
         errors.append(f"  {member}: path traversal blocked")
         return False
     try:
-        if is_adele_control_destination(target, get_hermes_home()):
+        root = profile_root or get_hermes_home()
+        if is_adele_control_destination(target, root):
             errors.append(f"  {member}: Adele authority state is not restorable from an archive")
             return False
         target.parent.mkdir(parents=True, exist_ok=True)
-        _extract_member_atomically(zf, member, target, new_file_mode)
+        from hermes_constants import get_default_hermes_root
+        _publish_profile_member(zf, member, target, new_file_mode, get_default_hermes_root(home=root))
         # External provider configs commonly hold credentials.
         if target.suffix in {".json", ".env", ".conf"} or target.name in _SECRET_FILE_NAMES:
             try:
@@ -1070,7 +1095,7 @@ def _import_members_exclusive(
         if member.startswith(_EXTERNAL_PREFIX):
             if not member[len(_EXTERNAL_PREFIX):]:
                 continue
-            if _import_external_member(zf, member, home_dir, new_file_mode, errors):
+            if _import_external_member(zf, member, home_dir, new_file_mode, errors, profile_root=hermes_root):
                 restored += 1
                 restored_external += 1
             if restored % 500 == 0:
@@ -1126,7 +1151,7 @@ def _import_members_exclusive(
                 if kanban_before and after and (after[0] < kanban_before[0] or after[1] < kanban_before[1]):
                     kanban_shrunk.append((rel, kanban_before, after))
             elif keep_host is None or not keep_host.publish(zf, member, parts, target, new_file_mode):
-                _extract_member_atomically(zf, member, target, new_file_mode)
+                _publish_profile_member(zf, member, target, new_file_mode, hermes_root, ledger)
             if target.name == "config.yaml":  # extraction keeps the live file's mode
                 drop_other_access(target)
             if target.name in _SECRET_FILE_NAMES:

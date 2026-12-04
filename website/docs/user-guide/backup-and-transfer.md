@@ -67,7 +67,15 @@ Hermes matches the SQLite store identifier before applying the records to a stag
 
 The ledger includes permanent session deletions. Starting with this version, pruning an ended CLI conversation also records a fingerprint of its store, session ID and start time. Restoring a matching generation removes its messages, including indexed text and stored compaction summaries, before the database becomes visible. A later conversation that reused the ID with a different start time remains eligible for restore. Same-profile restore uses the local records automatically. New-device recovery requires a ledger exported after the prune.
 
-An export with CLI retention fingerprints uses ledger format v2. Older v1 ledgers still restore their permanent deletions. Prunes that took place before fingerprints were recorded, other sources' temporary sweep records, and separate memory files are outside this CLI retention coverage.
+An export with CLI retention fingerprints uses ledger format v2. Older v1 ledgers still restore their permanent deletions. Prunes that took place before fingerprints were recorded and other sources' temporary sweep records are outside this CLI retention coverage.
+
+### Restore curated memory after forgetting an entry
+
+Deleting or replacing a whole entry through `hermes memory manage` or the built-in memory tool records a fingerprint for that profile and file. A same-profile ZIP import checks the destination's records before publishing `MEMORY.md` or `USER.md`, including legacy root filenames. Other entries in the archive can still be restored. Deliberately adding the same text back through the memory tool clears its old deletion record.
+
+For a new device, make the original encrypted backup with both `--include session-store` and `--include memory`. After changing the notes on the original device, export a new encrypted `deletion-ledger`. Import the combined backup with that ledger using `--deletions-from` as above. The session store identifies the source profile. A ledger with file-memory fingerprints uses format v3.
+
+Matching covers the exact normalized entry in its original memory target. Earlier deletions, direct filesystem edits, paraphrases, historical conversation copies and third-party provider stores have no such file-memory record.
 
 ## Transfer to Hermes Cloud
 

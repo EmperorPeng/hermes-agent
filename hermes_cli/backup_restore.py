@@ -534,6 +534,7 @@ def _extract_member_atomically(
     member: str,
     target: Path,
     new_file_mode: Optional[int] = None,
+    *, copy_content=None,
 ) -> None:
     """Restore one zip member onto *target* with no truncation window.
 
@@ -612,7 +613,7 @@ def _extract_member_atomically(
             # Stream instead of ``src.read()``: a multi-gigabyte state.db member
             # must not be held in memory in one piece.
             with zf.open(member) as src:
-                shutil.copyfileobj(src, dst)
+                (copy_content or shutil.copyfileobj)(src, dst)
             dst.flush()
             os.fsync(dst.fileno())
         real_path = Path(atomic_replace(tmp_name, target))
