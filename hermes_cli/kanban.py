@@ -1140,6 +1140,15 @@ def _cmd_find_learn_docs(args):
     return 0
 
 
+def _cmd_service_health_issues(args):
+    from hermes_cli.kanban_service_health import ServiceHealth
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Select the Microsoft 365 organization from an operator session")
+    service = ServiceHealth(_graph_file_session(), args.organization_id)
+    _print_json(service.issues(args.limit), ascii=True)
+    return 0
+
+
 def _cmd_inspect_learn_doc(args):
     from hermes_cli.kanban_learn_article import inspect_article
     _print_json(inspect_article(args.url), ascii=True)
@@ -1942,6 +1951,7 @@ _HANDLERS = {
     "apply-work-source": _cmd_check_work_sources,
     "support-log": _cmd_support_log,
     "find-learn-docs": _cmd_find_learn_docs,
+    "service-health-issues": _cmd_service_health_issues,
     "inspect-learn-doc": _cmd_inspect_learn_doc,
     "check-learn-evidence": _cmd_check_learn_evidence,
     "review-learn-evidence": _cmd_review_learn_evidence,
