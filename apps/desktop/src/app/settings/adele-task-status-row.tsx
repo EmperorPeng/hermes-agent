@@ -25,7 +25,10 @@ const words = {
     completed: 'Completed', archived: 'Archived', unknown: 'Unknown work state',
     progress: 'Execution records', attempts: 'Attempts', currentRun: 'Assigned run', latestRun: 'Last recorded run',
     started: 'Started', ended: 'Ended', heartbeat: 'Last heartbeat', failed: 'Failed', stopped: 'Stopped',
-    unsupportedRun: 'The Gateway does not provide run details.', unknownRun: 'Run details could not be confirmed.'
+    unsupportedRun: 'The Gateway does not provide run details.', unknownRun: 'Run details could not be confirmed.',
+    links: 'Direct dependencies in this tenant', parents: 'Prerequisites', children: 'Dependent cards',
+    open: 'open', shown: 'shown', unsupportedLinks: 'This Gateway does not report dependencies.',
+    unknownLinks: 'Dependencies could not be confirmed.'
   },
   ko: {
     title: '아델 작업 카드 상태', board: '보드 식별자', task: '작업 ID', read: '카드 조회', loading: '조회 중…',
@@ -45,7 +48,10 @@ const words = {
     completed: '완료', archived: '보관됨', unknown: '작업 상태 미상',
     progress: '실행 기록', attempts: '실행 횟수', currentRun: '현재 배정 실행', latestRun: '마지막 기록 실행',
     started: '시작', ended: '종료', heartbeat: '마지막 활동 보고', failed: '실패', stopped: '중지됨',
-    unsupportedRun: 'Gateway에서 실행 상세를 제공하지 않습니다.', unknownRun: '실행 상세를 확인할 수 없습니다.'
+    unsupportedRun: 'Gateway에서 실행 상세를 제공하지 않습니다.', unknownRun: '실행 상세를 확인할 수 없습니다.',
+    links: '같은 테넌트의 직접 의존 관계', parents: '선행 카드', children: '후속 카드',
+    open: '미종료', shown: '표시', unsupportedLinks: 'Gateway에서 의존 관계를 제공하지 않습니다.',
+    unknownLinks: '의존 관계를 확인할 수 없습니다.'
   }
 }
 
@@ -75,6 +81,7 @@ export function AdeleTaskStatusRow() {
   const submit = (event: FormEvent) => { event.preventDefault(); void query(false) }
   let detail = ''
   const progress = result?.state === 'available' ? result.progress : null
+  const links = result?.state === 'available' ? result.dependencies : null
   const run = progress?.state === 'available' ? progress.run : null
   const formatTime = (epoch: number) => new Date(epoch * 1000).toLocaleString(locale)
   if (result?.state === 'unconfigured') {
@@ -115,6 +122,18 @@ export function AdeleTaskStatusRow() {
             {run.lastHeartbeatAt !== null && <><dt>{copy.heartbeat}</dt><dd>{formatTime(run.lastHeartbeatAt)}</dd></>}
             {run.endedAt !== null && <><dt>{copy.ended}</dt><dd>{formatTime(run.endedAt)}</dd></>}
           </dl>}
+      </details>}
+      {links && <details>
+        <summary>{copy.links}</summary>
+        {links.state !== 'available' ? <p>{links.state === 'unsupported' ? copy.unsupportedLinks : copy.unknownLinks}</p> :
+          (['parents', 'children'] as const).map(kind => {
+            const group = links[kind]
+            return <div key={kind} className="mt-2">
+              <p>{copy[kind]} {group.total} · {copy.open} {group.open}
+                {group.items.length < group.total && ` · ${copy.shown} ${group.items.length}/${group.total}`}</p>
+              <ul>{group.items.map(item => <li key={item.id}><code>{item.id}</code> · {copy[item.work_state]}</li>)}</ul>
+            </div>
+          })}
       </details>}
     </form>
   } />

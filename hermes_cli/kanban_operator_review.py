@@ -65,6 +65,32 @@ def _operator_run_progress(conn, task_id, current_run):
             "last_heartbeat_at": last_heartbeat}}
 
 
+def _operator_dependencies(conn, task_id, task_columns):
+    from session_rules.work_state import card_work_state
+
+    if "tenant" not in task_columns or not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_links'"
+    ).fetchone():
+        return {"state": "unsupported"}
+    review = "linked.operator_review" if "operator_review" in task_columns else "0"
+    graph = {"state": "available"}
+    for group, anchor, target in (("parents", "child_id", "parent_id"), ("children", "parent_id", "child_id")):
+        # Limit the neighbor identities disclosed by a one-card operator lookup to
+        # direct peers on the same board and in its own tenant.
+        joins = (f" FROM task_links edge JOIN tasks selected ON selected.id=edge.{anchor}"
+                 f" JOIN tasks linked ON linked.id=edge.{target} WHERE selected.id=?"
+                 " AND COALESCE(linked.tenant,'')=COALESCE(selected.tenant,'')")
+        counts = conn.execute("SELECT COUNT(*), COUNT(CASE WHEN linked.status NOT IN ('done','archived') THEN 1 END)"
+                              + joins, (task_id,)).fetchone()
+        # Kanban releases a dependency for both done and archived. Show open peers first.
+        rows = conn.execute(f"SELECT linked.id, linked.status, {review}" + joins +
+                            " ORDER BY linked.status IN ('done','archived'), linked.id LIMIT 8", (task_id,))
+        graph[group] = {"total": counts[0], "open": counts[1],
+                        "items": [{"id": key, "work_state": card_work_state(status, bool(operator_review))}
+                                  for key, status, operator_review in rows]}
+    return graph
+
+
 def read_task_status(fleet_root: Path, fleet_id: str, board: str, task_id: str) -> dict | None:
     """Read card state and its event cursor from one snapshot of the selected fleet board."""
     from session_rules.work_state import card_work_state
@@ -84,11 +110,13 @@ def read_task_status(fleet_root: Path, fleet_id: str, board: str, task_id: str) 
             return None
         status, review, last_event_id, current_run = row
         progress = _operator_run_progress(conn, task_id, current_run)
+        dependencies = _operator_dependencies(conn, task_id, columns)
         receipt = _completion_receipt(conn, fleet_id, task_id) if review and status in ("done", "archived") else None
     if not isinstance(status, str) or not status.strip() or review not in (0, 1):
         raise ValueError("Invalid Kanban task state")
     return {"status": status, "operator_review": bool(review), "work_state": card_work_state(status, bool(review)),
-            "last_event_id": last_event_id, "completion_receipt": receipt, "run_progress": progress}
+            "last_event_id": last_event_id, "completion_receipt": receipt, "run_progress": progress,
+            "dependencies": dependencies}
 
 
 def snapshot(conn, task_id):
