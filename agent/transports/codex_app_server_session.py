@@ -664,10 +664,12 @@ class CodexAppServerSession:
                 if not _notification_belongs_to_turn(pending, thread_id=self._thread_id, turn_id=result.turn_id):
                     logger.debug("ignoring foreign codex notification while draining server request: method=%s", pending.get("method"))
                     continue
-                proj, aborted = self._absorb_notification(result, projector, pending)
-                if proj.is_tool_iteration:
-                    last_tool_completion_at = time.monotonic()
-                turn_complete = turn_complete or aborted
+                # A queued completion is the same provider receipt as one returned by
+                # the main poll. Do not consume it solely for display before an approval.
+                confirmed = self._observe_usage_terminal(result, pending)
+                turn_complete = on_note(pending, pending.get("method", "")) or turn_complete
+                if confirmed:
+                    break
             self._handle_server_request(sreq)
             # An approval round-trip is live signal — don't let it trip the quiet warning.
             last_tool_completion_at = None
@@ -684,8 +686,10 @@ class CodexAppServerSession:
                 return aborted
             turn_obj = (note.get("params") or {}).get("turn") or {}
             turn_status = turn_obj.get("status")
-            if turn_status and turn_status not in {"completed", "interrupted"} and turn_obj.get("error"):
-                err_msg = _format_responses_error(turn_obj["error"], str(turn_status))
+            if turn_status == "interrupted":
+                result.interrupted = True
+            elif turn_status and turn_status != "completed":
+                err_msg = _format_responses_error(turn_obj.get("error"), str(turn_status))
                 self._set_classified_error(result, f"turn ended status={turn_status}", err_msg, err_msg)
             return True
 
@@ -733,7 +737,15 @@ class CodexAppServerSession:
                 if client is not None:
                     for _ in range(8):
                         pending = client.take_notification(timeout=0)
-                        if pending is None or self._observe_usage_terminal(result, pending):
+                        if pending is None:
+                            break
+                        if (result.thread_id and result.turn_id
+                                and _notification_scope_ids(pending) == (result.thread_id, result.turn_id)
+                                and pending.get("method") == "thread/tokenUsage/updated"):
+                            # The interruption path consumes rather than projects these notices.
+                            # Keep the last reported sample for the interrupted turn's ledger.
+                            _apply_accounting_notification(result, pending)
+                        if self._observe_usage_terminal(result, pending):
                             break
                 break
             if self._subprocess_died(result, client) or client is None:  # `is None` narrows only; already retired
