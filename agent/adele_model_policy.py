@@ -97,6 +97,10 @@ class ModelHttpBoundary:
             raise ModelRouteDenied("Adèle blocked conflicting host, proxy, or TLS identity on a model request")
         if not self.loopback and (request.method, url.raw_path) not in _CODEX_MODEL_REQUESTS:
             raise ModelRouteDenied("Adèle blocked an HTTP operation outside the approved Codex model paths")
+        if not self.loopback:
+            from agent.adele_codex_sdk_usage import check_reserved_request
+
+            check_reserved_request(request)
 
     async def require_async_request(self, request: Any) -> None:
         self.require_request(request)

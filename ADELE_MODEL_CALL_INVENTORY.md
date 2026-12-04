@@ -19,6 +19,7 @@
 | 자동 호출 계기 | 모델 호출 경로 | 아델에서의 처리 |
 |---|---|---|
 | Supermemory 일반 세션·기억 미러링(B01·B04/Q069·Q086) | 공급자 `initialize → _refresh_profile`, `prefetch` 검색, `sync_turn` 대화 인덱싱, `on_memory_write` 미러링 및 세션 전환·종료 시 실패한 문서 재전송 | 호스트가 고정 카탈로그 설치본을 확인한 뒤 자동 콜백과 SDK를 분리한다. 일반 세션은 프로필·검색·저장 요청이나 재시도 큐를 생성하지 않는다. 직접 사용은 ID 지정 문서 읽기·기억 삭제만 지원한다. 목적지·네임스페이스·ID·읽기 위치를 제시한 1회 승인 후 실제 HTTP 클라이언트를 같은 주소에 묶는다. 별도 관리자 설정·상태 조회는 공급자의 접속 점검을 사용한다. [고정 공급자 소스](https://github.com/supermemoryai/hermes-supermemory/blob/2b5eb2e9d23eb998925b2b2e2639fa2c0052d90a/__init__.py) |
+| 주 모델의 Codex HTTP 스트림과 대체·위임 작업(B03/Q068–070) | `run_codex_stream → open_reserved_stream → responses.create`, 압축 전송 거절 후 평문 재전송 및 스트림 재시도 | 공식 HTTP 요청에 실제로 붙은 자격과 계정 ID로 포함 사용량을 조회한다. 개인 구독, 현재 한도 창, 크레딧·지출 제한 상태를 확인하고 App Server와 동일한 WSL 호스트 예약을 차지한다. 같은 요청의 명확한 거절 또는 같은 응답 ID의 공급자 종료 이벤트에서만 예약을 해제한다. 전송 후 결과가 끊기면 세션·응답 ID를 기존 운영자 보류 조회에 제공한다. 보조 SDK·독립 압축 호출·다른 호스트·요청별 토큰 예측은 이 단위 밖이다. [공식 사용량 응답 스키마](https://github.com/openai/codex/blob/592e0c28f25ad311d957f64cfcbec4a6ee73d44f/codex-rs/codex-backend-openapi-models/src/models/rate_limit_status_payload.rs) |
 | MCP 서버의 `sampling/createMessage` 요청 | `tools/mcp/sampling.py` → `call_llm(task="mcp")` | 서버가 요청한 모델 이름은 로컬 경로에서만 사용한다. 로컬 호출 실패는 MCP 오류로 반환한다. |
 | 메모리 검색어 재작성 | `plugins/memory/query_rewrite.py` → `call_llm(task="memory_query_rewrite")` | 사용자 메시지를 루프백 모델로만 전달한다. 재작성에 실패하면 기존 검색 방식으로 돌아간다. |
 | 자동 세션 제목 개선 | `auto_title_session` → `generate_title` → `call_llm` | 자동 처리에서만 로컬 정책을 적용한다. 실패하면 기존 규칙으로 제목을 만든다. 직접 실행한 제목 재생성은 일반 요청 정책을 따른다. |
