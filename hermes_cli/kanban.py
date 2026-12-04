@@ -1235,6 +1235,8 @@ def _cmd_prepare_work_document(args):
 
 def _cmd_work_attention(args):
     from hermes_cli import kanban_attention as attention
+    digest_at = getattr(args, "digest_at", None)
+    remind_minutes = getattr(args, "remind_after_minutes", None)
     if os.environ.get("HERMES_KANBAN_TASK"):
         raise ValueError("Open personal attention controls from the operator session")
     with kbc.connect_closing() as conn:
@@ -1260,13 +1262,23 @@ def _cmd_work_attention(args):
                                           for_planning=args.for_planning)
         elif args.watch:
             try:
-                attention.watch(conn, args.tenant, args.hours, args.gap_minutes, args.interval,
-                                lambda item: print(json.dumps(item, ensure_ascii=False), flush=True))
+                def emit(item):
+                    print(json.dumps(item, ensure_ascii=False), flush=True)
+
+                if digest_at is not None:
+                    from hermes_cli.kanban_attention_digest import watch
+                    watch(conn, args.tenant, args.hours, digest_at, args.interval, emit, remind_minutes=remind_minutes)
+                else:
+                    if remind_minutes is not None:
+                        raise ValueError("--remind-after-minutes requires --digest-at")
+                    attention.watch(conn, args.tenant, args.hours, args.gap_minutes, args.interval, emit)
                 print("Work attention watch stopped by the pause control.", file=sys.stderr)
             except KeyboardInterrupt:
                 pass
             return 0
         else:
+            if digest_at is not None or remind_minutes is not None:
+                raise ValueError("--digest-at and --remind-after-minutes require --watch")
             conn.execute("BEGIN")
             result = attention.feed(conn, args.tenant, args.hours, args.gap_minutes)
     _print_json(result, ascii=True)

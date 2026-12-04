@@ -1028,6 +1028,10 @@ CREATE TABLE IF NOT EXISTS work_attention_responses (
     shown_stage TEXT, shown_at INTEGER, reaction TEXT, resume_at INTEGER,
     PRIMARY KEY(owner, tenant, task_id, suggestion_key)
 );
+CREATE TABLE IF NOT EXISTS work_briefing_delivery (
+    owner TEXT NOT NULL, tenant TEXT NOT NULL, local_time TEXT NOT NULL, last_day TEXT NOT NULL,
+    PRIMARY KEY(owner,tenant,local_time)
+);
 CREATE TABLE IF NOT EXISTS work_attention_events (
     id INTEGER PRIMARY KEY, owner TEXT NOT NULL, tenant TEXT NOT NULL, task_id TEXT NOT NULL,
     suggestion_key TEXT NOT NULL, interaction TEXT NOT NULL, reason TEXT, presence TEXT,
