@@ -246,7 +246,7 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
         def _staging(wa):
             acts = ", ".join(op["action"] for op in operations)
             gist = f"batch({len(operations)} ops: {acts}) on {', '.join(sorted(set(names)))}"
-            return {"action": "batch", "operations": operations}, gist
+            return {"action": "batch", "name": default_name, "operations": operations}, gist
         staged = _smt._run_write_gate(_staging)
         if staged is not None:
             return staged
@@ -280,6 +280,8 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
                         "error": (f"operations[{i}] ({op['action']} on '{names[i]}') failed: "
                                   f"{parsed.get('error', 'unknown error')} — batch aborted, {note}."),
                         "failed_index": i, "completed_before_failure": i}
+                    if rollback_failed:
+                        fail["rollback_failed"] = True
                     # Carry the failing op's teaching payload (patch's file_preview /
                     # fuzzy-match hints) through — without it the model recovers blind.
                     for k, v in parsed.items():

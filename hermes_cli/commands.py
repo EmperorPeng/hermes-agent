@@ -245,17 +245,17 @@ COMMAND_REGISTRY: list[CommandDef] = [
                "Tools & Skills", cli_only=True,
                gateway_config_gate="skills.write_approval",
                subcommands=("search", "browse", "inspect", "install", "audit",
-                            "pending", "approve", "reject", "diff", "approval"),
+                            "pending", "review", "approve", "reject", "diff", "approval"),
                # Desktop exposes only the write-approval review slice — the
                # same surface the gateway handler offers.  The hub mutations
                # (search/browse/inspect/install/audit) run a full interactive
                # CLI hub that must not be reachable from a desktop exec
                # (#98330 review).
-               desktop_subcommands=("pending", "approve", "reject", "diff",
+               desktop_subcommands=("pending", "review", "approve", "reject", "diff",
                                     "approval")),
     CommandDef("memory", "Review pending memory writes / toggle the approval gate",
-               "Tools & Skills", args_hint="[pending|approve|reject|approval] [id|on|off]",
-               subcommands=("pending", "approve", "reject", "approval")),
+               "Tools & Skills", args_hint="[pending|review|approve|reject|approval] [id|review-reference|on|off]",
+               subcommands=("pending", "review", "approve", "reject", "approval")),
     CommandDef("bundles", "List skill bundles (aliases /<name> for multiple skills)",
                "Tools & Skills", execute="bundles"),
     CommandDef("pet", "Toggle or adopt a petdex mascot (/pet, /pet list, /pet <slug>)",

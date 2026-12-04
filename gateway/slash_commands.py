@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import dataclasses
 import inspect
+import json
 import logging
 import os
 import re
@@ -995,13 +996,14 @@ class GatewaySlashCommandsMixin(
         # the store persists to the same MEMORY/USER.md and honors the configured char limits).
         out = handle_pending_subcommand(
             wa.MEMORY, event.get_command_args().strip().split(), memory_store=load_on_disk_store(),
-            set_mode_fn=self._write_approval_setter("memory", event))
+            set_mode_fn=self._write_approval_setter("memory", event),
+            reviewer=_write_review_subject(event), review_limit=1800)
         return out if out is not None else t("gateway.memory.unknown_subcommand")
 
     async def _handle_skills_command(self, event: MessageEvent) -> str:
         """Handle /skills on the gateway — pending skill-write review only (hub stays CLI-only). Gated
         by ``skills.write_approval`` but still answers when staged writes exist after the gate is off
-        (never stranded). ``diff`` is truncated for chat."""
+        (never stranded). Oversized proposals are reviewed from the local CLI."""
         from hermes_cli.write_approval_commands import handle_pending_subcommand
         from approval import write_approval as wa
         args = event.get_command_args().strip().split()
@@ -1010,15 +1012,11 @@ class GatewaySlashCommandsMixin(
         if gate_off and wa.pending_count(wa.SKILLS) == 0:
             return t("gateway.skills.gate_off")
         out = handle_pending_subcommand(
-            wa.SKILLS, args, set_mode_fn=self._write_approval_setter("skills", event))
+            wa.SKILLS, args, set_mode_fn=self._write_approval_setter("skills", event),
+            reviewer=_write_review_subject(event), review_limit=1800)
         if out is None:
             return t("gateway.skills.unknown_subcommand")
 
-        # Chat bubbles can't hold a full skill diff — truncate and point at the pending JSON file
-        # (NOT `hermes skills diff <name>`, which diffs a bundled skill against its stock version).
-        if sub == "diff" and len(out) > 3000:
-            pending_id = args[1] if len(args) > 1 else "<id>"
-            out = out[:3000] + t("gateway.skills.diff_truncated", pending_id=pending_id)
         return out
 
     async def _handle_approvals_command(self, event: MessageEvent) -> str:
@@ -1511,3 +1509,13 @@ class GatewaySlashCommandsMixin(
             return t("gateway.update.start_failed", error=e)
         self._schedule_update_notification_watch()
         return t("gateway.update.starting")
+def _write_review_subject(event: MessageEvent) -> str | None:
+    source = event.source
+    if not source.user_id or source.is_bot:
+        return None
+    return json.dumps(
+        [source.platform.value, source.scope_id, source.chat_id, source.thread_id, source.user_id],
+        separators=(",", ":"),
+    )
+
+

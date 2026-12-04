@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 MEMORY = "memory"
 SKILLS = "skills"
 _SUBSYSTEMS = (MEMORY, SKILLS)
+_PENDING_ID = re.compile(r"(?:[0-9a-f]{8}|[0-9a-f]{32})")
 
 # Per-subsystem config key. Intentionally a single boolean with no "block all writes"
 # state — to disable a subsystem use its own enable flag (e.g. ``memory.memory_enabled``).
@@ -76,19 +77,14 @@ def _pending_files(subsystem: str) -> list:
 
 def stage_write(subsystem: str, payload: dict[str, Any], *, summary: str, origin: str) -> dict[str, Any]:
     """Persist a pending write and return its record (``id`` + metadata). ``payload`` is the exact
-    kwargs to replay the write on approval; ``origin`` is ``foreground`` or ``background_review``.
-    Best-effort: on disk failure it logs and still returns a record — the write is lost, which is
-    the safe failure for an approval gate (nothing silently committed)."""
-    pid = uuid.uuid4().hex[:8]
+    kwargs to replay the write on approval; ``origin`` is ``foreground`` or ``background_review``."""
+    pid = uuid.uuid4().hex
     record = {
         "id": pid, "subsystem": subsystem, "action": payload.get("action", ""),
         "summary": (summary or "").strip(), "origin": origin or "foreground",
         "created_at": time.time(), "payload": payload,
     }
-    try:
-        atomic_json_write(_pending_path(subsystem, pid), record)
-    except Exception as e:  # pragma: no cover - disk failure path
-        logger.error("Failed to stage pending %s write: %s", subsystem, e, exc_info=True)
+    atomic_json_write(_pending_path(subsystem, pid), record, mode=0o600, fsync_dir=True)
     return record
 
 
@@ -97,10 +93,9 @@ def list_pending(subsystem: str) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for p in _pending_files(subsystem):
         try:
-            record = json.loads(p.read_text(encoding="utf-8-sig"))
-            if not isinstance(record, dict):
-                raise ValueError(f"expected a JSON object, got {type(record).__name__}")
-            records.append(record)
+            record = get_pending(subsystem, p.stem)
+            if record is not None:
+                records.append(record)
         except Exception:
             logger.warning("Skipping unreadable pending record: %s", p)
     records.sort(key=lambda r: r.get("created_at", 0))
@@ -109,18 +104,24 @@ def list_pending(subsystem: str) -> list[dict[str, Any]]:
 
 def get_pending(subsystem: str, pending_id: str) -> Optional[dict[str, Any]]:
     """Return a single pending record by id, or None."""
+    if subsystem not in _SUBSYSTEMS or not _PENDING_ID.fullmatch(pending_id):
+        return None
     path = _pending_path(subsystem, pending_id)
-    if not path.exists():
+    if path.is_symlink():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
-        return data if isinstance(data, dict) else None
+        if (isinstance(data, dict) and data.get("id") == pending_id and data.get("subsystem") == subsystem
+                and isinstance(data.get("payload"), dict) and isinstance(data.get("created_at"), (float, int))):
+            return data
     except Exception:
         return None
 
 
 def discard_pending(subsystem: str, pending_id: str) -> bool:
     """Delete a pending record. Returns True if it existed."""
+    if subsystem not in _SUBSYSTEMS or not _PENDING_ID.fullmatch(pending_id):
+        return False
     try:
         path = _pending_path(subsystem, pending_id)
         if path.exists():
@@ -318,6 +319,8 @@ def skill_pending_diff(
     name = payload.get("name", "")
     if action == "batch":
         return _batch_pending_diff(payload)
+    if action == "patch" and payload.get("content"):
+        action = "edit"
     if action == "create":
         return payload.get("content") or ""
     if action not in {"edit", "patch", "write_file"}:
@@ -376,6 +379,8 @@ def _fold_staged(staged: dict[str, dict[str, str]], action: str, name: str,
     if action == "delete":
         staged.pop(name, None)
         return
+    if action == "patch" and op.get("content"):
+        action = "edit"
     label = "SKILL.md" if action == "edit" else (op.get("file_path") or "SKILL.md")
     files = staged.setdefault(name, {})
     if action in {"create", "edit"}:
@@ -392,7 +397,7 @@ def _fold_staged(staged: dict[str, dict[str, str]], action: str, name: str,
         # at this op, so nothing later in the preview should diff against a folded result
         # that will never be committed.
     elif action == "remove_file":
-        files.pop(label, None)
+        files[label] = ""
 
 
 def _batch_pending_diff(payload: dict[str, Any]) -> str:
@@ -405,7 +410,7 @@ def _batch_pending_diff(payload: dict[str, Any]) -> str:
     staged: dict[str, dict[str, str]] = {}
     parts = []
     for i, op in enumerate(ops):
-        op_action, op_name = op.get("action", ""), op.get("name") or ""
+        op_action, op_name = op.get("action", ""), op.get("name") or payload.get("name") or ""
         gist = skill_gist(op_action, op_name, content=op.get("content") or "",
                           file_path=op.get("file_path") or "",
                           old_string=op.get("old_string") or "",

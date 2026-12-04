@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from utils import atomic_write_text
+from approval.staged_intent import ReviewedWrite, StagedIntentError, digest
 from approval.threat_patterns import first_threat_message as _first_threat_message
 
 logger = logging.getLogger("tools.memory_tool")
@@ -35,6 +36,8 @@ def _scan_memory_content(content: str) -> Optional[str]:
 # Why the last refusal/failure in this context happened, for the shared metric only (a closed name from
 # shared_metrics_contract.MEMORY_OP_FAILURE_CLASSES); never part of the result the model sees.
 FAILURE_CLASS: ContextVar[str] = ContextVar("memory_failure_class", default="other")
+_reviewed_write: ContextVar[tuple["MemoryStore", str, ReviewedWrite] | None] = ContextVar(
+    "reviewed_memory_write", default=None)
 _BACKUP_FAILED = " (BACKUP FAILED — file unchanged on disk)"
 
 
@@ -305,6 +308,23 @@ class MemoryStore:
         from tools import memory_tool  # get_memory_dir is monkeypatched there
         return memory_tool.get_memory_dir() / ("USER.md" if target == "user" else "MEMORY.md")
 
+    def review_target(self, target: str) -> tuple[str, str]:
+        path = self._path_for(target)
+        with self._file_lock(path):
+            raw, readable = self._read_raw_checked(path)
+            if not readable:
+                raise StagedIntentError("The current memory file cannot be read.")
+            resolved = str(path.resolve())
+            return resolved, digest([resolved, path.exists(), raw])
+
+    @contextmanager
+    def apply_review(self, target: str, intent: ReviewedWrite):
+        token = _reviewed_write.set((self, target, intent))
+        try:
+            yield
+        finally:
+            _reviewed_write.reset(token)
+
     def _entries_for(self, target: str) -> list[str]:
         return self.user_entries if target == "user" else self.memory_entries
 
@@ -369,6 +389,13 @@ class MemoryStore:
             raw, read_ok = self._read_raw_checked(path)
             if not read_ok:
                 return _read_failed_error(path)
+            review = _reviewed_write.get()
+            if review is not None:
+                owner, reviewed_target, intent = review
+                base = digest([str(path.resolve()), path.exists(), raw])
+                if owner is not self or target != reviewed_target or base != intent.base:
+                    raise StagedIntentError("The memory file changed after review. Open a new review.")
+                intent.require_current()
             oversized = not skip_drift and self._has_oversized_entry(target, raw)
             before = list(dict.fromkeys(self._parse_entries(raw)))
             self._set_entries(target, before)
@@ -380,6 +407,8 @@ class MemoryStore:
                 if oversized and result.get("success") is False and FAILURE_CLASS.get() == "over_budget":
                     return _drift_error(path, self._drift_backup(target, raw))
                 return result
+            if review is not None:
+                review[2].require_current()
             extra_fields = dict(result[2]) if len(result) > 2 else {}
             # An oversized entry is either free text appended without a delimiter or an entry written before the limit was lowered. Pruning is the way
             # back under a lowered limit, so a write that only deletes entries proceeds; one that

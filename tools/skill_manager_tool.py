@@ -10,10 +10,11 @@ existing skills (bundled, hub, user) are modified in place. Layout:
 import contextvars as _ctxvars
 import hashlib
 import json
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, contextmanager, suppress
 import logging
 import re
 import shutil
+import stat
 from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -670,6 +671,7 @@ def _remove_file(name: str, file_path: str) -> dict[str, Any]:
 # Set while replaying an approved staged skill write so skill_manage() does not re-gate it.
 _skill_gate_bypass: _ctxvars.ContextVar[bool] = _ctxvars.ContextVar(
     "skill_gate_bypass", default=False)
+_skill_replay_check = _ctxvars.ContextVar("skill_replay_check", default=None)
 
 
 def _run_write_gate(build_staging):
@@ -686,7 +688,11 @@ def _run_write_gate(build_staging):
     if decision.blocked:
         return tool_error(decision.message, success=False)
     payload, gist = build_staging(wa)
-    record = wa.stage_write(wa.SKILLS, payload, summary=gist, origin=wa.current_origin())
+    try:
+        record = wa.stage_write(wa.SKILLS, payload, summary=gist, origin=wa.current_origin())
+    except OSError:
+        logger.warning("Failed to stage skill write", exc_info=True)
+        return tool_error("Could not save the skill proposal for review.", success=False)
     return json.dumps({"success": True, "staged": True, "pending_id": record["id"],
                        "gist": gist, "message": decision.message}, ensure_ascii=False)
 
@@ -716,16 +722,85 @@ def _skill_manage_from(payload: dict[str, Any], **extra) -> str:
         **{k: payload.get(k) for k in _FLAT_OP_KEYS}, **extra)
 
 
-def apply_skill_pending(payload: dict[str, Any], origin: str = "foreground") -> str:
+def _reviewed_skill_path(path: Path, *, tree: bool = False):
+    """Identify a path and its contents without following redirects in a skill package."""
+    from approval.staged_intent import StagedIntentError
+
+    if _is_path_redirect(path):
+        raise StagedIntentError(f"Cannot review a redirected skill path: {path}")
+    resolved = str(path.resolve())
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return [resolved, "missing"]
+    if stat.S_ISREG(mode):
+        with path.open("rb") as stream:
+            return [resolved, hashlib.file_digest(stream, "sha256").hexdigest()]
+    if stat.S_ISDIR(mode):
+        children = [_reviewed_skill_path(child, tree=True) for child in sorted(path.iterdir())] if tree else []
+        return [resolved, "directory", children]
+    raise StagedIntentError(f"Cannot review a non-regular skill path: {path}")
+
+
+@contextmanager
+def staged_skill_scope(payload: dict[str, Any]):
+    """Snapshot the exact files and directories participating in an approved write."""
+    from approval.staged_intent import StagedIntentError, digest
+
+    operations = payload.get("operations") if payload.get("action") == "batch" else [payload]
+    if not isinstance(operations, list) or not operations:
+        raise StagedIntentError("No skill operations to review.")
+    named_ops = []
+    for op in operations:
+        name = op.get("name") or payload.get("name") or ""
+        action = op.get("action")
+        if action not in _ACTION_HANDLERS or _validate_name(Path(name).name):
+            raise StagedIntentError("The proposal has an invalid skill name or action.")
+        if action == "create" and (_validate_name(name) or _validate_category(op.get("category"))):
+            raise StagedIntentError("The proposal has an invalid new skill name or category.")
+        named_ops.append((name, op, action))
+
+    with _skill_mutation_locks(name for name, _, _ in named_ops):
+        bases = []
+        targets = []
+        for name, op, action in named_ops:
+            found = _find_skill(name)
+            current = found["path"] if found else None
+            if action == "create":
+                target = _resolve_skill_dir(name, op.get("category"))
+                bases.append([name, current and str(current.resolve()), _reviewed_skill_path(target, tree=True)])
+                targets.append(str(target.resolve()))
+            elif current is None:
+                # A prior create in the same atomic proposal may supply the skill.
+                bases.append([name, None])
+            elif action == "delete":
+                bases.append(_reviewed_skill_path(current, tree=True))
+                targets.append(str(current.resolve()))
+            else:
+                _reviewed_skill_path(current)
+                label = op.get("file_path") or "SKILL.md"
+                if action == "edit" or (action == "patch" and op.get("content")):
+                    label = "SKILL.md"
+                target, error = _resolve_supporting_file(current, label)
+                if error:
+                    raise StagedIntentError(error["error"])
+                bases.append(_reviewed_skill_path(target))
+                targets.append(str(target.resolve()))
+        yield digest(bases), list(dict.fromkeys(targets))
+
+
+def apply_skill_pending(payload: dict[str, Any], origin: str = "foreground", *, before_write=None) -> str:
     """Replay a staged skill write, bypassing the gate (the /skills approve handler). A write the
     background-review fork staged keeps its mandatory scan; only the scan, not the fork's other
     guards, follows it, since the approving user has not skill_view'd the target."""
     from tools.skill_provenance import BACKGROUND_REVIEW
     token = _skill_gate_bypass.set(True)
     bg_token = _replaying_background_write.set(origin == BACKGROUND_REVIEW)
+    check_token = _skill_replay_check.set(before_write)
     try:
         return _skill_manage_from(payload)
     finally:
+        _skill_replay_check.reset(check_token)
         _replaying_background_write.reset(bg_token)
         _skill_gate_bypass.reset(token)
 
@@ -830,6 +905,12 @@ def skill_manage(
                 _pre["path"] if _pre else None, complete_package=(action == "delete"), skill=name)
         handler = _ACTION_HANDLERS.get(action, lambda a: _err(
             f"Unknown action '{action}'. Use: create, edit, patch, delete, write_file, remove_file"))
+        if (before_write := _skill_replay_check.get()) is not None:
+            from approval.staged_intent import StagedIntentError
+            try:
+                before_write()
+            except StagedIntentError as exc:
+                return tool_error(str(exc), success=False)
         result = handler({"name": name, **args})
         if isinstance(result, str):
             return result  # tool_error JSON for argument-shape problems (patch)

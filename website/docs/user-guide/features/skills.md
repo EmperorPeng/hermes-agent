@@ -690,15 +690,16 @@ reviewed with the same familiar approve/deny flow as dangerous commands:
 
 ```
 /skills pending             # list staged skill writes + a one-line gist each
-/skills diff <id>           # full unified diff (best viewed in CLI or dashboard)
-/skills approve <id>        # apply it (or 'all')
+/skills review <id>         # view the full proposal and get an approval reference
+/skills approve <review-reference>
 /skills reject <id>         # drop it (or 'all')
 /skills approval on         # turn the gate on (or 'off') and persist it
 ```
 
-The review surface works in the interactive CLI and on messaging platforms
-(diff output is truncated for chat bubbles — read the full diff on the CLI or
-in the pending JSON file). Memory writes have the same gate under
+The review surface works in the interactive CLI and on messaging platforms.
+Open proposals that exceed the chat limit in the local CLI. Each reference
+expires after the configured approval window and authorizes one attempt.
+Memory writes have the same gate under
 `memory.write_approval` — see [Controlling memory writes](./memory.md#controlling-memory-writes-write_approval).
 
 To stop the agent from changing one *specific* skill at all, lock it:

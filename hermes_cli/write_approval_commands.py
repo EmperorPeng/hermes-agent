@@ -4,10 +4,14 @@
 from __future__ import annotations
 
 import json
-from typing import List, Optional
+import logging
+import sqlite3
+from typing import Optional
 
+from approval import staged_intent
 from approval import write_approval as wa
 
+logger = logging.getLogger(__name__)
 
 def _fmt_state(subsystem: str) -> str:
     on = wa.write_approval_enabled(subsystem)
@@ -26,14 +30,14 @@ def _fmt_pending_list(subsystem: str) -> str:
         if subsystem == wa.MEMORY:
             lines.extend(f"      {line}" for line in _matched_entries(r["payload"]))
     lines.append("")
-    lines.append(f"Apply: /{subsystem} approve <id>   Reject: /{subsystem} reject <id>")
-    if subsystem == wa.SKILLS:
-        lines.append("Review full diff: /skills diff <id>")
+    lines.append(f"Review: /{subsystem} review <id>   Reject: /{subsystem} reject <id>")
     return "\n".join(lines)
 
 
 def handle_pending_subcommand(
-    subsystem: str, args: list[str], *, memory_store=None, set_mode_fn=None) -> Optional[str]:
+    subsystem: str, args: list[str], *, memory_store=None, set_mode_fn=None,
+    reviewer: str | None = "local", review_limit: int | None = None,
+) -> Optional[str]:
     """Dispatch a /memory or /skills write-approval subcommand.
 
     ``memory_store`` applies approved memory writes (CLI passes its live store; gateway a freshly
@@ -46,64 +50,56 @@ def handle_pending_subcommand(
     sub, rest = args[0].lower(), args[1:]
     if sub == "pending":
         return _fmt_pending_list(subsystem)
+    if sub in {"review", "diff", "approve", "apply", "reject", "deny", "drop"} and not reviewer:
+        return "A signed-in user is required to review or apply a pending write."
     if sub in {"approve", "apply"}:
-        return _approve(subsystem, rest, memory_store)
+        return _approve(subsystem, rest, memory_store, reviewer)
     if sub in {"reject", "deny", "drop"}:
         return _reject(subsystem, rest)
-    if sub == "diff" and subsystem == wa.SKILLS:
-        return _diff(rest)
+    if sub == "review" or (sub == "diff" and subsystem == wa.SKILLS):
+        return _review(subsystem, rest, memory_store, reviewer, review_limit)
     if sub in {"approval", "mode"}:  # 'mode' kept as a back-compat alias
         return _set_approval(subsystem, rest, set_mode_fn)
     return None  # not ours — caller handles
 
 
-def _usage(subsystem: str) -> str:
-    return f"Usage: /{subsystem} approve|reject <id>  (or 'all')"
-
-
-def _approve(subsystem: str, rest: list[str], memory_store) -> str:
-    if not rest:
-        return _usage(subsystem)
-    target = rest[0]
-    records = wa.list_pending(subsystem)
-    if not records:
-        return f"No pending {subsystem} writes."
-    if target.lower() == "all":
-        targets = list(records)
-    else:
-        rec = wa.get_pending(subsystem, target)
-        if not rec:
-            return f"No pending {subsystem} write with id '{target}'."
-        targets = [rec]
-
-    applied, failed, overwritten, patched, removed = 0, [], [], [], []
-    for rec in targets:
-        ok, msg, result = _apply_one(subsystem, rec, memory_store)
-        if ok:
-            wa.discard_pending(subsystem, rec["id"])
-            applied += 1
-            overwritten.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "replaced"))
-            patched.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "patched"))
-            removed.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "removed"))
-        else:
-            failed.append(f"{rec['id']}: {msg}")
-
-    out = [f"Approved {applied} {subsystem} write(s)."]
-    if overwritten:
-        # A memory 'replace' overwrites the WHOLE matched entry (#117952); the approver
-        # is the last person who can notice a clause went missing, so show what was lost.
-        out.append("Overwrote entire entry (re-add anything you still need):")
-        out.extend(overwritten)
-    if patched:
-        # A patch keeps the rest of the entry, so show it as it was, not as lost text.
-        out.append("Patched entry (as it was before the edit):")
-        out.extend(patched)
-    if removed:
-        out.append("Removed entry (re-add anything you still need):")
-        out.extend(removed)
-    if failed:
-        out.append("Failed:")
-        out.extend(f"  {f}" for f in failed)
+def _approve(subsystem: str, rest: list[str], memory_store, reviewer: str) -> str:
+    if len(rest) != 1 or "." not in rest[0]:
+        return f"Run /{subsystem} review <id> first, then /{subsystem} approve <review-reference>."
+    if subsystem == wa.MEMORY and memory_store is None:
+        return "The memory store is unavailable."
+    try:
+        rec, intent = staged_intent.claim(subsystem, rest[0], reviewer, read_pending=wa.get_pending)
+    except staged_intent.StagedIntentError as exc:
+        return str(exc)
+    except (OSError, sqlite3.Error):
+        logger.exception("Could not claim pending write approval")
+        return "The write approval journal is unavailable."
+    try:
+        try:
+            result = _apply_one(subsystem, rec, memory_store, intent)
+        except staged_intent.StagedIntentError as exc:
+            result = {"success": False, "error": str(exc)}
+        if result.get("rollback_failed"):
+            return "The write outcome is unknown. Check the target before recreating the proposal."
+        applied = bool(result.get("success"))
+        staged_intent.finish(subsystem, rec["id"], applied=applied)
+    except Exception:
+        logger.exception("Pending write %s has an unknown outcome", rec["id"])
+        return "The write outcome is unknown. Check the target before recreating the proposal."
+    if not applied:
+        # The proposal remains visible for inspection. A new proposal is required for a retry.
+        return f"Write {rec['id']} refused. {result.get('error', '')}"
+    wa.discard_pending(subsystem, rec["id"])
+    out = [f"Approved 1 {subsystem} write."]
+    for kind, label in (
+        ("replaced", "Overwrote entire entry"),
+        ("patched", "Patched entry (previous text)"),
+        ("removed", "Removed entry"),
+    ):
+        entries = _changed_entries(result, kind)
+        if entries:
+            out.extend([label, *(f"  {rec['id']}: {entry}" for entry in entries)])
     return "\n".join(out)
 
 
@@ -125,42 +121,76 @@ def _matched_entries(payload) -> list[str]:
             for op in destructive_ops(payload)]
 
 
-def _apply_one(subsystem: str, rec, memory_store):
-    """``(ok, error, result)`` — *result* is the applier's full payload (empty on exceptions)."""
-    payload = rec.get("payload", {})
-    try:
-        if subsystem == wa.MEMORY:
-            if memory_store is None:
-                return False, "memory store unavailable", {}
-            from tools.memory_tool import apply_memory_pending
-            result = apply_memory_pending(payload, memory_store)
-        else:
-            from tools.skill_manager_tool import apply_skill_pending
-            result = json.loads(apply_skill_pending(payload, origin=rec.get("origin", "foreground")))
-        return bool(result.get("success")), result.get("error", ""), result
-    except Exception as e:
-        return False, str(e), {}
+def _apply_one(subsystem: str, rec, memory_store, intent: staged_intent.ReviewedWrite):
+    payload = rec["payload"]
+    intent.require_current()
+    if subsystem == wa.MEMORY:
+        from tools.memory_tool import apply_memory_pending
+        with memory_store.apply_review(payload.get("target"), intent):
+            return apply_memory_pending(payload, memory_store)
+    from tools.skill_manager_tool import apply_skill_pending, staged_skill_scope
+    with staged_skill_scope(payload) as (base, _):
+        if base != intent.base:
+            raise staged_intent.StagedIntentError("The skill target changed after review.")
+        intent.require_current()
+        return json.loads(apply_skill_pending(
+            payload, origin=rec.get("origin", "foreground"), before_write=intent.require_current))
 
 
 def _reject(subsystem: str, rest: list[str]) -> str:
-    if not rest:
-        return _usage(subsystem)
+    if len(rest) != 1:
+        return f"Usage: /{subsystem} reject <id> (or 'all')"
     target = rest[0]
-    if target.lower() == "all":
-        n = sum(1 for rec in wa.list_pending(subsystem) if wa.discard_pending(subsystem, rec["id"]))
-        return f"Rejected {n} pending {subsystem} write(s)."
-    if wa.discard_pending(subsystem, target):
-        return f"Rejected pending {subsystem} write '{target}'."
-    return f"No pending {subsystem} write with id '{target}'."
+    proposals = [rec["id"] for rec in wa.list_pending(subsystem)] if target.lower() == "all" else [target]
+    count = 0
+    blocked = []
+    for proposal in proposals:
+        try:
+            count += staged_intent.reject(subsystem, proposal, discard_pending=wa.discard_pending)
+        except staged_intent.StagedIntentError as exc:
+            blocked.append(f"{proposal}: {exc}")
+        except (OSError, sqlite3.Error):
+            logger.exception("Could not reject pending write")
+            blocked.append(f"{proposal}: The write approval journal is unavailable.")
+    return "\n".join([f"Rejected {count} pending {subsystem} write(s).", *blocked])
 
 
-def _diff(rest: list[str]) -> str:
-    if not rest:
-        return "Usage: /skills diff <id>"
-    rec = wa.get_pending(wa.SKILLS, rest[0])
+def _review(subsystem, rest, memory_store, reviewer, review_limit):
+    from agent.estop import FleetExecutionBlocked, open_fleet_execution_version
+    from approval.context import _get_approval_timeout, format_approval_window
+    if len(rest) != 1:
+        return f"Usage: /{subsystem} review <id>"
+    rec = wa.get_pending(subsystem, rest[0])
     if not rec:
-        return f"No pending skill write with id '{rest[0]}'."
-    return f"# Pending skill write {rec['id']}: {rec.get('summary', '')}\n\n" + wa.skill_pending_diff(rec)
+        return f"No pending {subsystem} write with id '{rest[0]}'."
+    payload = rec["payload"]
+    try:
+        fleet_version = open_fleet_execution_version()
+        ttl = _get_approval_timeout()
+        if ttl <= 0:
+            return "The configured approval window is closed."
+        if subsystem == wa.MEMORY:
+            target = payload.get("target")
+            if memory_store is None or target not in {"memory", "user"}:
+                return "The memory target is unavailable."
+            path, base = memory_store.review_target(target)
+            paths, preview = [path], ""
+        else:
+            from tools.skill_manager_tool import staged_skill_scope
+            with staged_skill_scope(payload) as (base, paths):
+                preview = "\n\n" + wa.skill_pending_diff(rec)
+        details = json.dumps(payload, indent=2, ensure_ascii=False)
+        body = "\n".join([f"Pending {subsystem} write {rec['id']}", *paths, "", details]) + preview
+        if review_limit is not None and len(body) + 200 > review_limit:
+            return f"Open the full proposal from the local Hermes CLI with /{subsystem} review {rec['id']}."
+        reference = staged_intent.issue(
+            subsystem, rec, reviewer, base, fleet_version, ttl, read_pending=wa.get_pending)
+        return f"{body}\n\nApprove within {format_approval_window(ttl)} with /{subsystem} approve {reference}"
+    except (FleetExecutionBlocked, staged_intent.StagedIntentError) as exc:
+        return str(exc)
+    except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
+        logger.exception("Could not prepare review for pending %s write", subsystem)
+        return "The complete proposal or approval journal could not be read."
 
 
 _APPROVAL_VALUES = {

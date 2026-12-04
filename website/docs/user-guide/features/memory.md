@@ -344,7 +344,8 @@ Review staged writes from the CLI or any messaging platform:
 
 ```
 /memory pending             # list staged memory writes (auto ones tagged [auto])
-/memory approve <id>        # apply one (or 'all')
+/memory review <id>         # read the proposed changes and get an approval reference
+/memory approve <review-reference>
 /memory reject <id>         # drop one (or 'all')
 /memory approval on         # turn the gate on (or 'off') and persist it
 ```
@@ -538,15 +539,13 @@ the full diff stays out-of-band:
 
 ```
 /skills pending             # list staged skill writes + a one-line gist each
-/skills diff <id>           # full unified diff (best viewed in CLI or dashboard)
-/skills approve <id>        # apply it (or 'all')
+/skills review <id>         # view the full proposal and get an approval reference
+/skills approve <review-reference>
 /skills reject <id>         # drop it (or 'all')
 /skills approval on         # turn the gate on (or 'off') and persist it
 ```
 
-On a messaging platform, approve a skill from its gist + metadata, or open
-`/skills diff` on the CLI / dashboard / the staged file under
-`~/.hermes/pending/skills/<id>.json` when you want to read the whole change.
+For proposals too long for chat, open `/skills review <id>` in the local CLI.
 Full details in [Gating agent skill writes](./skills.md#gating-agent-skill-writes-skillswrite_approval).
 
 
