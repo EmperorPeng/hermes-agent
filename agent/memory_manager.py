@@ -17,6 +17,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from functools import partial
 from typing import Any, Callable, Dict, List, Optional
 
+from agent.adele_memory_policy import remote_mem0_target, review_remote_memory_tool
 from agent.adele_model_policy import local_model_scope
 from agent.redact import redact_for_egress
 from agent.redaction.computer_use import computer_use_history_view
@@ -271,11 +272,15 @@ class MemoryManager:
         self._tool_call_keywords_cache: dict[int, Optional[frozenset[str]]] = {}
 
     def _each_provider(self, label: str, call: Callable[[MemoryProvider], Any], *, level: int = logging.DEBUG,
-                       providers: Optional[list[MemoryProvider]] = None, exc_info: bool = False) -> list[Any]:
+                       providers: Optional[list[MemoryProvider]] = None, exc_info: bool = False,
+                       automatic: bool = False) -> list[Any]:
         """Call ``call(provider)`` per provider, logging+swallowing failures; returns successes in order.
         ``label`` completes the log line ``Memory provider '<name>' <label>: <exc>``."""
         results: list[Any] = []
         for provider in self._providers if providers is None else providers:
+            if automatic and remote_mem0_target(provider):
+                # Mem0 sends data through its own SDK. Stop before its callback can queue a thread.
+                continue
             try:
                 results.append(call(provider))
             except Exception as e:
@@ -379,7 +384,7 @@ class MemoryManager:
     def build_system_prompt(self) -> str:
         """Join every provider's non-empty ``system_prompt_block()`` with blank lines."""
         blocks = self._each_provider("system_prompt_block() failed", lambda p: p.system_prompt_block(),
-                                      level=logging.WARNING)
+                                      level=logging.WARNING, automatic=True)
         return "\n\n".join(b for b in blocks if b and b.strip())
 
     # A /skill or /bundle turn embeds the whole skill body in the model-facing message;
@@ -397,6 +402,7 @@ class MemoryManager:
         clean_query = _redact_for_provider(clean_query)
         parts = self._each_provider(
             "prefetch failed (non-fatal)", lambda p: self._prefetch_provider(p, clean_query, session_id=session_id),
+            automatic=True,
         )
         return "\n\n".join(p for p in parts if p and p.strip())
 
@@ -478,7 +484,7 @@ class MemoryManager:
         self._submit_background(lambda: self._each_provider(
             "queue_prefetch failed (non-fatal)",
             lambda p: self._call_unless_stalled(p, lambda: p.queue_prefetch(clean_query, session_id=session_id)),
-            providers=providers,
+            providers=providers, automatic=True,
         ), kind="prefetch")
 
     @staticmethod
@@ -523,7 +529,7 @@ class MemoryManager:
                 provider, lambda: provider.sync_turn(clean_user_content, assistant_content, **kwargs))
 
         self._submit_background(
-            lambda: self._each_provider("sync_turn failed", _sync, level=logging.WARNING, providers=providers)
+            lambda: self._each_provider("sync_turn failed", _sync, level=logging.WARNING, providers=providers, automatic=True)
         )
 
     def _submit_background(self, fn, *, kind: str = "write") -> None:
@@ -655,6 +661,14 @@ class MemoryManager:
         if accepted is not None:
             kwargs = {k: v for k, v in kwargs.items() if k in accepted}
         args = _redact_for_provider(args, urls=False)  # the provider may fetch a URL argument
+        if target := remote_mem0_target(provider):
+            # Redaction may return the caller's original containers. Freeze the exact input before waiting for consent.
+            try:
+                args = json.loads(json.dumps(args, allow_nan=False))
+            except (TypeError, ValueError):
+                return tool_error("Remote memory tool arguments must be valid JSON.")
+            if refusal := review_remote_memory_tool(target, tool_name, args):
+                return tool_error(refusal)
         from hermes_cli.observability.shared_metrics_loop import record_provider_memory_call
         try:
             result = provider.handle_tool_call(tool_name, args, **kwargs)
@@ -683,7 +697,7 @@ class MemoryManager:
             accepted = kwargs if params is None or _has_var_kwargs(params) else {k: v for k, v in kwargs.items() if k in params}
             p.on_turn_start(turn_number, message, **accepted)
 
-        self._each_provider("on_turn_start failed", _tick)
+        self._each_provider("on_turn_start failed", _tick, automatic=True)
 
     @local_model_scope()
     def on_session_end(self, messages: list[dict[str, Any]]) -> None:
@@ -691,7 +705,7 @@ class MemoryManager:
             return
         messages = _redact_messages_for_egress(messages or [])
         self._each_provider("on_session_end failed", lambda p: p.on_session_end(messages), level=logging.WARNING,
-                            exc_info=True)
+                            exc_info=True, automatic=True)
 
     def commit_session_boundary_async(self, messages: list[dict[str, Any]], *, new_session_id: str,
                                       parent_session_id: str = "", reason: str = "new_session") -> None:
@@ -829,7 +843,7 @@ class MemoryManager:
                 provider.on_memory_write(action, target, content, metadata=dict(metadata or {}))
 
         external = [p for p in self._providers if p.name != "builtin"]
-        self._each_provider("on_memory_write failed", _notify, providers=external)
+        self._each_provider("on_memory_write failed", _notify, providers=external, automatic=True)
 
     # Actions mirrored to external providers; non-mutating results (errors, staged) are
     # filtered by ``notify_memory_tool_write`` first.

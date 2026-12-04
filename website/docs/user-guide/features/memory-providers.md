@@ -47,6 +47,13 @@ The built-in memory (MEMORY.md / USER.md) continues to work exactly as before. T
 
 Everything Hermes hands a provider (turns, the transcript including tool output, recall queries, session-end and pre-compression transcripts, mirrored memory writes, delegation results and the arguments of the provider's own tools) passes through the same secret scrub as chat-platform and cron delivery first, so a key echoed into tool output is masked before the provider can store it. Like that delivery scrub it applies even with `security.redact_secrets: false`. Unlike chat delivery, credential-named URL query parameters (`?api_key=…`, `?accessToken=…`) and URL userinfo are masked too in what a provider stores; the arguments of the provider's own tools keep their URLs intact, because a tool may fetch the URL it is given (a pre-signed or share link). A remote image in a synced turn is stored too, so a signed image URL (`?X-Amz-Signature=…`) reaches the provider masked; inline (`data:`) images pass through unchanged. Credentials with no recognisable shape (an arbitrary password, an opaque token outside a `key=value` or `Bearer` context) are not detected; your local transcript keeps the original text.
 
+In ordinary sessions using Mem0 Platform or a non-loopback Mem0 HTTP server, Adèle skips
+automatic recall and turn capture before the plugin starts its SDK workers. An explicit Mem0
+tool invocation requires a live once-only review showing the destination, tool and arguments;
+a local-only task cannot request this exception. The plugin's instruction to proactively
+search remote memory is omitted. This HTTP policy leaves the operator-configured OSS backend
+and loopback HTTP mode on their existing paths.
+
 ## Available Providers
 
 ### Honcho
