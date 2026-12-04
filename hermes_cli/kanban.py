@@ -212,7 +212,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "schedule", "unblock", "promote", "archive", "dispatch", "daemon", "repair",
     "heartbeat", "notify-subscribe", "notify-unsubscribe", "specify", "decompose",
     "request-review", "request-changes", "reopen-review", "start-document", "save-document", "record-document-draft",
-    "import-document-source", "import-test-evidence",
+    "import-document-source", "import-test-evidence", "link-document-copy",
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log", "prepare-work-document",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
     "apply-work-source",
@@ -1469,11 +1469,32 @@ def _cmd_record_document_draft(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_link_document_copy(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_document_copies import link_copy
+
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        raise ValueError("Link a published copy in an operator session")
+    tenant = _document_query_tenant(args)
+    graph = _graph_file_session()
+    with kbc.connect_closing() as conn:
+        result = link_copy(conn, graph, args.task_id, tenant, args.saved_event, args.drive_id, args.item_id,
+                           args.etag, _profile_author())
+    _print_json(result, ascii=True)
+    return 0
+
+
+def _document_query_tenant(args):
+    pinned = os.environ.get("HERMES_TENANT")
+    if pinned and args.tenant is not None and args.tenant != pinned:
+        raise ValueError("Use the assigned document tenant")
+    return args.tenant or pinned
+
+
 def _cmd_find_project_documents(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_document_library import find_documents
 
     with _document_board_snapshot() as conn:
-        result = find_documents(conn, args.tenant, args.customer, args.project, args.document_type,
+        result = find_documents(conn, _document_query_tenant(args), args.customer, args.project, args.document_type,
                                 args.query, args.limit)
     _print_json(result, ascii=True)
     return 0
@@ -1492,7 +1513,7 @@ def _cmd_document_dependents(args: argparse.Namespace) -> int:
     from hermes_cli.kanban_document_library import dependents
 
     with _document_board_snapshot() as conn:
-        result = dependents(conn, args.task_id, args.tenant, args.source_attachment)
+        result = dependents(conn, args.task_id, _document_query_tenant(args), args.source_attachment)
     _print_json(result, ascii=True)
     return 0
 
@@ -1519,6 +1540,10 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
             from hermes_cli.kanban_document_history import history
             _print_json(history(conn, args.task_id), ascii=True)
             return 0
+        task = kb.get_task(conn, args.task_id)
+        pinned = os.environ.get("HERMES_TENANT")
+        if not task or (pinned and pinned != task.tenant):
+            raise ValueError("No matching document in this tenant")
         review_event = args.review_event
         if save_event is not None:
             from hermes_cli.kanban_document_storage import receipt_review_event
@@ -1530,9 +1555,6 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
         readers = {}
         if check_tests:
             from hermes_cli.kanban_document_evidence import source_reader
-            task = kb.get_task(conn, args.task_id)
-            if os.environ.get("HERMES_TENANT") and os.environ["HERMES_TENANT"] != task.tenant:
-                raise ValueError("No matching document in this tenant")
             compare = source_reader(task)
             readers.update({"junit-case": compare, "junit-capture": compare})
         if directory or compare_remote or check_tests:
@@ -1542,6 +1564,9 @@ def _cmd_document_status(args: argparse.Namespace) -> int:
         if check_remote:
             graph.require_user()
             readers["microsoft-graph"] = graph.compare_source
+            if status.get("linked_drive_copies"):
+                from hermes_cli.kanban_document_copies import check_linked_copies
+                check_linked_copies(graph, task.tenant, status["linked_drive_copies"])
         if check_outlook:
             from hermes_cli.kanban_outlook_sources import OutlookSources
             readers["outlook"] = OutlookSources(graph).compare_source
@@ -2039,6 +2064,7 @@ _HANDLERS = {
     "document-history": _cmd_document_status,
     "find-project-documents": _cmd_find_project_documents,
     "document-dependents": _cmd_document_dependents,
+    "link-document-copy": _cmd_link_document_copy,
     "record-document-draft": _cmd_record_document_draft,
     "start-document": _cmd_start_document,
     "find-document-sources": _cmd_find_document_sources,

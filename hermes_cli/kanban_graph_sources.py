@@ -185,8 +185,7 @@ class GraphFiles:
             url = page.get("@odata.nextLink")
         return {"drive_id": drive, "matches": results, "more": False}
 
-    def capture(self, conn, task_id, drive, item_id, etag, author):
-        require_open_plan(conn, task_id)
+    def selected_file(self, drive, item_id, etag):
         uri = GRAPH + "/drives/" + _segment(drive) + "/items/" + _segment(item_id)
         self.require_user()
         metadata_url = uri + "?$select=" + FIELDS
@@ -204,4 +203,9 @@ class GraphFiles:
         origin = {"uri": uri, "provider": "microsoft-graph", "drive_id": drive, "item_id": item_id,
                   "etag": item["etag"], "last_modified": item["last_modified"]}
         mime = raw["file"].get("mimeType") or "application/octet-stream"
-        return store_source_snapshot(conn, task_id, item["name"], data, mime, origin, author)
+        return item["name"], data, mime, origin
+
+    def capture(self, conn, task_id, drive, item_id, etag, author):
+        require_open_plan(conn, task_id)
+        name, data, mime, origin = self.selected_file(drive, item_id, etag)
+        return store_source_snapshot(conn, task_id, name, data, mime, origin, author)

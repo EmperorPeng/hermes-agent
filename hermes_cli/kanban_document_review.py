@@ -532,6 +532,10 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
     from hermes_cli.kanban_document_quality import quality_status
     from hermes_cli.kanban_work_documents import review_sources
     work_sources = review_sources(conn, plan["task_id"] if plan else task_id, versions["sources"], card["tenant"])
+    saved_copies = [{**json.loads(row[1]), "save_event_id": row[0]} for row in saved]
+    from hermes_cli.kanban_document_copies import linked_copies
+    drive_copies = [link for receipt in saved_copies if integrity == "match" and receipt.get("output") == versions["output"]
+                    and receipt.get("approval_event_id") == approval[0] for link in linked_copies(conn, task_id, receipt)]
     return {"task_id": task_id, "card_status": card["status"], "review_event_id": review["id"],
             **({"work_source_status": work_sources} if work_sources else {}),
             **({"verification_evidence": versions["verification_evidence"]} if "verification_evidence" in versions else {}),
@@ -540,7 +544,7 @@ def document_status(conn, task_id: str, review_event: int | None = None) -> dict
             "review_run_id": review["run_id"], "approval_event_id": approval[0] if approval else None,
             "handoff_integrity": integrity,
             "plan": plan, "render": render, "files_match": all(entry["status"] == "match" for entry in files), "files": files,
-            "saved_copies": [{**json.loads(row[1]), "save_event_id": row[0]} for row in saved],
+            "saved_copies": saved_copies, **({"linked_drive_copies": drive_copies} if drive_copies else {}),
             **({"production_recipe": versions["production_recipe"]} if "production_recipe" in versions else {}),
             **{key: versions[key] for key in ("producer_review_required", "self_review", "authoring_receipt_required",
                                               "authoring", "source_review", "revision_review", "project_publication")
