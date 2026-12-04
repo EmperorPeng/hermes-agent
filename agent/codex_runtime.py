@@ -164,10 +164,14 @@ def _queue_token_counts(agent, fail_msg: str, *fail_extra: Any, counts: Callable
 
 def _record_codex_app_server_usage(agent, turn, messages=None) -> dict[str, Any]:
     """Translate Codex app-server token usage into Hermes accounting. Prompt bucket = uncached + cached
-    + cache-write input; a turn with no usage still counts as one API call.
+    + cache-write input; an attempted dispatch with no usage still counts as one API call.
     ``messages`` (the transcript mirror) lets real usage anchor the next preflight: this runtime bypasses
     the main loop's capture, and the mirror is never compacted natively, so without an anchor the rough
     estimate grows monotonically and hermes-mode fires thread compaction on tiny threads (#100381)."""
+    # Reservation conflicts, preflight refusals and cancellation before the wire all
+    # reach turn finalization. The session ledger must agree with the returned api_calls.
+    if not getattr(turn, "model_dispatch_attempted", True):
+        return {}
     agent.session_api_calls += 1
     usage = getattr(turn, "token_usage_last", None)
     compressor = getattr(agent, "context_compressor", None)
