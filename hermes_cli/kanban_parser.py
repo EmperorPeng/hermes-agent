@@ -410,6 +410,8 @@ _SPECS = [
     _cmd("correct-work-source", [_TASK_ID, _TENANT], help="Correct a source revision, evidence or task link from JSON on stdin"),
     _cmd("work-brief", [_TENANT, _arg("--hours", type=int, default=24, help="Upcoming deadline window in hours")],
          help="List personal work, deadline risks, outstanding replies, clarification and approvals"),
+    _cmd("prepare-work-document", [_TASK_ID, _TENANT, _arg("--proposal", required=True, help="Proposal ID from work-brief")],
+         help="Prepare a document plan and editable draft outline for the selected commitment"),
     _cmd("work-plan", [_arg("start", help="Working interval start including UTC offset"),
          _arg("end", help="Working interval end including UTC offset"), _TENANT],
          help="Propose focus blocks using Outlook calendar availability (delegated Graph token on stdin)"),

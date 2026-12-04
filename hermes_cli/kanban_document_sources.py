@@ -1,6 +1,6 @@
 """Find local project files and capture the chosen revisions on a document plan."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import hashlib
 import json
 import mimetypes
@@ -93,11 +93,11 @@ def require_open_plan(conn, task_id):
         raise ValueError("Import source files on an open document plan before review")
 
 
-def store_source_snapshot(conn, task_id, name, data, mime, origin, author):
+def store_source_snapshot(conn, task_id, name, data, mime, origin, author, *, cleanup=None):
     validate_attachment_bytes(data, filename=name, mime=mime)
     digest = hashlib.sha256(data).hexdigest()
     snapshot = {**origin, "sha256": digest, "size": len(data)}
-    with ExitStack() as files, kb.write_txn(conn):
+    with (ExitStack() if cleanup is None else nullcontext(cleanup)) as files, kb.write_txn(conn, allow_nested=cleanup is not None):
         require_open_plan(conn, task_id)
         directory = _task_directory(conn, task_id)
         if directory.resolve() != directory:
