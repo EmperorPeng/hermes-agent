@@ -872,10 +872,11 @@ def _record_review_usage_to_parent(
     or ``sessions`` row."""
     try:
         session_db = getattr(parent_agent, "_session_db", None)
-        session_id = session_id or getattr(parent_agent, "session_id", None)
+        if session_id is None:
+            session_id = getattr(parent_agent, "session_id", None)
         counts = {key: int(usage.get(key) or 0) for key in _USAGE_COUNTERS}
-        if session_db is None or not session_id or not any(counts.values()):
-            return  # no DB, or the fork made no successful API calls (e.g. failed at spawn)
+        if not session_id or not any(counts.values()):
+            return
         from agent.agent_init_session import agent_interface
         if (store := store if store is not None else agent_interface(parent_agent)) is not None:
             from persistence.conversation.usage import TokenCounts
@@ -886,6 +887,8 @@ def _record_review_usage_to_parent(
                 tokens=TokenCounts(**counts), estimated_cost_usd=usage.get("estimated_cost_usd"),
                 api_call_count=api_calls,
             )
+            return
+        if session_db is None:
             return
         session_db.record_auxiliary_usage(
             session_id, task=task, model=usage.get("model"),
@@ -1261,6 +1264,7 @@ class _ReviewForkState:
     review_messages: list[dict] = field(default_factory=list)
     review_usage: dict[str, Any] = field(default_factory=dict)
     store: Any = None  # the fork's own reference on the parent's store, for its usage write
+    accounting_session_id: Optional[str] = None
 
 
 def _release_fork_clients(review_agent: Any) -> None:
@@ -1345,7 +1349,7 @@ def _run_review_fork(
         # still attributed. The recorder never raises.
         if st.review_agent is not None:
             st.review_usage.update(_snapshot_review_usage(st.review_agent))
-            _record_review_usage_to_parent(agent, st.review_usage, store=st.store)
+            _record_review_usage_to_parent(agent, st.review_usage, session_id=st.accounting_session_id, store=st.store)
         # Publish completion as soon as the provider-capable phase has returned or startup
         # cancellation has fenced it out (unregister + finish are identity-scoped and idempotent).
         _track_review_fork(agent, st.review_agent, register=False)
@@ -1366,7 +1370,7 @@ def _publish_review_summary(agent: Any, actions: list[str]) -> None:
 def _run_review_in_thread(
     agent: Any, messages_snapshot: list[dict], prompt: str,
     task_cfg: Optional[dict[str, Any]] = None, review_run: Optional[_BackgroundReviewRun] = None,
-    review_memory: bool = False, explicit: bool = False,
+    review_memory: bool = False, explicit: bool = False, accounting_session_id: Optional[str] = None,
 ) -> None:
     """Daemon-thread worker: build the fork, run the prompt, surface the action summary via
     ``agent._safe_print`` / ``background_review_callback``. ``review_run`` (from
@@ -1391,7 +1395,9 @@ def _run_review_in_thread(
         )
         _set_thread_approval_callback(None)
         return
-    st = _ReviewForkState()
+    if accounting_session_id is None:
+        accounting_session_id = getattr(agent, "session_id", "") or ""
+    st = _ReviewForkState(accounting_session_id=accounting_session_id)
     # The gateway's stop may close the parent's handle while the review runs: the fork records its usage through its
     # own reference on the same store, released when the fork finishes.
     with suppress(Exception):
@@ -1489,10 +1495,13 @@ def spawn_background_review_thread(
             f"focus — prioritize it over the general instructions above:\n{focus}"
         )
 
+    # /new or /reset can rotate the parent's session while the worker waits or runs.
+    accounting_session_id = getattr(agent, "session_id", "") or ""
+
     def _target() -> None:  # resolves _run_review_in_thread at call time (tests patch it)
         _run_review_in_thread(
             agent, messages_snapshot, prompt, task_cfg=task_cfg, review_run=review_run,
-            review_memory=review_memory, explicit=explicit)
+            review_memory=review_memory, explicit=explicit, accounting_session_id=accounting_session_id)
 
     return _target, prompt
 
