@@ -71,7 +71,7 @@ def link_work(conn, scope, task_id, key, bind, author):
         return {"task_id": task_id, "entry_key": row["entry_key"], "result": "linked" if inserted.rowcount else "existing"}
 
 
-def record(conn, scope, request, author):
+def record(conn, scope, request, author, *, reviewed_pr=None):
     fields = {"key", "kind", "summary", "basis", "decided_by", "related", "supersedes", "task_id", "bind_task", "document"}
     if not isinstance(request, dict) or request.keys() - fields or request.get("kind") not in KINDS:
         raise ValueError("Supply a requirement, issue or decision with a stable entry key, summary and basis")
@@ -93,6 +93,8 @@ def record(conn, scope, request, author):
         raise ValueError("bind_task requires an explicitly selected task ID")
     if task:
         payload["task_id"] = task
+    if reviewed_pr is not None:
+        payload["github_pr"] = {"revision": reviewed_pr["revision"], **reviewed_pr["source"]}
     digest = review_digest([kind, previous, payload, request.get("document"), bind])
     with kb.write_txn(conn):
         recorded = conn.execute(f"SELECT id,request_digest FROM project_history_entries WHERE {_SCOPE} AND entry_key=?",

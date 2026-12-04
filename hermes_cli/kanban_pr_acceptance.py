@@ -32,8 +32,8 @@ def validate_contract(value: str | None) -> str:
 
 
 def _api(endpoint: str, *, query: str | None = None, paginate: bool = False,
-         profile_home: str | None = None):
-    command = ["gh", "api", endpoint, "--hostname", "github.com"]
+         profile_home: str | None = None, executable: str = "gh"):
+    command = [executable, "api", endpoint, "--hostname", "github.com"]
     if query is not None:
         command += ["-f", "query=" + query]
     if paginate:
