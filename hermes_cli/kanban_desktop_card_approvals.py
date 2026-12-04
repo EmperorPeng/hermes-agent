@@ -11,8 +11,9 @@ from hermes_cli.kanban_operator_review import fleet_board_path, review_digest
 
 
 PAGE = 20
-STATES = ("pending", "approved", "expired", "denied", "cancelled", "refused", "dispatching", "used")
-COVERAGE = "indexed_exact_tool_approvals"
+EXACT_STATES = ("pending", "approved", "expired", "denied", "cancelled", "refused", "dispatching", "used")
+STAGED_STATES = ("staging", "pending", "awaiting_decision", "expired", "applying", "applied", "refused", "denied")
+COVERAGE = "indexed_tool_approvals"
 
 
 def _date(value):
@@ -20,13 +21,20 @@ def _date(value):
 
 
 def valid_entry(row):
-    if not isinstance(row, dict) or set(row) != {"approval_id", "lane", "status", "updated_at", "expires_at",
+    if not isinstance(row, dict) or set(row) != {"approval_id", "lane", "status", "updated_at", "expires_at", "proposal_id",
                                                   "receipt_id", "dispatch_state", "reviewed_effect"}:
         return False
     receipt = row["receipt_id"]
+    if row["lane"] in ("memory", "skills"):
+        if (row["status"] not in STAGED_STATES or not isinstance(row["proposal_id"], str)
+                or not re.fullmatch("[a-f0-9]{32}", row["proposal_id"])
+                or not (row["expires_at"] is None or _date(row["expires_at"]))):
+            return False
+    elif (row["lane"] not in ("plugin", "terminal") or row["status"] not in EXACT_STATES
+          or row["proposal_id"] is not None or not _date(row["expires_at"])):
+        return False
     return (isinstance(row["approval_id"], str) and re.fullmatch("[a-f0-9]{64}", row["approval_id"]) is not None
-            and row["lane"] in ("terminal", "plugin") and row["status"] in STATES
-            and _date(row["updated_at"]) and _date(row["expires_at"])
+            and _date(row["updated_at"])
             and ((receipt is None and row["dispatch_state"] is None and row["reviewed_effect"] is None)
                  or (isinstance(receipt, str) and re.fullmatch("[a-f0-9]{32}", receipt) is not None
                      and row["dispatch_state"] in ("dispatching", "returned", "outcome_unknown")
@@ -57,8 +65,12 @@ def read(root, home, policy, params):
         raise ValueError("Unverified approval history")
     entries = []
     for raw in ledger["approvals"]:
-        row = {k: raw[k] for k in ("approval_id", "lane", "status", "updated_at", "expires_at",
+        row = {k: raw[k] for k in ("approval_id", "lane", "status", "updated_at", "expires_at", "proposal_id",
                                     "receipt_id", "dispatch_state", "reviewed_effect")}
+        if raw["lane"] == "staged":
+            if raw.get("dispatch_role") != "proposal_creation":
+                raise ValueError("Unverified proposal receipt")
+            row["lane"] = {"memory": "memory", "skill_manage": "skills"}[raw["tool"]]
         if not valid_entry(row):
             raise ValueError("Unverified approval metadata")
         entries.append(row)
