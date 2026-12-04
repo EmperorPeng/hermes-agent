@@ -225,8 +225,8 @@ function AdeleTaskStatusPanel({ operatorControls = false, chat, localProfile }: 
             {run.lastHeartbeatAt !== null && <><dt>{copy.heartbeat}</dt><dd>{formatTime(run.lastHeartbeatAt)}</dd></>}
             {run.endedAt !== null && <><dt>{copy.ended}</dt><dd>{formatTime(run.endedAt)}</dd></>}
           </dl>}
-        {result?.state === 'available' && progress.state === 'available' && run && <AdeleRunHistory
-          key={JSON.stringify([result.fleet, board, taskId, run.id])} fleet={result.fleet} board={result.board}
+        {result?.state === 'available' && progress.state === 'available' && result.targetScope && run && <AdeleRunHistory
+          key={JSON.stringify([result.targetScope, result.board, result.taskId, run.id])} scope={result.targetScope} fleet={result.fleet} board={result.board}
           taskId={result.taskId} latest={run} count={progress.count} stateLabel={state => copy[state]} busy={runBusy}
           onBusy={setRunBusy} operatorControls={operatorControls} />}
       </details>}

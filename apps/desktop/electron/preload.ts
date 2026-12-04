@@ -533,8 +533,8 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
       ipcRenderer.invoke('hermes:adele:personal-presence-set', scope, decision, language),
     readAdeleTaskStatus: (board: string, taskId: string, expectedScope?: string) =>
       ipcRenderer.invoke('hermes:adele:task-status', board, taskId, expectedScope),
-    readAdeleRunHistory: (fleet: string, board: string, taskId: string, cursor: string) =>
-      ipcRenderer.invoke('hermes:adele:card-run-history', fleet, board, taskId, cursor),
+    readAdeleRunHistory: (fleet: string, board: string, taskId: string, cursor: string, scope: string) =>
+      ipcRenderer.invoke('hermes:adele:card-run-history', fleet, board, taskId, cursor, scope),
     operateAdeleRun: (action: RunAction, selection: RunSelection) =>
       ipcRenderer.invoke('hermes:adele:card-run-control', action, selection),
     compareAdeleTaskApproval: (board: string, taskId: string) => ipcRenderer.invoke('hermes:adele:task-approval-receipt', board, taskId),
