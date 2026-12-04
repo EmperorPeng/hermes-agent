@@ -40,7 +40,7 @@ import { notify, notifyError, readableError } from '@/store/notifications'
 import { usePortalShell } from '@/store/shell-variant'
 
 import { cloudTeamChanged, reconnectMovedCloudAgent } from './cloud-team-change'
-import { AdeleFleetStatusRow, AdeleStopReceiptRow } from './adele-fleet-status-row'
+import { AdeleFleetControls } from './adele-fleet-controls'
 import { AdeleTaskStatusRow } from './adele-task-status-row'
 import { ConnectionsRegistrySection } from './connections-registry'
 import { CONTROL_TEXT } from './constants'
@@ -1413,8 +1413,7 @@ function GatewayDiagnosticsRows({ keychain }: { keychain: ReturnType<typeof useK
   return (
     <>
       <KeychainEncryptionSetting keychain={keychain} />
-      <AdeleFleetStatusRow />
-      <AdeleStopReceiptRow />
+      <AdeleFleetControls />
       <AdeleTaskStatusRow />
       <ListRow
         action={
