@@ -112,7 +112,8 @@ def respond(conn, tenant, task_id, key, reaction, until):
     if reaction not in REACTIONS or (reaction in ("snooze", "poor-timing")) != (resumes is not None):
         raise ValueError("Give an --until time for snooze or poor-timing only")
     with kb.write_txn(conn):
-        detail(conn, task_id, tenant)
+        if detail(conn, task_id, tenant)["status"] in ("done", "archived"):
+            raise ValueError("Feedback for a closed task has been summarized")
         scope = (_owner(), tenant or "", task_id, key)
         prior = conn.execute("SELECT reaction,resume_at FROM work_attention_responses WHERE owner=? AND tenant=? AND task_id=? "
                              "AND suggestion_key=?", scope).fetchone()
@@ -146,13 +147,21 @@ def report(conn, tenant, days):
     if not 1 <= days <= 366:
         raise ValueError("Choose a report window from 1 to 366 days")
     now = int(time.time())
-    since = now - days * 86400
+    # Completed tasks retain UTC-day counts, so both sets use the same day boundaries.
+    since = (now // 86400 - days + 1) * 86400
     rows = conn.execute("SELECT interaction,reason,presence,COUNT(*) AS events,"
                         "COUNT(DISTINCT suggestion_key) AS distinct_suggestions FROM work_attention_events "
                         "WHERE owner=? AND tenant=? AND recorded_at BETWEEN ? AND ? "
                         "GROUP BY interaction,reason,presence ORDER BY interaction,reason,presence",
                         (_owner(), tenant or "", since, now))
-    return {"tenant": tenant, "since": since, "as_of": now, "groups": [dict(row) for row in rows]}
+    groups = [dict(row) for row in rows]
+    closed = conn.execute("SELECT interaction,NULLIF(reason,'') AS reason,NULLIF(presence,'') AS presence,"
+                          "SUM(event_count) AS events FROM work_attention_daily "
+                          "WHERE owner=? AND tenant=? AND day BETWEEN ? AND ? "
+                          "GROUP BY interaction,reason,presence ORDER BY interaction,reason,presence",
+                          (_owner(), tenant or "", since, now))
+    return {"tenant": tenant, "since": since, "as_of": now, "groups": groups,
+            "summarized_groups": [dict(row) for row in closed]}
 
 
 def watch(conn, tenant, hours, gap_minutes, interval, emit):

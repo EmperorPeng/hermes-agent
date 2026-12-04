@@ -1032,6 +1032,7 @@ def _cmd_work_attention(args):
         elif args.kanban_action == "work-feedback":
             result = attention.respond(conn, args.tenant, args.task_id, args.key, args.reaction, args.until)
         elif args.kanban_action == "work-attention-report":
+            conn.execute("BEGIN")
             result = attention.report(conn, args.tenant, args.days)
         elif args.kanban_action == "work-attention-calendar":
             from hermes_cli import kanban_attention_calendar as calendar

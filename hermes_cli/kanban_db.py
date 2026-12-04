@@ -964,6 +964,12 @@ CREATE TABLE IF NOT EXISTS work_attention_events (
 );
 CREATE INDEX IF NOT EXISTS idx_attention_events_time ON work_attention_events(owner,tenant,recorded_at);
 CREATE INDEX IF NOT EXISTS idx_attention_events_task ON work_attention_events(task_id,suggestion_key,id);
+CREATE TABLE IF NOT EXISTS work_attention_daily (
+    task_id TEXT NOT NULL, owner TEXT NOT NULL, tenant TEXT NOT NULL, day INTEGER NOT NULL,
+    interaction TEXT NOT NULL, reason TEXT NOT NULL, presence TEXT NOT NULL, event_count INTEGER NOT NULL,
+    PRIMARY KEY(task_id,owner,tenant,day,interaction,reason,presence)
+);
+CREATE INDEX IF NOT EXISTS idx_attention_daily_scope ON work_attention_daily(owner,tenant,day);
 
 CREATE TABLE IF NOT EXISTS task_links (
     parent_id  TEXT NOT NULL,
@@ -4077,7 +4083,7 @@ def _delete_task_relations(conn: sqlite3.Connection, task_id: str) -> None:
     """Delete every row referencing ``task_id`` (schema has no ON DELETE CASCADE)."""
     conn.execute("DELETE FROM task_links WHERE parent_id = ? OR child_id = ?", (task_id, task_id))
     for table in ("task_comments", "task_events", "task_runs", "kanban_notify_subs",
-                  "task_commitments", "task_commitment_sources", "work_attention_responses", "work_attention_events",
+                  "task_commitments", "task_commitment_sources", "work_attention_responses", "work_attention_events", "work_attention_daily",
                   "task_support_entries",
                   "task_support_crm", "task_support_replies", "task_support_crm_updates", "task_support_crm_routes"):
         conn.execute(f"DELETE FROM {table} WHERE task_id = ?", (task_id,))
