@@ -4,7 +4,7 @@
 
 원본은 `Adele_Technical_Design_v0.2.html`이며 SHA-256은 `4580bf3b3be84947dd917346f065a61c8742d7923bc177f0f84087ebc946e7a7`이다. 작업 계획서의 사용자 요구 510개는 별도 집계다. 인수 기준 후보는 설계의 질문 단위에 연결했다.
 
-아래의 **소스 대조** 표에서 커밋 링크를 열면 해당 시점의 구현을 읽을 수 있다. 소스를 대조한 항목은 39개다. **개별 근거 미기입**은 이 색인에서 해당 항목을 아직 소스까지 대조하지 않았다는 뜻이다. 이번 작업의 인수 시험은 보류 중이다. 과거 시험의 실행 범위와 결과는 [세부 작업 계획](ADELE_DETAILED_WORK_PLAN.md)에서 확인할 수 있다.
+아래의 **소스 대조** 표에서 커밋 링크를 열면 해당 시점의 구현을 읽을 수 있다. 소스를 대조한 항목은 42개다. **개별 근거 미기입**은 이 색인에서 해당 항목을 아직 소스까지 대조하지 않았다는 뜻이다. 이번 작업의 인수 시험은 보류 중이다. 과거 시험의 실행 범위와 결과는 [세부 작업 계획](ADELE_DETAILED_WORK_PLAN.md)에서 확인할 수 있다.
 
 ## Q.001 존재 목적과 역할
 
@@ -399,7 +399,14 @@
 
 ## Q.056 작업 제어 기능
 
-**개별 근거 미기입** `ADE-056-01`, `ADE-056-02`, `ADE-056-03`, `ADE-056-04`, `ADE-056-05`, `ADE-056-06`, `ADE-056-07`
+**소스 대조**
+
+| 원자 항목 | 구현 근거 | 남은 확인 |
+| --- | --- | --- |
+| `ADE-056-05` 사용자가 작업을 직접 인수한다. | 서명 취소가 접수되고 워커 턴이 반환되면 카드를 사용자 입력 대기 상태로 유지한다. [취소 반환 처리](https://github.com/EmperorPeng/hermes-agent/blob/e7bdd96c369a9e2359861e78ec6a1cb814724c42/hermes_cli/kanban_run_cancel.py) | 외부에서 이미 적용된 결과와 앱 인수 화면 |
+| `ADE-056-06` 사용자 수정 결과로 아델에게 다시 위임한다. | 운영자가 원본 취소 ID와 수정 내용을 지정한다. 카드의 다음 실행에 전달할 댓글과 의존성 재평가를 한 트랜잭션에 저장한다. [재위임 처리](https://github.com/EmperorPeng/hermes-agent/blob/e7bdd96c369a9e2359861e78ec6a1cb814724c42/hermes_cli/kanban_run_cancel.py) | 실제 워커의 수정 반영 |
+
+**개별 근거 미기입** `ADE-056-01`, `ADE-056-02`, `ADE-056-03`, `ADE-056-04`, `ADE-056-07`
 
 **인수 기준 후보** `AC-056-01`, `AC-056-02`, `AC-056-03`
 
@@ -445,9 +452,10 @@
 
 | 원자 항목 | 구현 근거 | 남은 확인 |
 | --- | --- | --- |
+| `ADE-061-04` 사용 중 기기를 고려해 알림을 분배한다. | 분할 화면에서 선택한 대화와 실제 연결이 일치할 때 해당 세션을 기기 활동으로 보고한다. [기기 활동 보고](https://github.com/EmperorPeng/hermes-agent/blob/4e420f4536e35802e504d54d976337db78324684/apps/desktop/src/store/presence.ts) | 여러 기기에서의 실제 전달·중복률 |
 | `ADE-061-06` 오프라인에서 기존 대화를 열람하고 요청을 저장하여 재연결 시 전달한다. | 재연결 시 접수 기한을 확인한다. 만료 후에도 원래 제출 ID로 접수 기록을 조회한다. [9d9fc98c6f](https://github.com/EmperorPeng/hermes-agent/blob/9d9fc98c6fd377a8b91903f3fee0c3b1249c73f8/gateway/session_authority.py) · [7f9907719c](https://github.com/EmperorPeng/hermes-agent/blob/7f9907719c534bf3164772d4bd72590bb9ef418e/apps/desktop/src/app/chat/composer/mobile-offline-request.tsx) | 오프라인 기존 대화 열람 범위 및 실기기 전환 |
 
-**개별 근거 미기입** `ADE-061-01`, `ADE-061-02`, `ADE-061-03`, `ADE-061-04`, `ADE-061-05`
+**개별 근거 미기입** `ADE-061-01`, `ADE-061-02`, `ADE-061-03`, `ADE-061-05`
 
 **인수 기준 후보** `AC-061-01`, `AC-061-02`, `AC-061-03`
 
@@ -467,7 +475,7 @@
 | `ADE-063-02` 긴급·승인 사항은 즉시 전달한다. | 개인 약속의 승인 대기와 최상위 중요도 마감 위험을 감시 주기 안에서 개별 출력한다. [41b75a160d](https://github.com/EmperorPeng/hermes-agent/blob/41b75a160de9981dc9d17bd9077b673804dd7c1a/hermes_cli/kanban_attention_digest.py) | 운영자 터미널 외 전달 |
 | `ADE-063-03` 일반 보고는 모아 전달한다. | 같은 보드·프로필·테넌트의 일반 업무를 한 브리핑으로 묶는다. [41b75a160d](https://github.com/EmperorPeng/hermes-agent/blob/41b75a160de9981dc9d17bd9077b673804dd7c1a/hermes_cli/kanban_attention_digest.py) | 기기별 수신 |
 | `ADE-063-04` 회의·집중·휴식·퇴근과 기기 상태로 전달 시점을 조절한다. | 현재 일정과 운영자 상태에 맞춰 집중·회의·자리 비움 중의 개입을 조절한다. [41b75a160d](https://github.com/EmperorPeng/hermes-agent/blob/41b75a160de9981dc9d17bd9077b673804dd7c1a/hermes_cli/kanban_attention.py) | 휴식·퇴근·기기 사용 상태 |
-| `ADE-063-05` 대화형 결과 설명을 제공한다. | 대화에서 선택한 카드의 현재 마감 위험과 마지막 알림의 시각·사유를 따로 설명한다. [b448ade4ed](https://github.com/EmperorPeng/hermes-agent/blob/b448ade4ed95042684188c1cda22aa5d2bdb9ce1/tools/kanban_tools.py) | 실제 대화로 확인 |
+| `ADE-063-05` 대화형 결과 설명을 제공한다. | 대화에서는 현재 마감 위험과 실제 알림 기록을 구분한다. 모바일 개인 브리핑에서는 조회한 카드의 당시 사유와 현재 기한 위험을 비교한다. [대화 도구](https://github.com/EmperorPeng/hermes-agent/blob/b448ade4ed95042684188c1cda22aa5d2bdb9ce1/tools/kanban_tools.py) · [모바일 조회](https://github.com/EmperorPeng/hermes-agent/blob/5a3fbf1f9a3c5ce3c21a9ffedee64783a249a081/hermes_cli/webapp_work_brief.py) | 실제 대화와 휴대폰 표시 |
 | `ADE-063-06` 중요 미확인 보고와 승인을 다시 알린다. | 운영자가 정한 주기에만 미확인 긴급 알림을 반복하고 확인·보류·종료 상태를 반영한다. [41b75a160d](https://github.com/EmperorPeng/hermes-agent/blob/41b75a160de9981dc9d17bd9077b673804dd7c1a/hermes_cli/kanban_attention.py) | 실제 알림과 다른 보고 채널 |
 
 **인수 기준 후보** `AC-063-01`, `AC-063-02`
