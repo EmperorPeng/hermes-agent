@@ -40,6 +40,7 @@ import { notify, notifyError, readableError } from '@/store/notifications'
 import { usePortalShell } from '@/store/shell-variant'
 
 import { cloudTeamChanged, reconnectMovedCloudAgent } from './cloud-team-change'
+import { AdeleFleetStatusRow } from './adele-fleet-status-row'
 import { ConnectionsRegistrySection } from './connections-registry'
 import { CONTROL_TEXT } from './constants'
 import { type GatewayMode, GatewayModeSection } from './gateway-mode-section'
@@ -1411,6 +1412,7 @@ function GatewayDiagnosticsRows({ keychain }: { keychain: ReturnType<typeof useK
   return (
     <>
       <KeychainEncryptionSetting keychain={keychain} />
+      <AdeleFleetStatusRow />
       <ListRow
         action={
           <Button onClick={() => void window.hermesDesktop?.revealLogs()} size="sm" variant="textStrong">

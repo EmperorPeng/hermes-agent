@@ -89,6 +89,16 @@ Windows에서 `hermes adele-control task-status --board default --task-id t_1234
 
 ### 중지 요청 후 상태 표시
 
+Windows Desktop의 **설정 → Gateway → 진단** 영역에서 **로컬 WSL 아델 플릿 상태**를 조회할 수 있다. 새 설정 화면에서는 저장된 연결의 고급 설정을 펼친다. 조회는 버튼을 누른 시점에 한 번 수행한다. 표시된 조회 시각과 플릿·배포판으로 대상을 확인할 수 있다. Gateway의 관측 유효시각이 지나면 남은 작업은 확인 불가로 표시한다.
+
+처음 조회하면 앱 데이터 폴더의 `adele-fleet.json` 경로가 표시된다. Windows 운영자가 그 위치에 다음 형식으로 기존 WSL 설치의 대상 정보를 지정한다. `python`은 해당 배포판에 Hermes가 설치된 신뢰하는 인터프리터 절대 경로다. 플릿 ID와 Gateway 홈은 WSL 운영자 제어 설정의 값과 일치해야 한다.
+
+```json
+{"distro":"Ubuntu","user":"operator","python":"/opt/hermes/venv/bin/python","gateway_home":"/home/operator/.hermes","fleet_id":"my-fleet"}
+```
+
+앱은 Windows 기본 창에서 고정된 읽기 전용 `status` 호출을 실행하고 응답의 플릿과 조회 ID를 대조한다. 화면에는 잠금 여부와 세대, 남은 작업의 관측 결과가 표시된다. 설정 파일에 서명키나 API 토큰을 넣을 필요는 없다.
+
 Windows 운영자 앱에서 중지 요청의 응답을 받기 전에 연결이 끊기면, 같은 플릿 옵션으로 `hermes adele-control stop-status`를 호출하고 원래 서명한 중지 객체를 표준 입력으로 전달한다. 조회용 `--request-id`를 생략하면 클라이언트가 새 ID를 발급한다. WSL에는 키 ID, 원래 중지 요청 ID, 사유의 SHA-256과 조회 ID를 전달한다. 서명과 사유 본문은 Windows에 남는다.
 
 Gateway는 해당 플릿의 운영자 공개키에 연결된 원장의 과거 중지 거래를 읽는다. 일치하면 `available`과 `result.recorded_stop`에 당시 권위·세대·기록 시각을 반환한다. `stop_not_observed`는 해당 키와 요청 ID의 기록이 조회 시점에 없다는 뜻이다. `stop_receipt_mismatch`는 해당 ID에 다른 의미의 거래가 기록된 경우다. 두 경우 모두 `unconfirmed`를 반환한다. 현재 실행 중인 작업과 복구 후의 잠금 상태는 별도로 `status`에서 확인한다.
