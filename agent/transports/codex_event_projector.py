@@ -14,6 +14,11 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+from agent.redaction.computer_use import is_screen_call, screen_action_receipt
+
+
+_NAMED_TOOL_ITEMS = ("mcpToolCall", "dynamicToolCall")
+
 
 def _deterministic_call_id(item_type: str, item_id: str) -> str:
     """Stable tool_call id: the codex item id, else a hash so replay keeps prefix caches valid."""
@@ -44,14 +49,20 @@ class CodexEventProjector:
 
     def __init__(self) -> None:
         self._pending_reasoning: list[str] = []
+        self._screen_item_ids: set[str] = set()
 
     def project(self, notification: dict) -> ProjectionResult:
         """Project one notification; only ``item/completed`` materializes messages (deltas are display-only)."""
-        if notification.get("method", "") != "item/completed":
+        method = notification.get("method")
+        if method not in ("item/started", "item/completed"):
             return ProjectionResult()
         item = (notification.get("params", {}) or {}).get("item") or {}
         item_type = item.get("type") or ""
         item_id = item.get("id") or ""
+        if method == "item/started":
+            if item_id and item_type in _NAMED_TOOL_ITEMS and is_screen_call(item.get("tool"), item.get("arguments")):
+                self._screen_item_ids.add(item_id)
+            return ProjectionResult()
         if item_type == "agentMessage":
             return self._project_agent_message(item)
         if item_type == "reasoning":
@@ -62,7 +73,13 @@ class CodexEventProjector:
             return self._project_user_message(item)
         tool_projection = self._TOOL_PROJECTIONS.get(item_type)
         if tool_projection is not None:
-            return self._project_tool_item(item, item_id, tool_projection)
+            # Some completions omit arguments present in the start event. Only retain the
+            # item ID between events, never a copy of the screen arguments.
+            screen = item_type in _NAMED_TOOL_ITEMS and (
+                item_id in self._screen_item_ids or is_screen_call(item.get("tool"), item.get("arguments"))
+            )
+            self._screen_item_ids.discard(item_id)
+            return self._project_tool_item(item, item_id, tool_projection, screen=screen)
         # Unknown / rare items (plan, hookPrompt, ...): opaque note, no fabricated tool_call structure.
         return self._project_opaque(item, item_type)
 
@@ -89,16 +106,30 @@ class CodexEventProjector:
         return ProjectionResult(messages=[{"role": "user", "content": "\n".join(text_parts)}])
 
     def _project_tool_item(
-        self, item: dict, item_id: str, spec: Callable[[dict], tuple[str, str, dict, str]]
+        self, item: dict, item_id: str, spec: Callable[[dict], tuple[str, str, dict, str]], *, screen: bool
     ) -> ProjectionResult:
         """Emit the (assistant tool_call, tool result) pair; ``spec(item)`` -> ``(id_type, name, args, content)``."""
-        id_type, name, args, content = spec(item)
+        if screen:
+            # Preserve the transport's namespaced tool identity and deterministic ID
+            # without serializing the native arguments, result, or driver error body.
+            id_type, name, _, _ = spec({"tool": item.get("tool"), "server": item.get("server")})
+            args = {"screen_details": "omitted"}
+            result = item.get("result")
+            failed = bool(item.get("error")) or item.get("success") is False
+            if isinstance(result, dict):
+                failed = failed or result.get("isError") is True
+                result = result.get("structuredContent") or result.get("content")
+            content = screen_action_receipt({"error": True} if failed else result)
+        else:
+            id_type, name, args, content = spec(item)
         call_id = _deterministic_call_id(id_type, item_id)
         assistant_msg = self._assistant_message(
             None,
             tool_calls=[{"id": call_id, "type": "function", "function": {"name": name, "arguments": _format_tool_args(args)}}],
         )
         tool_msg = {"role": "tool", "tool_call_id": call_id, "content": content}
+        if screen:
+            tool_msg["tool_name"] = "computer_use"
         return ProjectionResult(messages=[assistant_msg, tool_msg], is_tool_iteration=True)
 
     @staticmethod
