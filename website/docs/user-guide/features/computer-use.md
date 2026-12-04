@@ -340,9 +340,14 @@ and titles containing password or passkey terms. A null allow list permits all
 other identified apps and an empty list pauses all follow-ups. If the policy or
 the required window metadata is unavailable, the action returns
 `follow_up_capture: withheld`. This check uses the target's process and window
-IDs. Follow-ups require the driver to support both IDs on every read, including
-pixel-only captures and transport retries. A custom backend must implement the
-window-bound `capture_follow_up` hook to participate. The metadata check cannot
+IDs. On Windows and WSL, the cua-driver follow-up requests a window-state
+observation. An empty response ends that follow-up. Before releasing a frame,
+Hermes rechecks the visible window, the current policy and the title from the
+observation itself. A switch to an excluded title during capture, an unavailable
+required title, or a stop during the driver read withholds the frame and disarms its input
+target and element tokens. A custom backend must implement the window-bound
+`capture_follow_up` hook and discard any derived state in `discard_follow_up`.
+The metadata check cannot
 detect sensitive fields that have no signal in the window metadata.
 An explicit `capture` action follows the configured computer-use permissions.
 
