@@ -77,8 +77,10 @@ def held_archive_watermark(
             from agent.conversation_compression_archive import held_message
             rewritten = persistence.messages.rewritten_held_row_ids(session_id, [held_message(m) for m in exact])
         else:
+            from agent.redaction.transcript import redact_transcript_fields
             rewritten_of = getattr(session_db, "rewritten_held_row_ids", None)
-            rewritten = rewritten_of(session_id, exact) if callable(rewritten_of) else None
+            rewritten = (rewritten_of(session_id, [redact_transcript_fields(m) for m in exact])
+                         if callable(rewritten_of) else None)
         if rewritten:
             raise StaleHeldHistory(
                 f"held row {min(rewritten)} of session {session_id} was rewritten in place")

@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from agent.auxiliary_client import AuxiliaryExplicitCancellation
+from agent.redaction.transcript import redact_transcript_fields, transcript_value
 from agent.context_compressor_summary import accepts_keyword_argument
 from agent.context_engine import CompactionProgressText, automatic_compaction_status_message, sanitize_memory_context
 from agent.conversation_compression_codex import _compress_context_via_codex_app_server
@@ -3201,8 +3202,9 @@ def _publish_rotated_compaction(
     from approval.yolo import with_session_yolo
     child = dict(
         source=_compression_child_source(agent, old_session_id), model=agent.model,
-        model_config=with_session_yolo(agent._session_init_model_config, old_session_id),
-        system_prompt=new_system_prompt, cwd=getattr(agent, "working_directory", None), profile_name=_profile_for_child,
+        model_config=transcript_value(with_session_yolo(agent._session_init_model_config, old_session_id)),
+        system_prompt=transcript_value(new_system_prompt), cwd=getattr(agent, "working_directory", None),
+        profile_name=_profile_for_child,
     )
     lease_terms = dict(
         compression_lock_holder=lease.holder, require_compression_lease=lease.holder is not None,
@@ -3215,12 +3217,14 @@ def _publish_rotated_compaction(
         from persistence.conversation.messages import NewMessage, ReplaceResult, stamp_live
         stamps = store.lineage.publish_compression_child(
             old_session_id, CompressionChild(session_id=new_session_id, **child),
-            [NewMessage.from_live(message) for message in compressed], **lease_terms)
+            [NewMessage.from_live(redact_transcript_fields(message)) for message in compressed], **lease_terms)
         stamp_live(compressed, ReplaceResult(rows=stamps))
     else:
-        agent._session_db.publish_compression_child(
-            parent_session_id=old_session_id, child_session_id=new_session_id, messages=compressed, **child,
-            **lease_terms)
+        from agent.conversation_compression_archive import compaction_write_rows
+        with compaction_write_rows(compressed) as stored_rows:
+            agent._session_db.publish_compression_child(
+                parent_session_id=old_session_id, child_session_id=new_session_id,
+                messages=stored_rows, **child, **lease_terms)
     # `already_present` stamping is done by run_agent's _sync_persisted_markers;
     # this branch covers inserted/merged only; direct callers must use that wrapper.
     if compressed_user_turn_outcome in {"inserted", "merged"}:
@@ -3605,7 +3609,7 @@ def _commit_compaction(
                 compacted_in_place = True
                 # In-place still updates the current row's prompt; rotation published it atomically above.
                 (store.sessions if store is not None else agent._session_db).update_system_prompt(
-                    agent.session_id, new_system_prompt)
+                    agent.session_id, transcript_value(new_system_prompt))
                 agent._last_flushed_db_idx = 0
             else:
                 # Bind old_session_id first: it is the rollback key in the handler below.

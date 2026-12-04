@@ -9,8 +9,10 @@ compressor actually held, the commit archives those and clones the rest.
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from agent.redaction.transcript import redact_transcript_fields, transcript_value
 from persistence.conversation.messages import HeldCoverage, HeldMessage, NewMessage, Watermark, stamp_live
 from persistence.core.identity import MessageId, SessionId
 
@@ -30,6 +32,21 @@ RETIRED_ROW = "_retired_row"
 # Marks the entry for the dict's own row: an assistant fold rewrote its text, so content no longer names it.
 # It stands in the dict's own tail slot and is not one of the counted rows behind it.
 OWN_ROW = "_own_row"
+
+
+@contextmanager
+def compaction_write_rows(messages):
+    """Give a dict-based writer storage copies and return its committed row identities to the live transcript."""
+    from persistence.workers.vocabulary import ROW_ANNOTATION_KEYS
+
+    rows = [redact_transcript_fields(m) for m in messages]
+    yield rows
+    for live, stored in zip(messages, rows, strict=True):
+        for key in ROW_ANNOTATION_KEYS:
+            if key in stored:
+                live[key] = stored[key]
+            else:
+                live.pop(key, None)
 
 
 def _positive_id(value: Any) -> Optional[int]:
@@ -60,9 +77,9 @@ def held_message(message: dict[str, Any]) -> HeldMessage:
     merged, retired = message.get(MERGED_DURABLE_ROWS), message.get(RETIRED_DURABLE_ROWS)
     call_ids = message.get("tool_call_ids")
     return HeldMessage(
-        role=role if isinstance(role, str) and role else "unknown", content=message.get("content"),
+        role=role if isinstance(role, str) and role else "unknown", content=transcript_value(message.get("content")),
         tool_call_id=tool_call_id if isinstance(tool_call_id, str) else None,
-        tool_calls=tuple(tool_calls) if isinstance(tool_calls, (list, tuple)) else (),
+        tool_calls=tuple(transcript_value(tool_calls)) if isinstance(tool_calls, (list, tuple)) else (),
         timestamp=float(timestamp) if isinstance(timestamp, float) else (
             timestamp if type(timestamp) is int else None),
         row_id=None if row_id is None else MessageId(int(row_id)),
@@ -87,7 +104,11 @@ def commit_compaction(
     the store's own writer does, else the method of *session_db*, a client of the file's owner. Held dicts
     become held records; a ``None`` ``covered_ids`` keeps the watermark path."""
     if persistence is None:
-        session_db.archive_and_compact(session_id, compacted_messages, **kwargs)
+        for key in ("carried_messages", "unresolved_held", "held_for_cas"):
+            if kwargs.get(key) is not None:
+                kwargs[key] = [redact_transcript_fields(m) for m in kwargs[key] if isinstance(m, dict)]
+        with compaction_write_rows(compacted_messages) as stored_rows:
+            session_db.archive_and_compact(session_id, stored_rows, **kwargs)
         return
 
     def held(key: str) -> Optional[tuple[HeldMessage, ...]]:
@@ -96,7 +117,7 @@ def commit_compaction(
 
     watermark, covered_ids = kwargs.get("watermark"), kwargs.get("covered_ids")
     result = persistence.messages.compact(
-        SessionId(session_id), [NewMessage.from_live(m) for m in compacted_messages],
+        SessionId(session_id), [NewMessage.from_live(redact_transcript_fields(m)) for m in compacted_messages],
         watermark=None if watermark is None else Watermark(MessageId(int(watermark)) if watermark else None),
         carried_tail_count=kwargs.get("tail_count", 0), lock_holder=kwargs.get("lock_holder"),
         model_config_patch=kwargs.get("model_config_patch"), carried=held("carried_messages") or (),

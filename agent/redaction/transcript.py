@@ -10,6 +10,7 @@ _CREDENTIAL_HEADERS = {"authorization", "proxy-authorization", "cookie", "set-co
 _TRANSCRIPT_PAYLOAD_FIELDS = (
     "content", "api_content", "tool_calls", "display_metadata", "reasoning", "reasoning_content",
     "reasoning_details", "codex_reasoning_items", "codex_message_items",
+    "_canonical_content", "_canonical_row", "_retired_durable_rows",
 )
 
 

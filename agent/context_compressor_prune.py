@@ -344,12 +344,18 @@ class ProactivePruneMixin:
                     != {k: v for k, v in replacement.items() if k not in ignored}):
                 changes.append((original, replacement))
         try:
+            from agent.redaction.transcript import redact_transcript_fields
             if persistence is None:
-                return rewrite(session_id, changes, model_config_patch=model_config_patch)
+                from agent.conversation_compression_archive import compaction_write_rows
+                with compaction_write_rows([replacement for _, replacement in changes]) as stored:
+                    pairs = [(redact_transcript_fields(original), row)
+                             for (original, _), row in zip(changes, stored)]
+                    return rewrite(session_id, pairs, model_config_patch=model_config_patch)
             from agent.conversation_compression_archive import held_message
             from persistence.conversation.messages import NewMessage, PrunedRowChange
             result = persistence.messages.rewrite_pruned_rows(session_id, [
-                PrunedRowChange(held_message(original), NewMessage.from_live(replacement), NewMessage.from_live(original))
+                PrunedRowChange(held_message(original), NewMessage.from_live(redact_transcript_fields(replacement)),
+                                NewMessage.from_live(redact_transcript_fields(original)))
                 for original, replacement in changes], model_config_patch=model_config_patch)
         except PruneRowStale as exc:
             # A named row whose stored body changed is another writer's generation, which is exactly
