@@ -151,6 +151,19 @@ All helpers live in the skill's `scripts/` directory. Run them with the
 
 ## Verification
 
+For layout review, use the documents environment with `documents-pdf`, and the renderer
+required for the deliverable. Run the Word engine from native Windows with desktop Word
+installed. The LibreOffice engine uses a separate temporary profile and requires `soffice`.
+
+```sh
+"$PY" scripts/docx_render.py report.docx --engine word --sha256 "$OUTPUT_SHA256" --outdir review
+```
+
+Use `--engine libreoffice` for LibreOffice Writer. The result gives the engine version,
+input and PDF hashes, page count, PDF path, and one PNG per page. Open the page images to
+assess pagination, clipped content, table breaks and template layout. Record the actual
+engine and outstanding compatibility checks in the handoff.
+
 - After create/edit/template, run `docx_read.py out.docx --text` and
   check the expected strings appear (and old strings are gone).
 - After accept/reject, `docx_revisions.py list` should return `[]` (or

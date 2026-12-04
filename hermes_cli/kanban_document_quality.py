@@ -28,6 +28,8 @@ def assign_quality_review(conn, task_id, run_id, producer_run_id, manifest):
         f"for review event {review_id}. Its SHA-256 is {output['sha256']}. Check the file against the "
         f"signed plan and references on {plan_id}. Use kanban document-status on the production card "
         "to identify each input and its version. Open the saved output and record what you observe. "
+        "Use the microsoft-office docx_render.py helper with --sha256 set to the assigned hash. "
+        "Inspect each page image, identify the rendering engine in the findings and cite the pages with issues. "
         "Use kanban_complete on this review card with metadata.document_quality containing verdict "
         "(accept or revise), output_sha256, and findings. For each of "
         + ", ".join(DIMENSIONS)
