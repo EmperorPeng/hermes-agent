@@ -732,7 +732,6 @@ class GatewayTurnHygieneMixin:
             _hyg_engine = getattr(_hyg_agent, "context_compressor", None)
             if type(_hyg_engine) is not ContextCompressor:
                 raise ModelRouteDenied("automatic session hygiene cannot verify this context engine's model route")
-            _hyg_engine.require_generated_summary = True
             _bind_hyg_state = getattr(_hyg_engine, "bind_session_state", None)
             if callable(_bind_hyg_state):
                 from agent.conversation_compression import context_engine_persistence, context_engine_session_db

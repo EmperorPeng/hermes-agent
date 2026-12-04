@@ -459,6 +459,7 @@ class PreparedCompaction:
     def _run_pass(
         self, worker: Any, turns: list[dict[str, Any]], focus: Optional[str], token: _PendingPass, origin: str,
     ) -> None:
+        from agent.adele_model_policy import local_model_scope
         from agent.auxiliary_client import AuxiliaryExplicitCancellation, aux_interrupt_protection, aux_progress_hook
         from agent.local_prompt_progress import prompt_reading_hook
         from agent.thread_scoped_output import thread_scoped_silence
@@ -473,7 +474,7 @@ class PreparedCompaction:
                 window.session_id, origin, window.compress_start, window.compress_end, len(turns),
             )
             with (
-                thread_scoped_silence(), aux_interrupt_protection(cancel_event=token.cancelled),
+                local_model_scope(), thread_scoped_silence(), aux_interrupt_protection(cancel_event=token.cancelled),
                 aux_progress_hook(token.touch), prompt_reading_hook(token.read),
             ):
                 summary = worker._generate_summary(turns, focus_topic=focus)

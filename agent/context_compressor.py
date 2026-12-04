@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from agent.adele_model_policy import local_models_required
 from agent.image_eviction_policy import images_all_within_many_image_limit, latched_retire_count, outbound_image_retire_count, outbound_retired_image_ids
 from agent.compression_marker import (
     ELISION_MARKER_MAX_LEN,
@@ -2725,8 +2726,6 @@ class ContextCompressor(
         # non-numeric, <=0) means "no reservation" so the threshold arithmetic never sees a non-int (e.g. a
         # test MagicMock).
         self.abort_on_summary_failure = abort_on_summary_failure
-        # Detached gateway hygiene also treats a deliberately skipped summary as a no-op.
-        self.require_generated_summary = False
 
         # Micro-compaction is OFF by default: each pass breaks the prompt-cache prefix every turn.
         self._micro_compact_enabled = False
@@ -4778,7 +4777,7 @@ Write only the summary body. Do not include any preamble or prefix."""
             ((failure_class, message) for flag, failure_class, message in _TERMINAL_SUMMARY_FAILURES if getattr(self, flag)),
             None,
         )
-        if terminal_failure is None and not (self.abort_on_summary_failure or self.require_generated_summary):
+        if terminal_failure is None and not (self.abort_on_summary_failure or local_models_required()):
             return False
         self._last_summary_dropped_count = 0  # nothing actually dropped
         self._last_summary_fallback_used = False
@@ -5080,9 +5079,9 @@ Write only the summary body. Do not include any preamble or prefix."""
             summary = self._summarize_window(
                 messages, turns_to_summarize, scan, focus_topic, memory_context, bypass_cooldown,
             )
-        if not summary and (self.require_generated_summary or (not prepared and not feasibility_skip)):
-            if self.require_generated_summary and not self._last_summary_error:
-                self._last_summary_error = "automatic session hygiene deferred without a local summary"
+        if not summary and (local_models_required() or (not prepared and not feasibility_skip)):
+            if local_models_required() and not self._last_summary_error:
+                self._last_summary_error = "automatic compression deferred without a local summary"
             if self._abort_on_summary_failure(telemetry, compress_end - compress_start, scan.previous_summary_before):
                 return canonical_messages
         if not summary:

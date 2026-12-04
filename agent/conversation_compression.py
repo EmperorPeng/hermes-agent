@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from agent.auxiliary_client import AuxiliaryExplicitCancellation
+from agent.adele_model_policy import ModelRouteDenied, local_models_required
 from agent.redaction.transcript import redact_transcript_fields, transcript_value
 from agent.context_compressor_summary import accepts_keyword_argument
 from agent.context_engine import CompactionProgressText, automatic_compaction_status_message, sanitize_memory_context
@@ -1438,6 +1439,10 @@ def _automatic_compression_gate_blocks(
     reason = reason if isinstance(reason, str) and reason else "unknown"
     _mark_compression_blocked_transient(agent, compressor, reason)
     return reason
+
+
+def local_summary_deferred(agent: Any) -> bool:
+    return getattr(agent, "_compression_blocked_transient", None) == "local_summary_required"
 
 
 def compression_blocked_transiently(agent: Any) -> bool:
@@ -3400,6 +3405,8 @@ def _candidate_rejected(
     # Aborted compression returns input unchanged: surface the error, skip rotation
     # (no session ended); auto-compress callers detect no-op via equal lengths.
     if getattr(agent.context_compressor, "_last_compress_aborted", False):
+        if local_models_required():
+            agent._compression_blocked_transient = "local_summary_required"
         _summary_error = getattr(agent.context_compressor, "_last_summary_error", None)
         _err = _summary_error or "unknown error"
         if getattr(agent, "_last_compression_summary_warning", None) != _err:
@@ -3742,7 +3749,11 @@ def _run_summary_phase(
                 # Adopted list is fully durable: re-anchor persist idx at the end so the post-
                 # compression flush skips it; run_agent marker sync realigns _session_messages.
                 agent._persist_user_message_idx = len(messages)
-        memory_context = _pre_compress_memory_context(agent, messages, checkpoint_required)
+        # A live agent may own a provider whose checkpoint sends the whole transcript through
+        # an independent SDK. Required checkpoints are deferred before admission below.
+        memory_context = (
+            "" if local_models_required() else _pre_compress_memory_context(agent, messages, checkpoint_required)
+        )
         compress_fn, compress_kwargs = _resolve_compress_call(
             agent, approx_tokens=approx_tokens, focus_topic=focus_topic, force=force, memory_context=memory_context,
             bypass_cooldown=bypass_cooldown,
@@ -3967,6 +3978,19 @@ def compress_context(
     # compression.codex_app_server_auto). Memory handoff is Hermes-only: no native
     # summary prompt to inject into. `is True`: MagicMock attributes are truthy.
     checkpoint_required = getattr(agent, "compression_checkpoint_required", False) is True
+    if local_models_required():
+        from agent.auxiliary_client import resolve_local_auxiliary_task_route
+        from agent.context_compressor import ContextCompressor
+        try:
+            if (checkpoint_required or getattr(agent, "api_mode", None) == "codex_app_server"
+                    or type(agent.context_compressor) is not ContextCompressor):
+                raise ModelRouteDenied("automatic compression requires the built-in local summary path")
+            runtime = {name: getattr(agent, name, None) for name in ("provider", "model", "base_url", "api_mode")}
+            resolve_local_auxiliary_task_route("compression", runtime)
+        except ModelRouteDenied:
+            agent._compression_blocked_transient = "local_summary_required"
+            _emit_blocked_attempt_telemetry(agent, attempt.started_at, approx_tokens, attempt.seed, "local_summary_required")
+            return messages, _existing_system_prompt(agent, system_message)
     if getattr(agent, "api_mode", None) == "codex_app_server":
         if checkpoint_required:
             blocked = _checkpoint_blocked(
@@ -3999,7 +4023,8 @@ def compress_context(
         agent, message_count=_pre_msg_count, approx_tokens=approx_tokens, focus_topic=focus_topic, force=force
     )
     # After the announce: an expired token's refresh is a blocking network call. Before the probe and summary call.
-    _refresh_main_credential(agent)
+    if not local_models_required():
+        _refresh_main_credential(agent)
     # Lazy feasibility probe (~400ms cold) on first attempt, not __init__; it sets
     # _compression_warning so status replay still surfaces the warning. Marked checked
     # only after the probe completes (transient failures are swallowed inside). A hard
