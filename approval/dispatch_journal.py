@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -47,10 +48,49 @@ def _schema(conn):
                      ON tool_dispatches(session_key) WHERE state != 'returned'""")
     conn.execute("""CREATE INDEX IF NOT EXISTS tool_dispatches_pending_kanban
                      ON tool_dispatches(kanban_run_key) WHERE state != 'returned'""")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS tool_dispatch_reviews (
+            receipt_id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, subject TEXT NOT NULL,
+            outcome TEXT NOT NULL CHECK(outcome IN ('applied','no_effect')),
+            evidence_ref TEXT NOT NULL, signed_request TEXT NOT NULL, reviewed_at REAL NOT NULL
+        )
+    """)
 
 
 def tool_journal():
     return transaction(open_intent_journal(_schema), immediate=True)
+
+
+def reconcile_tool_dispatch(root: Path, *, receipt_id: str, request_id: str, subject: str,
+                            outcome: str, evidence_ref: str, signed_request: dict) -> bool:
+    """Record one signed observation against a finished local invocation, preserving its call-ID fence."""
+    if (outcome not in ("applied", "no_effect") or not re.fullmatch(r"[0-9a-f]{32}", receipt_id)
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", evidence_ref)):
+        raise ValueError("Invalid dispatch review")
+    with transaction(open_intent_journal(_schema, root=root), immediate=True) as conn:
+        envelope = encode(signed_request)
+        review = conn.execute(
+            "SELECT subject, signed_request FROM tool_dispatch_reviews "
+            "WHERE request_id=? OR receipt_id=?", (request_id, receipt_id),
+        ).fetchall()
+        if review:
+            if len(review) == 1 and tuple(review[0]) == (subject, envelope):
+                return True
+            raise DispatchRefusal("A different review already exists.", "control_conflict")
+        dispatch = conn.execute(
+            "SELECT state, returned_at FROM tool_dispatches WHERE receipt_id=?", (receipt_id,)
+        ).fetchone()
+        if dispatch is None or dispatch["state"] != "outcome_unknown" or dispatch["returned_at"] is None:
+            raise DispatchRefusal("The local invocation has no settled, reviewable hold.", "control_conflict")
+        now = time.time()
+        conn.execute(
+            """INSERT INTO tool_dispatch_reviews
+               (receipt_id, request_id, subject, outcome, evidence_ref, signed_request, reviewed_at)
+               VALUES (?,?,?,?,?,?,?)""", (receipt_id, request_id, subject, outcome, evidence_ref, envelope, now),
+        )
+        if outcome == "no_effect":
+            conn.execute("UPDATE tool_dispatches SET state='returned', updated_at=? WHERE receipt_id=?", (now, receipt_id))
+        return False
 
 
 def encode(value) -> str:
@@ -224,6 +264,10 @@ def _claim(identity: ToolCallIdentity, name: str, meaning: str, approval, kanban
             if meaning != previous["meaning"]:
                 raise DispatchRefusal("This call ID is already bound to a different tool or input.",
                                       "dispatch_conflict", receipt_id=receipt_id)
+            review = conn.execute("SELECT outcome FROM tool_dispatch_reviews WHERE receipt_id=?", (receipt_id,)).fetchone()
+            if review:
+                raise DispatchRefusal(f"The operator recorded this call's outcome as {review['outcome']}.",
+                                      "duplicate_dispatch", receipt_id=receipt_id)
             if previous["state"] != "returned":
                 raise DispatchRefusal("This call may already have taken effect. Check its target before retrying.",
                                       "outcome_unknown", receipt_id=receipt_id)
@@ -325,6 +369,13 @@ def run_dispatch(identity: ToolCallIdentity | None, name: str, args: dict, execu
     token = _current.set(claim)
     try:
         result = execute(owned_args)
+    except Exception:
+        # The handler has unwound. Its external effects still need evidence.
+        try:
+            claim.complete("outcome_unknown")
+        except (OSError, sqlite3.Error):
+            pass  # The original dispatch claim remains held.
+        raise
     finally:
         _current.reset(token)
     try:
@@ -337,7 +388,7 @@ def run_dispatch(identity: ToolCallIdentity | None, name: str, args: dict, execu
 
 def read_pending_tool_dispatches(root: Path) -> dict:
     """Return a bounded fleet view without creating a journal or opening tool outputs."""
-    empty = {"state": "available", "count": 0, "pending": []}
+    empty = {"state": "available", "count": 0, "pending": [], "recent_reviews": []}
     try:
         conn = read_intent_journal(root)
         if conn is None:
@@ -353,7 +404,14 @@ def read_pending_tool_dispatches(root: Path) -> dict:
                 """SELECT receipt_id, tool_name, state, updated_at, returned_at FROM tool_dispatches
                    WHERE state != 'returned' ORDER BY updated_at DESC LIMIT 32"""
             )
-            return {"state": "available", "count": count, "pending": [dict(row) for row in rows]}
+            reviews = []
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_dispatch_reviews'").fetchone():
+                reviews = [dict(row) for row in conn.execute(
+                    """SELECT receipt_id, request_id, subject, outcome, evidence_ref, reviewed_at
+                       FROM tool_dispatch_reviews ORDER BY reviewed_at DESC LIMIT 32"""
+                )]
+            return {"state": "available", "count": count, "pending": [dict(row) for row in rows],
+                    "recent_reviews": reviews}
     except (OSError, sqlite3.Error):
         return {"state": "unavailable"}
 

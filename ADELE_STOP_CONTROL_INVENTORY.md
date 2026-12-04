@@ -63,9 +63,19 @@ Windows의 `hermes adele-control`은 설치된 WSL 배포판, 비루트 계정, 
 hermes adele-control status --fleet-id adele-local --gateway-home /home/operator/.hermes --wsl-distro Ubuntu --wsl-user operator --wsl-python /home/operator/hermes-venv/bin/python
 ```
 
-- `status`는 입력 없이 호출한다. `stop`, `review`, `rearm`, `reconcile-codex`에는 UTF-8로 인코딩된 서명 JSON 객체 한 개를 표준 입력으로 전달하고 입력을 닫는다. 서명 키는 호출자 측에 보관한다. 표준 입력 한도는 16 KiB다.
+- `status`는 입력 없이 호출한다. `stop`, `review`, `rearm`, `reconcile-codex`, `reconcile-tool`에는 UTF-8로 인코딩된 서명 JSON 객체 한 개를 표준 입력으로 전달하고 입력을 닫는다. 서명 키는 호출자 측에 보관한다. 표준 입력 한도는 16 KiB다.
 - 응답은 표준 출력의 JSON 한 줄이다. `protocol`은 `adele-control-v1`이고 `action`, `fleet_id`, `request_id`, `outcome`을 반환한다. 상태 조회의 `request_id`는 `null`이다. 확인된 Gateway 응답은 `result`에 들어간다. 응답의 `fleet_id`와 서명 요청의 `request_id`가 일치해야 접수로 처리한다.
 - 종료 코드 0은 `available` 또는 `accepted`, 1은 `rejected` 또는 `unconfirmed`, 2는 입력 오류다. `unconfirmed`는 접수 여부를 확인하지 못한 상태다. 상태를 다시 조회하거나, 재전송을 결정했다면 동일한 서명 요청과 요청 ID를 유지한다.
 - 상태 응답의 `codex_usage`는 예약이 활성인지 또는 종료 미확인 보류가 있는지 보여 준다. `reconcile-codex`는 `adele-codex-usage-reconcile` 권한이 있는 운영자가 공급자 결과를 확인한 후 사용한다. 서명 대상은 동일한 `adele-stop-v1` 규칙으로 `verb`에 `adele-codex-usage-reconcile`을 넣는다. 요청 필드는 `fleet_id`, `key_id`, `request_id`, `hold_id`, `evidence_ref`, `signature`이다. 일치하는 보류만 해제할 수 있으며 전역 중지 상태는 계속 적용된다. 재가동 검토의 `codex_model_operations` 관측은 활성 Codex App Server 예약을 확인한다.
+
+### 도구 실행 결과 대조
+
+운영자는 `status`의 `tool_dispatches.pending`에서 `receipt_id`를 선택한다. `state`가 `outcome_unknown`이고 `returned_at`이 기록된 호출을 대조할 수 있다. 외부 작업이 최종 상태에 도달했는지 서비스 기록에서 확인한다. 지연 실행 가능성이 남아 있으면 보류를 유지한다.
+
+`reconcile-tool`의 서명 명령은 `adele-tool-dispatch-reconcile`이다. 플릿 신뢰 파일에서 이 명령 권한을 부여받은 키로 `fleet_id`, `key_id`, `request_id`, `receipt_id`, `outcome`, `evidence_ref`를 서명한다. `evidence_ref`에는 증빙 파일의 SHA-256을 `sha256:`과 소문자 16진수 64자리로 넣는다. 증빙 파일은 운영자가 보관한다.
+
+- `applied`는 외부 변경을 확인했다는 판정이다. 중복 쓰기를 막기 위해 자동 재시도 보류가 유지된다.
+- `no_effect`는 외부 변경이 없고 뒤늦게 실행될 가능성도 없음을 확인했다는 판정이다. 해당 영수증의 원장 보류가 해제된다. 기존 호출 ID는 계속 소비된 상태이며, 이미 차단된 카드는 별도로 재개해야 한다.
+- 같은 서명 요청을 재전송하면 기존 판정을 반환한다. `tool_dispatches.recent_reviews`에는 최근 판정 32건의 운영자, 증빙 해시, 판정 시각을 표시한다.
 
 실제 설치에서는 운영자 서명 키와 Gateway 데이터에 에이전트 실행기가 접근하지 못하도록 OS 권한을 분리해야 한다. 이 호출은 운영자 제어를 전달한다. Windows 앱의 UI와 Windows에서 직접 실행하는 작업의 취소·종료 확인 및 전체 외부 효과 대조는 별도 작업이다.

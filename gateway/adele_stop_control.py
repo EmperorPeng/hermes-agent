@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import os
+import sqlite3
 import stat
 from dataclasses import asdict
 from pathlib import Path
@@ -30,6 +31,7 @@ STOP_VERB = "adele-emergency-stop"
 REARM_VERB = "adele-rearm"
 REVIEW_VERB = "adele-recovery-review"
 CODEX_RECONCILE_VERB = "adele-codex-usage-reconcile"
+TOOL_RECONCILE_VERB = "adele-tool-dispatch-reconcile"
 _TRUST_DIRECTORY = Path("/etc/adele")
 _TRUST_FILENAME = "fleet-operators.json"
 _MAX_TRUST_BYTES = 64 * 1024
@@ -38,6 +40,7 @@ _FIELDS = {
     REARM_VERB: {"request_id", "authority_epoch", "generation", "review_id"},
     REVIEW_VERB: {"request_id", "authority_epoch", "generation", "evidence_ref", "observations_digest"},
     CODEX_RECONCILE_VERB: {"request_id", "hold_id", "evidence_ref"},
+    TOOL_RECONCILE_VERB: {"request_id", "receipt_id", "outcome", "evidence_ref"},
 }
 
 
@@ -187,6 +190,18 @@ def register_control_verbs(server, home: Path) -> None:
         except ValueError:
             return {"status": "rejected", "code": "invalid_signed_request"}
         identity = {"fleet_id": policy["fleet_id"], "request_id": request["request_id"]}
+        if verb == TOOL_RECONCILE_VERB:
+            from approval.dispatch_journal import DispatchRefusal, reconcile_tool_dispatch
+            try:
+                replayed = reconcile_tool_dispatch(root, subject=subject, signed_request=params, **request)
+            except DispatchRefusal:
+                return {"status": "rejected", "code": "control_conflict", **identity}
+            except ValueError:
+                return {"status": "rejected", "code": "invalid_signed_request", **identity}
+            except (OSError, sqlite3.Error):
+                return {"status": "unconfirmed", "code": "tool_journal_unavailable", **identity}
+            return {"status": "accepted", "replayed": replayed, "receipt_id": request["receipt_id"],
+                    "outcome": request["outcome"], **identity}
         if verb == CODEX_RECONCILE_VERB:
             try:
                 with codex_usage_slot(root, create=False) as slot:
@@ -225,4 +240,5 @@ def register_control_verbs(server, home: Path) -> None:
         REVIEW_VERB: lambda params, _peer: mutate(REVIEW_VERB, params),
         REARM_VERB: lambda params, _peer: mutate(REARM_VERB, params),
         CODEX_RECONCILE_VERB: lambda params, _peer: mutate(CODEX_RECONCILE_VERB, params),
+        TOOL_RECONCILE_VERB: lambda params, _peer: mutate(TOOL_RECONCILE_VERB, params),
     })

@@ -17,6 +17,7 @@ _VERBS = {
     "review": "adele-recovery-review",
     "rearm": "adele-rearm",
     "reconcile-codex": "adele-codex-usage-reconcile",
+    "reconcile-tool": "adele-tool-dispatch-reconcile",
 }
 _MAX_REQUEST = 16 * 1024
 _MAX_REPLY = 512 * 1024
@@ -101,10 +102,12 @@ def _local_request(args, params) -> dict:
         return _response(args, params, "available", result=result)
     if args.action != "status" and result.get("request_id") == params["request_id"]:
         if result.get("status") == "accepted":
+            if args.action == "reconcile-tool" and not _matches_review(params, result):
+                return _response(args, params, "unconfirmed", code="tool_review_unverified")
             return _response(args, params, "accepted", result=result)
         if result.get("status") == "rejected" and code == "control_conflict":
             return _response(args, params, "rejected", code=code, result=result)
-    unavailable = "codex_usage_unavailable" if code == "codex_usage_unavailable" else "stop_state_unavailable"
+    unavailable = code if code in ("codex_usage_unavailable", "tool_journal_unavailable") else "stop_state_unavailable"
     return _response(args, params, "unconfirmed", code=unavailable)
 
 
@@ -122,6 +125,12 @@ def _wsl_executable() -> Path:
     raise FileNotFoundError("WSL executable unavailable")
 
 
+def _matches_review(params, result) -> bool:
+    return (_identifier(params.get("receipt_id")) and params.get("outcome") in ("applied", "no_effect")
+            and result.get("receipt_id") == params["receipt_id"]
+            and result.get("outcome") == params.get("outcome") and type(result.get("replayed")) is bool)
+
+
 def _valid_wsl_response(args, params, value, returncode: int) -> bool:
     if not isinstance(value, dict):
         return False
@@ -136,6 +145,8 @@ def _valid_wsl_response(args, params, value, returncode: int) -> bool:
             return False
         if args.action == "status":
             return outcome == "available" and result.get("state") == "available"
+        if args.action == "reconcile-tool" and not _matches_review(params, result):
+            return False
         return (outcome == "accepted" and result.get("status") == "accepted"
                 and result.get("request_id") == params["request_id"])
     return True

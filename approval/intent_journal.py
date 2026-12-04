@@ -38,8 +38,8 @@ def _journal_path(root: Path, *, create: bool) -> Path | None:
     return path
 
 
-def open_intent_journal(initialize):
-    path = _journal_path(get_default_hermes_root().resolve(), create=True)
+def open_intent_journal(initialize, *, root: Path | None = None):
+    path = _journal_path((root or get_default_hermes_root()).resolve(), create=True)
     return open_db(path, db_label="Adele approvals", synchronous_full=True, initialize=initialize)
 
 
