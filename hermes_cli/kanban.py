@@ -215,7 +215,7 @@ _DELEGATED_CHILD_DENIED_ACTIONS: frozenset[str] = frozenset({
     "import-document-source", "import-test-evidence", "link-document-copy", "search-project-passages",
     "import-drive-source", "import-outlook-source", "track-work", "track-todo", "track-planner", "update-work", "correct-work-source", "support-log", "prepare-work-document",
     "support-estimate", "support-sync-replies", "support-crm-deliver", "import-teams-transcript",
-    "apply-work-source", "record-project-entry", "project-history",
+    "apply-work-source", "record-project-entry", "project-history", "link-work-project-entry",
     "find-learn-docs", "attach-learn-evidence", "review-learn-evidence",
     "service-health-issues", "attach-service-health", "check-service-health",
     "inspect-outlook-work", "track-outlook-work", "review-outlook-work", "review-teams-work",
@@ -1100,7 +1100,7 @@ def _cmd_import_outlook_source(args: argparse.Namespace) -> int:
 
 
 def _cmd_project_history(args):
-    from hermes_cli.kanban_project_history import browse, project_scope, record
+    from hermes_cli.kanban_project_history import browse, link_work, project_scope, record
 
     if os.environ.get("HERMES_KANBAN_TASK"):
         raise ValueError("Open the project history in an operator session")
@@ -1112,6 +1112,9 @@ def _cmd_project_history(args):
         data = _work_input()
         with kbc.connect_closing() as conn:
             result = record(conn, scope, data, _profile_author())
+    elif args.kanban_action == "link-work-project-entry":
+        with kbc.connect_closing() as conn:
+            result = link_work(conn, scope, args.task_id, args.entry_key, args.bind_task, _profile_author())
     else:
         with kbc.connect_closing() as conn:
             result = browse(conn, scope, kind=args.kind, key=args.key, current=args.current,
@@ -1147,7 +1150,7 @@ def _cmd_work_brief(args):
     with kbc.connect_closing() as conn:
         conn.execute("BEGIN")
         _print_json(briefing(conn, tenant=args.tenant or pinned, horizon_hours=args.hours,
-                            history_days=getattr(args, "history_days", None)), ascii=True)
+                            history_days=getattr(args, "history_days", None), include_projects=True), ascii=True)
     return 0
 
 
@@ -1405,6 +1408,7 @@ def _cmd_support_brief(args):
 
 def _cmd_work_detail(args):
     from hermes_cli.kanban_commitments import detail
+    from hermes_cli.kanban_project_history import linked_records
     from hermes_cli.kanban_work_history import card_measurements
     pinned = os.environ.get("HERMES_TENANT")
     if pinned and args.tenant and args.tenant != pinned:
@@ -1414,6 +1418,9 @@ def _cmd_work_detail(args):
         conn.execute("BEGIN")
         card = detail(conn, args.task_id, tenant)
         card["measurements"] = card_measurements(conn, args.task_id, card["owner"], tenant)
+        linked = linked_records(conn, card["owner"], tenant, task_id=args.task_id, before=getattr(args, "project_before", None))
+        card["project_history"] = ({"status": "unavailable"} if linked is None
+                                   else linked.get(args.task_id, {"entries": [], "next_before": None}))
         _print_json(card, ascii=True)
     return 0
 
@@ -2097,6 +2104,7 @@ _HANDLERS = {
     "find-project-documents": _cmd_find_project_documents,
     "search-project-passages": _cmd_search_project_passages,
     "record-project-entry": _cmd_project_history,
+    "link-work-project-entry": _cmd_project_history,
     "project-history": _cmd_project_history,
     "document-dependents": _cmd_document_dependents,
     "link-document-copy": _cmd_link_document_copy,

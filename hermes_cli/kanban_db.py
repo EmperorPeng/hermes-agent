@@ -932,12 +932,22 @@ CREATE TABLE IF NOT EXISTS project_history_entries (
     UNIQUE(tenant,customer,project,supersedes)
 );
 CREATE INDEX IF NOT EXISTS project_history_page ON project_history_entries(tenant,customer,project,id);
+CREATE INDEX IF NOT EXISTS project_history_source_task ON project_history_entries(
+    tenant,customer,project,CASE WHEN json_valid(payload) THEN json_extract(payload,'$.task_id') END
+);
 
 CREATE TABLE IF NOT EXISTS project_history_task_scope (
     task_id TEXT PRIMARY KEY,
     tenant TEXT NOT NULL,
     customer TEXT NOT NULL,
     project TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_history_task_entries (
+    task_id TEXT NOT NULL,
+    entry_id INTEGER NOT NULL,
+    recorded_by TEXT NOT NULL,
+    recorded_at INTEGER NOT NULL,
+    PRIMARY KEY(task_id,entry_id)
 );
 
 CREATE TABLE IF NOT EXISTS task_support_entries (
